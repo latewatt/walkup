@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { fitSentences } from "../server/repairs";
-import { normalizeReplyInput } from "../server/understand";
+import { findFreeCheckErrors, normalizeReplyInput } from "../server/understand";
 import { parseReply } from "../src/spec";
 
 const reply = (app: Record<string, unknown>) =>
@@ -48,6 +48,37 @@ describe("shape repairs", () => {
     expect(appOf({ kind: "list", fields: [sold], totals }).totals[0]!.plus).toEqual(["sold"]);
     const two = [sold, { id: "cost", label: "Cost", type: "money" }];
     expect(reply({ kind: "list", fields: two, totals }).ok).toBe(false);
+  });
+
+  it("accepts a per-person table written as a total", () => {
+    const app = appOf({
+      kind: "list",
+      fields: [person, sold],
+      totals: [{ id: "each", label: "Sold by each", op: "group", by: "who", sum: "sold" }],
+    });
+    expect(app.group).toMatchObject({ by: "who", sum: "sold" });
+    expect(app.totals).toEqual([]);
+  });
+
+  it("renames a total that reuses a built-in id", () => {
+    const app = appOf({
+      kind: "counter",
+      fields: [],
+      counter: { items: [{ id: "tap", label: "Tap", step: 1, price: 50 }], reset: "daily" },
+      totals: [{ id: "amount", label: "Earned today", op: "sum", plus: ["amount"], period: "today" }],
+    });
+    expect(app.totals[0]).toMatchObject({ id: "total_amount", plus: ["amount"] });
+  });
+
+  it("refuses a plain sum in a money-owed app, where it would add both directions", () => {
+    const r = reply({
+      kind: "balance",
+      fields: [person, sold],
+      totals: [{ label: "Total paid", op: "sum", plus: ["sold"] }],
+      balance: { person: "who", amount: "sold", gave: "Gave", got: "Got", side: "they_owe" },
+    });
+    if (!r.ok) throw new Error(r.errors.join("; "));
+    expect(findFreeCheckErrors(r.value, "who owes me").join()).toContain("given and money returned together");
   });
 
   it("merges two money boxes into one amount with two buttons", () => {

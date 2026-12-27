@@ -41,7 +41,14 @@ export function fitSentences(text: string, max: number): string | null {
 export function repairShape(app: Obj, isPerPersonLabel: (label: string) => boolean): void {
   // A person asked for with every entry is a field. Settings have no "person" type.
   if (Array.isArray(app.settings) && Array.isArray(app.fields)) {
-    const moved = objects(app.settings).filter((s) => s.type === "person" && s.value == null);
+    const perEntry = new Set([
+      isObj(app.balance) ? app.balance.person : null,
+      isObj(app.group) ? app.group.by : null,
+    ]);
+    const moved = objects(app.settings).filter(
+      (s) =>
+        s.value == null && (s.type === "person" || (s.type === "text" && perEntry.has(s.id))),
+    );
     if (moved.length > 0) {
       app.settings = app.settings.filter((s) => !moved.includes(s as Obj));
       app.fields = [
@@ -82,7 +89,29 @@ export function repairShape(app: Obj, isPerPersonLabel: (label: string) => boole
   const isNumeric = (id: unknown) => typeOf(id) === "number" || typeOf(id) === "money";
   const numericIds = fields.filter((f) => isNumeric(f.id)).map((f) => f.id);
 
+  // Ids the app already uses for its own values
+  const builtIn: string[] =
+    app.kind === "counter"
+      ? ["count", "amount"]
+      : app.kind === "calculator"
+        ? ["quantity", "amount"]
+        : [];
   for (const t of objects(app.totals)) {
+    if (typeof t.id !== "string" || !builtIn.includes(t.id)) continue;
+    const old = t.id;
+    t.id = `total_${old}`;
+    for (const other of objects(app.totals)) {
+      if (typeof other.formula === "string") {
+        other.formula = other.formula.replace(new RegExp(`\\b${old}\\b`, "g"), `total_${old}`);
+      }
+    }
+    if (isObj(app.goal) && app.goal.of === old) app.goal.of = t.id;
+  }
+
+  for (const t of objects(app.totals)) {
+    if (t.op === "group" && t.by !== undefined && !isObj(t.group)) {
+      t.group = { by: t.by, sum: t.sum, even: t.even, people: t.people };
+    }
     if (t.op === "formula") {
       if (typeof t.formula === "string") {
         // sum(income) - sum(costs) is a plain sum over all entries
