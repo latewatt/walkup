@@ -310,7 +310,15 @@ export function createSarvamClient(options: SarvamClientOptions = {}): SarvamCli
       const timer = setTimeout(() => controller.abort(), timeoutMs);
       let response: Response;
       try {
-        response = await fetchFn(url, buildInit(apiKey, controller.signal));
+        // Never follow a redirect: it would carry the key to another host.
+        response = await fetchFn(url, {
+          ...buildInit(apiKey, controller.signal),
+          redirect: "error",
+        });
+        if (response.ok) {
+          // Read the body inside the deadline so a stalled reply cannot hang.
+          response = new Response(await response.arrayBuffer(), { status: response.status });
+        }
       } catch (err) {
         clearTimeout(timer);
         const rawMessage = err instanceof Error ? err.message : String(err);

@@ -4,7 +4,7 @@ import type { Storage } from "./storage.js";
 
 const MICRO_PER_INR = 1_000_000;
 
-export const WORST_CASE_CHAT_INR = 0.15; // Covers up to 2 attempts of 105B
+export const WORST_CASE_CHAT_INR = 0.3; // Covers up to 2 attempts of 105B
 export const WORST_CASE_AUDIO_MAKE_INR = sttCostInr(30) + WORST_CASE_CHAT_INR; // ~0.395 INR
 export const WORST_CASE_TEXT_MAKE_INR = WORST_CASE_CHAT_INR; // 0.15 INR
 
@@ -81,6 +81,9 @@ export function extractClientIp(
   trustProxy: boolean,
 ): string {
   if (trustProxy) {
+    // Cloudflare sets this itself. It only appends to X-Forwarded-For, so a caller can forge that one.
+    const cfIp = req.headers.get("cf-connecting-ip")?.trim();
+    if (cfIp) return cfIp;
     const xff = req.headers.get("x-forwarded-for");
     if (xff) {
       const first = xff.split(",")[0]?.trim();

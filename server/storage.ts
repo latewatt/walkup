@@ -104,7 +104,8 @@ export class FileStorage implements Storage {
         }
       }
     } catch {
-      // Ignore corrupt or missing counters file on boot
+      // Starting from zero would reopen the spending caps
+      throw new Error(`Cannot read the spending ledger at ${this.countersPath}. Fix or remove it, then restart.`);
     }
   }
 

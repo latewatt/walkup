@@ -17,7 +17,6 @@ import {
 import { buildAppManifest, escapeHtmlAttr, renderAppIconSvg } from "./manifest.js";
 import {
   createSarvamClient,
-  estimateAudioDurationSeconds,
   loadWalkupEnv,
   type SarvamClient,
 } from "./sarvam.js";
@@ -263,11 +262,15 @@ function defaultLogger(line: string): void {
 }
 
 export function createServerApp(options: ServerOptions = {}): Hono {
-  const storage = options.storage ?? new FileStorage(".data");
+  const storage = options.storage ?? new FileStorage(process.env.DATA_DIR || ".data");
   const limits =
     options.limits ?? new SpendingLimiter(storage, options.limitsConfig);
   const sarvamClient =
-    options.sarvamClient ?? createSarvamClient({ onSpend: () => {} });
+    options.sarvamClient ?? createSarvamClient({
+      onSpend: () => {},
+      // The daily ledger in SpendingLimiter is the cap; the client's own total never resets.
+      maxSpendInr: Number.POSITIVE_INFINITY,
+    });
   const logger = options.logger ?? defaultLogger;
   const distDir = resolve(options.distDir ?? join(process.cwd(), "dist"));
 
@@ -419,6 +422,7 @@ export function createServerApp(options: ServerOptions = {}): Hono {
     }
 
     let actualCostInr = 0;
+    let billedInr = reserved.reservation.reservedInr; // a failed call may still be billed
     try {
       const tts = await sarvamClient.speak({
         text,
@@ -426,6 +430,7 @@ export function createServerApp(options: ServerOptions = {}): Hono {
         speaker,
       });
       actualCostInr = tts.costInr;
+      billedInr = tts.costInr;
       await storage.setCachedAudio(cacheKey, tts.audio);
       logRequest("POST", "/api/say", actualCostInr, performance.now() - start, "OK");
       return new Response(new Uint8Array(tts.audio), {
@@ -439,7 +444,7 @@ export function createServerApp(options: ServerOptions = {}): Hono {
       logRequest("POST", "/api/say", actualCostInr, performance.now() - start, "TTS_FAILED");
       return c.json({ code: "TTS_FAILED" }, 502);
     } finally {
-      await reserved.reservation.settle(actualCostInr);
+      await reserved.reservation.settle(billedInr);
     }
   });
 
@@ -452,7 +457,6 @@ export function createServerApp(options: ServerOptions = {}): Hono {
     let audioBytes: Uint8Array | null = null;
     let audioMime = "";
     let audioFilename: string | undefined;
-    let audioDurationHint: number | undefined;
     let inputText = "";
     let inputLangHint: string | null = null;
     let previous: ParsedPrevious | null = null;
@@ -518,12 +522,10 @@ export function createServerApp(options: ServerOptions = {}): Hono {
           logRequest("POST", "/api/make", 0, performance.now() - start, "AUDIO_TOO_LONG");
           return c.json({ code: "AUDIO_TOO_LONG" }, 400);
         }
-        audioDurationHint = Math.min(MAX_AUDIO_SECONDS, parsedDur);
       }
 
       // Check WAV exact header duration when applicable
       if (baseMime.includes("wav")) {
-        const wavDur = estimateAudioDurationSeconds(audioBytes, baseMime);
         // Re-check raw WAV byteRate/dataSize to reject > 30.5s WAV files
         if (audioBytes.byteLength >= 44) {
           const view = new DataView(
@@ -547,7 +549,6 @@ export function createServerApp(options: ServerOptions = {}): Hono {
             }
           }
         }
-        if (!audioDurationHint) audioDurationHint = wavDur;
       }
 
       const prevField = form.get("previous");
@@ -606,7 +607,8 @@ export function createServerApp(options: ServerOptions = {}): Hono {
         return c.json({ code: "TEXT_TOO_LONG" }, 400);
       }
       if (typeof body.lang === "string" && body.lang.trim()) {
-        inputLangHint = body.lang.trim();
+        const hint = body.lang.trim();
+        if (/^[a-z]{2,3}-IN$/.test(hint)) inputLangHint = hint;
       }
       const prevCheck = validatePrevious(body.previous);
       if (!prevCheck.ok) {
@@ -653,7 +655,7 @@ export function createServerApp(options: ServerOptions = {}): Hono {
               const stt = await audioToText(audioBytes, audioMime, {
                 client: sarvamClient,
                 filename: audioFilename,
-                durationSec: audioDurationHint,
+                durationSec: MAX_AUDIO_SECONDS, // the caller's stated length cannot be trusted for the caps
               });
               totalCostInr += stt.costInr;
               transcript = stt.transcript;
@@ -753,7 +755,11 @@ export function createServerApp(options: ServerOptions = {}): Hono {
           outcomeCode = "SERVER_ERROR";
           emit({ type: "error", code: "SERVER_ERROR" });
         } finally {
-          await reserved.reservation.settle(totalCostInr);
+          // A failed call may still be billed, so keep the full reservation
+          const failed = !["app", "unclear", "refuse"].includes(outcomeCode);
+          await reserved.reservation.settle(
+            failed ? Math.max(totalCostInr, reserved.reservation.reservedInr) : totalCostInr,
+          );
           logRequest(
             "POST",
             "/api/make",
