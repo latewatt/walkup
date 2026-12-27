@@ -1,0 +1,51 @@
+{
+  "v": 1,
+  "kind": "balance",
+  "name": "கடை கடன் கணக்கு",
+  "lang": "ta-IN",
+  "icon": "notebook",
+  "fields": [
+    {
+      "id": "customer",
+      "label": "ஆள் பெயர்",
+      "type": "person",
+      "required": true
+    },
+    {
+      "id": "amount",
+      "label": "ரூபாய்",
+      "type": "money",
+      "required": true
+    },
+    {
+      "id": "phone",
+      "label": "போன்",
+      "type": "phone",
+      "required": false
+    },
+    {
+      "id": "item",
+      "label": "சாமான்",
+      "type": "text",
+      "required": false
+    }
+  ],
+  "action": {
+    "label": "எழுது"
+  },
+  "totals": [
+    {
+      "label": "மொத்த பாக்கி",
+      "op": "balance",
+      "plus": [],
+      "minus": [],
+      "period": "all"
+    }
+  ],
+  "balance": {
+    "person": "customer",
+    "amount": "amount",
+    "gave": "கடன் கொடுத்தது",
+    "got": "பணம் வந்தது"
+  }
+}

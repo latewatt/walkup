@@ -1,0 +1,55 @@
+{
+  "v": 1,
+  "kind": "calculator",
+  "name": "ಹೂವಿನ ಲೆಕ್ಕ",
+  "lang": "kn-IN",
+  "icon": "flower",
+  "fields": [],
+  "action": {
+    "label": "ಬಿಲ್ ಹಾಕು"
+  },
+  "totals": [
+    {
+      "label": "ಇಂದಿನ ಮಾರಾಟ",
+      "op": "sum",
+      "plus": ["amount"],
+      "minus": [],
+      "period": "today"
+    },
+    {
+      "label": "ಇಂದಿನ ಮೀಟರ್",
+      "op": "sum",
+      "plus": ["quantity"],
+      "minus": [],
+      "period": "today"
+    }
+  ],
+  "calculator": {
+    "rates": [
+      {
+        "id": "mallige",
+        "label": "ಮಲ್ಲಿಗೆ",
+        "unit": "ಮೀಟರ್",
+        "price": 60
+      },
+      {
+        "id": "kanakambara",
+        "label": "ಕನಕಾಂಬರ",
+        "unit": "ಮೀಟರ್",
+        "price": 80
+      },
+      {
+        "id": "sevanthige",
+        "label": "ಸೇವಂತಿಗೆ",
+        "unit": "ಮೀಟರ್",
+        "price": null
+      },
+      {
+        "id": "gulabi",
+        "label": "ಗುಲಾಬಿ",
+        "unit": "ಮೀಟರ್",
+        "price": 50
+      }
+    ]
+  }
+}

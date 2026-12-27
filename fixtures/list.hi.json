@@ -1,0 +1,53 @@
+{
+  "v": 1,
+  "kind": "list",
+  "name": "ऑटो हिसाब",
+  "lang": "hi-IN",
+  "icon": "auto",
+  "fields": [
+    {
+      "id": "kamai",
+      "label": "कमाई",
+      "type": "money",
+      "required": false
+    },
+    {
+      "id": "diesel",
+      "label": "डीज़ल",
+      "type": "money",
+      "required": false
+    },
+    {
+      "id": "note",
+      "label": "नोट",
+      "type": "text",
+      "required": false
+    }
+  ],
+  "action": {
+    "label": "हिसाब लिखो"
+  },
+  "totals": [
+    {
+      "label": "आज की बचत",
+      "op": "sum",
+      "plus": ["kamai"],
+      "minus": ["diesel"],
+      "period": "today"
+    },
+    {
+      "label": "आज की कमाई",
+      "op": "sum",
+      "plus": ["kamai"],
+      "minus": [],
+      "period": "today"
+    },
+    {
+      "label": "आज का डीज़ल",
+      "op": "sum",
+      "plus": ["diesel"],
+      "minus": [],
+      "period": "today"
+    }
+  ]
+}

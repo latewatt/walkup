@@ -1,0 +1,70 @@
+{
+  "v": 1,
+  "kind": "jobs",
+  "name": "టైలర్ ఆర్డర్లు",
+  "lang": "te-IN",
+  "icon": "scissors",
+  "fields": [
+    {
+      "id": "customer",
+      "label": "కస్టమర్ పేరు",
+      "type": "person",
+      "required": true
+    },
+    {
+      "id": "phone",
+      "label": "ఫోన్ నంబర్",
+      "type": "phone",
+      "required": false
+    },
+    {
+      "id": "cloth",
+      "label": "ఏం కుట్టాలి",
+      "type": "text",
+      "required": true
+    },
+    {
+      "id": "due_date",
+      "label": "ఇచ్చే తేదీ",
+      "type": "date",
+      "required": true
+    },
+    {
+      "id": "balance_due",
+      "label": "బాకీ డబ్బు",
+      "type": "money",
+      "required": false
+    }
+  ],
+  "action": {
+    "label": "కొత్త ఆర్డర్"
+  },
+  "totals": [
+    {
+      "label": "రావాల్సిన బాకీ",
+      "op": "sum",
+      "plus": ["balance_due"],
+      "minus": [],
+      "period": "all",
+      "where": {
+        "field": "done",
+        "is": false
+      }
+    },
+    {
+      "label": "మిగిలిన ఆర్డర్లు",
+      "op": "count",
+      "plus": [],
+      "minus": [],
+      "period": "all",
+      "where": {
+        "field": "done",
+        "is": false
+      }
+    }
+  ],
+  "jobs": {
+    "due": "due_date",
+    "doneLabel": "కుట్టడం అయింది"
+  }
+}

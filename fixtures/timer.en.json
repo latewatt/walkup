@@ -1,0 +1,33 @@
+{
+  "v": 1,
+  "kind": "timer",
+  "name": "Kitchen Timer",
+  "lang": "en-IN",
+  "icon": "pot",
+  "fields": [],
+  "action": {
+    "label": "Start"
+  },
+  "totals": [],
+  "timer": {
+    "mode": "down",
+    "presets": [
+      {
+        "label": "Boil milk",
+        "seconds": 300
+      },
+      {
+        "label": "Dal whistle",
+        "seconds": 600
+      },
+      {
+        "label": "Rice steam",
+        "seconds": 900
+      },
+      {
+        "label": "Chai boil",
+        "seconds": 180
+      }
+    ]
+  }
+}

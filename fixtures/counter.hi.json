@@ -1,0 +1,38 @@
+{
+  "v": 1,
+  "kind": "counter",
+  "name": "चाय की गिनती",
+  "lang": "hi-IN",
+  "icon": "cup",
+  "fields": [],
+  "action": {
+    "label": "+1 चाय"
+  },
+  "totals": [
+    {
+      "label": "आज के कप",
+      "op": "sum",
+      "plus": ["count"],
+      "minus": [],
+      "period": "today"
+    },
+    {
+      "label": "आज की कमाई",
+      "op": "sum",
+      "plus": ["amount"],
+      "minus": [],
+      "period": "today"
+    }
+  ],
+  "counter": {
+    "items": [
+      {
+        "id": "chai",
+        "label": "चाय",
+        "step": 1,
+        "price": 10
+      }
+    ],
+    "reset": "daily"
+  }
+}
