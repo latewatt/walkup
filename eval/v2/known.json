@@ -1,0 +1,323 @@
+[
+  {
+    "id": "k-1",
+    "lang": "en-IN",
+    "who": "desk",
+    "text": "count how many days since I last smoked",
+    "right": "Logs when I last smoked and shows how many days have passed since then.",
+    "outcome": [
+      "app"
+    ],
+    "steps": [
+      {
+        "day": 0,
+        "time": "10:00"
+      },
+      {
+        "enter": [
+          {
+            "date": "0"
+          }
+        ]
+      },
+      {
+        "day": 6,
+        "time": "10:00"
+      },
+      {
+        "see": 6,
+        "unit": "days",
+        "as": "days since last smoked"
+      }
+    ]
+  },
+  {
+    "id": "k-2",
+    "lang": "en-IN",
+    "who": "desk",
+    "text": "I want to save 20000 for a phone, show how much is left",
+    "right": "Logs money saved toward the 20000 phone goal and shows how much is left to save.",
+    "outcome": [
+      "app"
+    ],
+    "steps": [
+      {
+        "day": 0,
+        "time": "10:00"
+      },
+      {
+        "enter": [
+          {
+            "money": 4500
+          }
+        ]
+      },
+      {
+        "day": 2,
+        "time": "14:00"
+      },
+      {
+        "enter": [
+          {
+            "money": 3200
+          }
+        ]
+      },
+      {
+        "see": 12300,
+        "as": "amount left to save"
+      }
+    ]
+  },
+  {
+    "id": "k-3",
+    "lang": "en-IN",
+    "who": "desk",
+    "text": "split the dinner bill between me and my 4 friends",
+    "right": "Divides the entered dinner bill equally among 5 people.",
+    "outcome": [
+      "app"
+    ],
+    "steps": [
+      {
+        "day": 0,
+        "time": "21:00"
+      },
+      {
+        "enter": [
+          {
+            "money": 1850
+          }
+        ]
+      },
+      {
+        "see": 370,
+        "as": "what each person pays"
+      }
+    ]
+  },
+  {
+    "id": "k-4",
+    "lang": "en-IN",
+    "who": "desk",
+    "text": "convert dollars to rupees",
+    "right": "Converts an entered dollar amount into rupees using the exchange rate set by the user.",
+    "outcome": [
+      "app"
+    ],
+    "steps": [
+      {
+        "day": 0,
+        "time": "11:00"
+      },
+      {
+        "set": [
+          {
+            "number": 86
+          }
+        ]
+      },
+      {
+        "enter": [
+          {
+            "number": 35
+          }
+        ]
+      },
+      {
+        "see": 3010,
+        "as": "amount in rupees"
+      }
+    ]
+  },
+  {
+    "id": "k-5",
+    "lang": "en-IN",
+    "who": "desk",
+    "text": "who is on kitchen duty today in our hostel, 4 people take turns",
+    "right": "Rotates daily through the 4 people and shows whose turn it is for kitchen duty today.",
+    "outcome": [
+      "app"
+    ],
+    "steps": [
+      {
+        "day": 0,
+        "time": "08:00"
+      },
+      {
+        "set": [
+          {
+            "names": [
+              "Asha",
+              "Bala",
+              "Chitra",
+              "Dev"
+            ]
+          }
+        ]
+      },
+      {
+        "see": "Asha",
+        "in": "turn"
+      },
+      {
+        "day": 1,
+        "time": "08:00"
+      },
+      {
+        "see": "Bala",
+        "in": "turn"
+      },
+      {
+        "day": 4,
+        "time": "08:00"
+      },
+      {
+        "see": "Asha",
+        "in": "turn"
+      }
+    ]
+  },
+  {
+    "id": "k-6",
+    "lang": "en-IN",
+    "who": "work",
+    "text": "I sell plants and forget which ones need watering today",
+    "right": "Tracks each plant's watering cycle, shows which plants are due today, and updates when watered.",
+    "outcome": [
+      "app"
+    ],
+    "steps": [
+      {
+        "day": 0,
+        "time": "08:00"
+      },
+      {
+        "enter": [
+          {
+            "text": "Tulsi"
+          },
+          {
+            "number": 2
+          },
+          {
+            "date": "0"
+          }
+        ]
+      },
+      {
+        "enter": [
+          {
+            "text": "Rose"
+          },
+          {
+            "number": 5
+          },
+          {
+            "date": "0"
+          }
+        ]
+      },
+      {
+        "day": 3,
+        "time": "08:00"
+      },
+      {
+        "see": "Tulsi",
+        "in": "due"
+      },
+      {
+        "not": "Rose",
+        "in": "due"
+      },
+      {
+        "done": "Tulsi"
+      },
+      {
+        "not": "Tulsi",
+        "in": "due"
+      },
+      {
+        "day": 5,
+        "time": "08:00"
+      },
+      {
+        "see": "Tulsi",
+        "in": "due"
+      },
+      {
+        "see": "Rose",
+        "in": "due"
+      }
+    ]
+  },
+  {
+    "id": "k-7",
+    "lang": "en-IN",
+    "who": "desk",
+    "text": "track my baby's feeding times",
+    "right": "Logs each feeding time and shows how many hours have passed since the last feeding.",
+    "outcome": [
+      "app"
+    ],
+    "steps": [
+      {
+        "day": 0,
+        "time": "07:00"
+      },
+      {
+        "enter": [
+          {
+            "time": "07:00"
+          }
+        ]
+      },
+      {
+        "day": 0,
+        "time": "10:30"
+      },
+      {
+        "enter": [
+          {
+            "time": "10:30"
+          }
+        ]
+      },
+      {
+        "day": 0,
+        "time": "15:30"
+      },
+      {
+        "see": 5,
+        "unit": "hours",
+        "as": "hours since last feeding"
+      }
+    ]
+  },
+  {
+    "id": "k-8",
+    "lang": "en-IN",
+    "who": "desk",
+    "text": "remind me to drink water every hour",
+    "right": "Runs a repeating 1-hour timer while open and warns that it cannot ring when the app is closed.",
+    "outcome": [
+      "app"
+    ],
+    "notice": true,
+    "steps": [
+      {
+        "rings": 3600
+      }
+    ]
+  },
+  {
+    "id": "k-9",
+    "lang": "en-IN",
+    "who": "desk",
+    "text": "make me a quiz about Indian history",
+    "right": "Honestly says it cannot build a quiz and offers a related study or score tracker instead.",
+    "outcome": [
+      "cannot"
+    ]
+  }
+]

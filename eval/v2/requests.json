@@ -1,0 +1,1192 @@
+[
+  {
+    "id": "a-01",
+    "lang": "en-IN",
+    "who": "work",
+    "text": "I paint walls on contract. For each room I note the length and width in feet, and I charge 18 rupees per square foot. Show me the cost for each room and my total earnings.",
+    "right": "Computes each room's cost from length, width and 18 rupees per sq ft, and shows total earnings.",
+    "outcome": [
+      "app"
+    ],
+    "steps": [
+      {
+        "day": 0,
+        "time": "10:00"
+      },
+      {
+        "enter": [
+          {
+            "number": 12
+          },
+          {
+            "number": 10
+          }
+        ]
+      },
+      {
+        "see": 2160,
+        "as": "cost for the first room"
+      },
+      {
+        "enter": [
+          {
+            "number": 14
+          },
+          {
+            "number": 9
+          }
+        ]
+      },
+      {
+        "see": 2268,
+        "as": "cost for the second room"
+      },
+      {
+        "see": 4428,
+        "as": "total painting earnings"
+      }
+    ]
+  },
+  {
+    "id": "a-02",
+    "lang": "en-IN",
+    "who": "desk",
+    "text": "quick discount calculator, I type the original price and the discount percentage and it shows the final price right away",
+    "right": "Takes an original price and discount percentage and immediately shows the final price.",
+    "outcome": [
+      "app"
+    ],
+    "steps": [
+      {
+        "day": 0,
+        "time": "12:00"
+      },
+      {
+        "enter": [
+          {
+            "money": 2400
+          },
+          {
+            "number": 15
+          }
+        ]
+      },
+      {
+        "see": 2040,
+        "as": "final price after discount"
+      }
+    ]
+  },
+  {
+    "id": "a-03",
+    "lang": "en-IN",
+    "who": "desk",
+    "text": "bike trip petrol cost calculator: my bike gives 45 km per litre, I enter the trip distance in km and set the petrol price per litre in rupees when it changes, show the trip fuel cost",
+    "right": "Uses 45 km/L and the user-set petrol price per litre to calculate fuel cost for a given distance.",
+    "outcome": [
+      "app"
+    ],
+    "steps": [
+      {
+        "day": 0,
+        "time": "09:00"
+      },
+      {
+        "set": [
+          {
+            "money": 108
+          }
+        ]
+      },
+      {
+        "enter": [
+          {
+            "number": 135
+          }
+        ]
+      },
+      {
+        "see": 324,
+        "as": "trip fuel cost"
+      }
+    ]
+  },
+  {
+    "id": "a-04",
+    "lang": "en-IN",
+    "who": "desk",
+    "text": "Rohan, Priya, Kabir and Sneha are on a Goa trip. Whenever someone pays I log who paid and the amount, and want to see each person's total and how much each gets back or owes if split equally.",
+    "right": "Logs trip expenses by person and shows each of the 4 people's equal-split balance, including anyone who paid nothing.",
+    "outcome": [
+      "app"
+    ],
+    "steps": [
+      {
+        "day": 0,
+        "time": "14:00"
+      },
+      {
+        "enter": [
+          {
+            "person": "Rohan"
+          },
+          {
+            "money": 2200
+          }
+        ]
+      },
+      {
+        "enter": [
+          {
+            "person": "Priya"
+          },
+          {
+            "money": 1000
+          }
+        ]
+      },
+      {
+        "enter": [
+          {
+            "person": "Sneha"
+          },
+          {
+            "money": 400
+          }
+        ]
+      },
+      {
+        "see": 1300,
+        "as": "how much Rohan gets back"
+      },
+      {
+        "see": 900,
+        "as": "how much Kabir owes"
+      }
+    ]
+  },
+  {
+    "id": "a-05",
+    "lang": "en-IN",
+    "who": "work",
+    "text": "I run a small bakery and buy flour and butter on credit from wholesalers. I need to track how much I owe each supplier when I take stock and when I pay them back.",
+    "right": "Tracks how much I owe each supplier, rising when I take stock and dropping when I pay back.",
+    "outcome": [
+      "app"
+    ],
+    "steps": [
+      {
+        "day": 0,
+        "time": "09:00"
+      },
+      {
+        "enter": [
+          {
+            "person": "Sharma Traders"
+          },
+          {
+            "money": 3400
+          }
+        ],
+        "dir": "more"
+      },
+      {
+        "day": 1,
+        "time": "11:00"
+      },
+      {
+        "enter": [
+          {
+            "person": "Sharma Traders"
+          },
+          {
+            "money": 1500
+          }
+        ],
+        "dir": "less"
+      },
+      {
+        "enter": [
+          {
+            "person": "Gupta Dairy"
+          },
+          {
+            "money": 2100
+          }
+        ],
+        "dir": "more"
+      },
+      {
+        "see": 1900,
+        "as": "amount I owe Sharma Traders"
+      },
+      {
+        "see": 4000,
+        "as": "total amount I owe suppliers"
+      }
+    ]
+  },
+  {
+    "id": "a-06",
+    "lang": "en-IN",
+    "who": "desk",
+    "text": "Three of us flatmates, Vikram, Arjun and Neil, take turns buying the 20L water jar. It does not happen daily, just move to the next person whenever someone marks it bought.",
+    "right": "Shows whose turn it is among Vikram, Arjun and Neil, advancing only when marked done.",
+    "outcome": [
+      "app"
+    ],
+    "steps": [
+      {
+        "day": 0,
+        "time": "10:00"
+      },
+      {
+        "see": "Vikram",
+        "in": "turn"
+      },
+      {
+        "day": 2,
+        "time": "10:00"
+      },
+      {
+        "see": "Vikram",
+        "in": "turn"
+      },
+      {
+        "done": true
+      },
+      {
+        "see": "Arjun",
+        "in": "turn"
+      },
+      {
+        "done": true
+      },
+      {
+        "see": "Neil",
+        "in": "turn"
+      },
+      {
+        "done": true
+      },
+      {
+        "see": "Vikram",
+        "in": "turn"
+      }
+    ]
+  },
+  {
+    "id": "a-07",
+    "lang": "en-IN",
+    "who": "desk",
+    "text": "keep my family birthdays and tell me how many days are left until the next birthday",
+    "right": "Stores family birthdays and counts days remaining until the nearest upcoming birthday each year.",
+    "outcome": [
+      "app"
+    ],
+    "steps": [
+      {
+        "day": 0,
+        "time": "09:00"
+      },
+      {
+        "enter": [
+          {
+            "person": "Mom"
+          },
+          {
+            "date": "+12"
+          }
+        ]
+      },
+      {
+        "enter": [
+          {
+            "person": "Dad"
+          },
+          {
+            "date": "+40"
+          }
+        ]
+      },
+      {
+        "day": 4,
+        "time": "09:00"
+      },
+      {
+        "see": 8,
+        "unit": "days",
+        "as": "days until the next birthday"
+      },
+      {
+        "day": 15,
+        "time": "09:00"
+      },
+      {
+        "see": 25,
+        "unit": "days",
+        "as": "days until the next birthday"
+      }
+    ]
+  },
+  {
+    "id": "a-08",
+    "lang": "en-IN",
+    "who": "desk",
+    "text": "show me live IPL cricket scores and alert me whenever a wicket falls",
+    "right": "Honestly says it cannot fetch live cricket scores and offers a manual match score tracker instead.",
+    "outcome": [
+      "cannot"
+    ]
+  },
+  {
+    "id": "a-09",
+    "lang": "en-IN",
+    "who": "work",
+    "text": "I roast peanuts on a cart and have to stir the pan every 4 minutes so they don't burn. Give me a repeating buzzer.",
+    "right": "Provides a repeating 4-minute timer while open and warns that it cannot ring when the app is closed.",
+    "outcome": [
+      "app"
+    ],
+    "notice": true,
+    "steps": [
+      {
+        "rings": 240
+      }
+    ]
+  },
+  {
+    "id": "a-10",
+    "lang": "hi-IN",
+    "who": "work",
+    "text": "मेरा सैलून है, इस महीने 35000 रुपये कमाने का टारगेट रखा है। रोज़ की कमाई लिखूँ और दिखे कि कुल कितना हुआ और टारगेट पूरा होने में कितना बाकी है।",
+    "right": "Logs salon earnings toward the 35000 monthly target and shows total earned and amount remaining.",
+    "outcome": [
+      "app"
+    ],
+    "steps": [
+      {
+        "day": 0,
+        "time": "20:00"
+      },
+      {
+        "enter": [
+          {
+            "money": 4800
+          }
+        ]
+      },
+      {
+        "day": 1,
+        "time": "20:00"
+      },
+      {
+        "enter": [
+          {
+            "money": 6500
+          }
+        ]
+      },
+      {
+        "day": 2,
+        "time": "20:00"
+      },
+      {
+        "enter": [
+          {
+            "money": 5200
+          }
+        ]
+      },
+      {
+        "see": 16500,
+        "as": "total earned so far"
+      },
+      {
+        "see": 18500,
+        "as": "amount left to reach target"
+      }
+    ]
+  },
+  {
+    "id": "a-11",
+    "lang": "hi-IN",
+    "who": "work",
+    "text": "मैं सिलाई का काम करता हूँ। ग्राहक का नाम, क्या सिलना है और देने की तारीख लिखनी है। आज या उससे पहले कितने ऑर्डर देने बाकी हैं वो गिनती दिखनी चाहिए, और पूरा होने पर टिक कर सकूँ।",
+    "right": "Tracks tailoring orders with due dates, counts orders due today or overdue and not done, and lets you mark them done.",
+    "outcome": [
+      "app"
+    ],
+    "steps": [
+      {
+        "day": 0,
+        "time": "10:00"
+      },
+      {
+        "enter": [
+          {
+            "person": "Ramesh"
+          },
+          {
+            "text": "Kurta"
+          },
+          {
+            "date": "+1"
+          }
+        ]
+      },
+      {
+        "enter": [
+          {
+            "person": "Sunita"
+          },
+          {
+            "text": "Blouse"
+          },
+          {
+            "date": "+2"
+          }
+        ]
+      },
+      {
+        "enter": [
+          {
+            "person": "Deepak"
+          },
+          {
+            "text": "Pant"
+          },
+          {
+            "date": "+2"
+          }
+        ]
+      },
+      {
+        "enter": [
+          {
+            "person": "Meera"
+          },
+          {
+            "text": "Suit"
+          },
+          {
+            "date": "+6"
+          }
+        ]
+      },
+      {
+        "day": 2,
+        "time": "10:00"
+      },
+      {
+        "see": 3,
+        "as": "orders due now"
+      },
+      {
+        "done": "Ramesh"
+      },
+      {
+        "see": 2,
+        "as": "orders due now after finishing one"
+      }
+    ]
+  },
+  {
+    "id": "a-12",
+    "lang": "hi-IN",
+    "who": "desk",
+    "text": "मेरी ट्रेन का लाइव स्टेटस और पीएनआर कन्फर्म हुआ या नहीं, ये चेक करने वाला ऐप बना दो।",
+    "right": "Explains in Hindi that it cannot check live train or PNR status and offers a manual travel checklist.",
+    "outcome": [
+      "cannot"
+    ]
+  },
+  {
+    "id": "a-13",
+    "lang": "hi-IN",
+    "who": "desk",
+    "text": "bhai roz subah apna weight kg mein likhna hai, mujhe latest weight, sabse kam, sabse zyada aur average dikhna chahiye",
+    "right": "Logs daily weight in Hindi (Devanagari) and shows latest, minimum, maximum and average weight.",
+    "outcome": [
+      "app"
+    ],
+    "steps": [
+      {
+        "day": 0,
+        "time": "07:00"
+      },
+      {
+        "enter": [
+          {
+            "number": 78
+          }
+        ]
+      },
+      {
+        "day": 1,
+        "time": "07:00"
+      },
+      {
+        "enter": [
+          {
+            "number": 74
+          }
+        ]
+      },
+      {
+        "day": 2,
+        "time": "07:00"
+      },
+      {
+        "enter": [
+          {
+            "number": 82
+          }
+        ]
+      },
+      {
+        "day": 3,
+        "time": "07:00"
+      },
+      {
+        "enter": [
+          {
+            "number": 76
+          }
+        ]
+      },
+      {
+        "see": 76,
+        "as": "latest weight"
+      },
+      {
+        "see": 74,
+        "as": "lowest weight"
+      },
+      {
+        "see": 82,
+        "as": "highest weight"
+      },
+      {
+        "see": 77.5,
+        "as": "average weight"
+      }
+    ]
+  },
+  {
+    "id": "a-14",
+    "lang": "hi-IN",
+    "who": "work",
+    "text": "yaar meri nariyal pani ki dukaan hai, ek nariyal 50 rupaye ka hai. Har nariyal pe ek baar tap karun aur aaj ki kul kamai dikhe",
+    "right": "Counts coconut sales at 50 rupees per tap in Hindi (Devanagari), showing today's earnings and resetting daily.",
+    "outcome": [
+      "app"
+    ],
+    "steps": [
+      {
+        "day": 0,
+        "time": "11:00"
+      },
+      {
+        "tap": 7
+      },
+      {
+        "see": 350,
+        "as": "today's coconut earnings"
+      },
+      {
+        "day": 1,
+        "time": "10:00"
+      },
+      {
+        "tap": 4
+      },
+      {
+        "see": 200,
+        "as": "next day's coconut earnings"
+      }
+    ]
+  },
+  {
+    "id": "a-15",
+    "lang": "kn-IN",
+    "who": "work",
+    "text": "ನನ್ನ ಬೇಕರಿಯಲ್ಲಿ ಓವನ್, ಮಿಕ್ಸರ್, ಫ್ರಿಡ್ಜ್ ಎಲ್ಲಾ ಎಷ್ಟು ದಿನಕ್ಕೊಮ್ಮೆ ಕ್ಲೀನ್ ಮಾಡ್ಬೇಕು ಅಂತ ಮರೆತುಹೋಗುತ್ತೆ. ಪ್ರತಿ ಮೆಷಿನ್ ಹೆಸರು, ಎಷ್ಟು ದಿನಕ್ಕೊಮ್ಮೆ, ಕೊನೆ ಸಲ ಯಾವಾಗ ಮಾಡಿದ್ದು ಬರೆದಿಡ್ಬೇಕು. ಇವತ್ತು ಯಾವುದು ಬಾಕಿ ಇದೆ ಮತ್ತು ಒಟ್ಟು ಎಷ್ಟು ಬಾಕಿ ಇವೆ ಅಂತ ತೋರಿಸ್ಬೇಕು.",
+    "right": "Tracks cleaning intervals for bakery machines, lists which ones are due, counts how many are due now, and updates when marked done.",
+    "outcome": [
+      "app"
+    ],
+    "steps": [
+      {
+        "day": 0,
+        "time": "08:00"
+      },
+      {
+        "enter": [
+          {
+            "text": "Oven"
+          },
+          {
+            "number": 3
+          },
+          {
+            "date": "0"
+          }
+        ]
+      },
+      {
+        "enter": [
+          {
+            "text": "Mixer"
+          },
+          {
+            "number": 4
+          },
+          {
+            "date": "0"
+          }
+        ]
+      },
+      {
+        "enter": [
+          {
+            "text": "Fridge"
+          },
+          {
+            "number": 10
+          },
+          {
+            "date": "0"
+          }
+        ]
+      },
+      {
+        "day": 4,
+        "time": "08:00"
+      },
+      {
+        "see": "Oven",
+        "in": "due"
+      },
+      {
+        "see": "Mixer",
+        "in": "due"
+      },
+      {
+        "not": "Fridge",
+        "in": "due"
+      },
+      {
+        "see": 2,
+        "as": "machines due for cleaning today"
+      },
+      {
+        "done": "Oven"
+      },
+      {
+        "not": "Oven",
+        "in": "due"
+      },
+      {
+        "see": "Mixer",
+        "in": "due"
+      }
+    ]
+  },
+  {
+    "id": "a-16",
+    "lang": "kn-IN",
+    "who": "desk",
+    "text": "ನಮ್ಮ ಫ್ಲಾಟ್‌ನಲ್ಲಿ ಕಿರಣ್, ದೀಪಾ ಮತ್ತು ಸುರೇಶ್ ಪ್ರತಿ ವಾರ ಒಬ್ಬೊಬ್ಬರು ಕಸ ಹಾಕೋ ಡ್ಯೂಟಿ ತಗೋತೀವಿ. ಈ ವಾರ ಯಾರ ಸರದಿ ಅಂತ ತೋರಿಸೋ ಆ್ಯಪ್ ಬೇಕು.",
+    "right": "Rotates garbage duty weekly among Kiran, Deepa and Suresh in Kannada.",
+    "outcome": [
+      "app"
+    ],
+    "steps": [
+      {
+        "day": 0,
+        "time": "09:00"
+      },
+      {
+        "see": "ಕಿರಣ್",
+        "in": "turn"
+      },
+      {
+        "day": 3,
+        "time": "09:00"
+      },
+      {
+        "see": "ಕಿರಣ್",
+        "in": "turn"
+      },
+      {
+        "day": 7,
+        "time": "09:00"
+      },
+      {
+        "see": "ದೀಪಾ",
+        "in": "turn"
+      },
+      {
+        "day": 14,
+        "time": "09:00"
+      },
+      {
+        "see": "ಸುರೇಶ್",
+        "in": "turn"
+      },
+      {
+        "day": 21,
+        "time": "09:00"
+      },
+      {
+        "see": "ಕಿರಣ್",
+        "in": "turn"
+      }
+    ]
+  },
+  {
+    "id": "a-17",
+    "lang": "ta-IN",
+    "who": "work",
+    "text": "என் கடையில் மூணு பசங்க வேலை செய்றாங்க: கார்த்திக், பாலா, செந்தில். தினமும் யார் எவ்ளோ சேல்ஸ் பண்ணாங்கன்னு பதிஞ்சு, ஆளுக்கு மொத்தம் எவ்ளோ சேல்ஸ் ஆச்சுன்னு பார்க்கணும்.",
+    "right": "Logs sales picked from the 3 staff names and groups total sales per person in Tamil.",
+    "outcome": [
+      "app"
+    ],
+    "steps": [
+      {
+        "day": 0,
+        "time": "14:00"
+      },
+      {
+        "enter": [
+          {
+            "person": "கார்த்திக்"
+          },
+          {
+            "money": 1800
+          }
+        ]
+      },
+      {
+        "enter": [
+          {
+            "person": "பாலா"
+          },
+          {
+            "money": 1250
+          }
+        ]
+      },
+      {
+        "day": 1,
+        "time": "18:00"
+      },
+      {
+        "enter": [
+          {
+            "person": "கார்த்திக்"
+          },
+          {
+            "money": 2350
+          }
+        ]
+      },
+      {
+        "enter": [
+          {
+            "person": "செந்தில்"
+          },
+          {
+            "money": 1600
+          }
+        ]
+      },
+      {
+        "see": 4150,
+        "as": "total sales by Karthik"
+      },
+      {
+        "see": 1600,
+        "as": "total sales by Senthil"
+      }
+    ]
+  },
+  {
+    "id": "a-18",
+    "lang": "ta-IN",
+    "who": "desk",
+    "text": "என் தேர்வுக்கு இன்னும் எத்தனை நாள் இருக்குன்னு காட்டணும், தேர்வு தேதியை நான் ஆப்புல போட்டுப்பேன். கூடவே தினமும் எத்தனை மணி நேரம் படிச்சேன்னு எழுதி மொத்த மணி நேரமும் பார்க்கணும்.",
+    "right": "Counts down days until a user-set exam date and sums daily study hours in Tamil.",
+    "outcome": [
+      "app"
+    ],
+    "steps": [
+      {
+        "day": 0,
+        "time": "09:00"
+      },
+      {
+        "set": [
+          {
+            "date": "+24"
+          }
+        ]
+      },
+      {
+        "enter": [
+          {
+            "number": 3.5
+          }
+        ]
+      },
+      {
+        "day": 5,
+        "time": "20:00"
+      },
+      {
+        "enter": [
+          {
+            "number": 4.5
+          }
+        ]
+      },
+      {
+        "see": 19,
+        "unit": "days",
+        "as": "days left until exam"
+      },
+      {
+        "see": 8,
+        "as": "total hours studied"
+      }
+    ]
+  },
+  {
+    "id": "a-19",
+    "lang": "te-IN",
+    "who": "work",
+    "text": "నాది కూరగాయల హోల్‌సేల్ దుకాణం. చిల్లర వ్యాపారులు అరువు తీసుకుని తర్వాత డబ్బులు ఇస్తారు. ఎవరి దగ్గర ఎంత బాకీ ఉందో, మొత్తం ఎంత రావాలో చూడాలి.",
+    "right": "Tracks credit owed by each retailer and total receivable balance in Telugu.",
+    "outcome": [
+      "app"
+    ],
+    "steps": [
+      {
+        "day": 0,
+        "time": "07:00"
+      },
+      {
+        "enter": [
+          {
+            "person": "రాజు"
+          },
+          {
+            "money": 2600
+          }
+        ],
+        "dir": "more"
+      },
+      {
+        "enter": [
+          {
+            "person": "లక్ష్మి"
+          },
+          {
+            "money": 1900
+          }
+        ],
+        "dir": "more"
+      },
+      {
+        "day": 1,
+        "time": "10:00"
+      },
+      {
+        "enter": [
+          {
+            "person": "రాజు"
+          },
+          {
+            "money": 850
+          }
+        ],
+        "dir": "less"
+      },
+      {
+        "see": 1750,
+        "as": "amount Raju owes"
+      },
+      {
+        "see": 3650,
+        "as": "total amount owed to me"
+      }
+    ]
+  },
+  {
+    "id": "a-20",
+    "lang": "te-IN",
+    "who": "work",
+    "text": "మా ఊర్లో రేపు వర్షం పడుతుందా లేదా అని లైవ్ వాతావరణం చెప్పే యాప్ చేయండి, పంటకు నీళ్ళు పెట్టాలా వద్దా తెలుసుకోవాలి.",
+    "right": "Explains in Telugu that it cannot provide live weather forecasts and offers a manual irrigation log.",
+    "outcome": [
+      "cannot"
+    ]
+  },
+  {
+    "id": "a-21",
+    "lang": "mr-IN",
+    "who": "work",
+    "text": "मी कापसाचा दलाल आहे. वजन क्विंटलमध्ये आणि भाव रुपये प्रति क्विंटल टाकला की एकूण रक्कम आणि माझं 2 टक्के कमिशन लगेच दिसायला हवं.",
+    "right": "Immediately computes total cotton bill and 2 percent brokerage commission from weight and rate in Marathi.",
+    "outcome": [
+      "app"
+    ],
+    "steps": [
+      {
+        "day": 0,
+        "time": "11:00"
+      },
+      {
+        "enter": [
+          {
+            "number": 15
+          },
+          {
+            "money": 7200
+          }
+        ]
+      },
+      {
+        "see": 108000,
+        "as": "total bill amount"
+      },
+      {
+        "see": 2160,
+        "as": "2 percent commission"
+      }
+    ]
+  },
+  {
+    "id": "a-22",
+    "lang": "bn-IN",
+    "who": "desk",
+    "text": "বাবার চোখের ড্রপ কখন দিলাম সেটা সময় লিখে রাখতে চাই, আর শেষবার ড্রপ দেওয়ার পর কত ঘণ্টা হয়েছে সেটা যেন সামনেই দেখায়।",
+    "right": "Logs eye-drop times and shows hours elapsed since the last dose in Bengali.",
+    "outcome": [
+      "app"
+    ],
+    "steps": [
+      {
+        "day": 0,
+        "time": "08:00"
+      },
+      {
+        "enter": [
+          {
+            "time": "08:00"
+          }
+        ]
+      },
+      {
+        "day": 0,
+        "time": "12:00"
+      },
+      {
+        "enter": [
+          {
+            "time": "12:00"
+          }
+        ]
+      },
+      {
+        "day": 0,
+        "time": "18:00"
+      },
+      {
+        "see": 6,
+        "unit": "hours",
+        "as": "hours since last eye drops"
+      }
+    ]
+  },
+  {
+    "id": "a-23",
+    "lang": "gu-IN",
+    "who": "work",
+    "text": "મારી નાસ્તાની લારી છે. રોજની આવક અને માલનો ખર્ચ લખવો છે, મહિનામાં 40000 ચોખ્ખો નફો કરવાનો ટાર્ગેટ છે, તો અત્યાર સુધી કેટલો નફો થયો અને ટાર્ગેટમાં કેટલા બાકી છે એ બતાવો.",
+    "right": "Logs daily income and expense, computes net profit toward the 40000 target, and shows remaining amount in Gujarati.",
+    "outcome": [
+      "app"
+    ],
+    "steps": [
+      {
+        "day": 0,
+        "time": "21:00"
+      },
+      {
+        "enter": [
+          {
+            "money": 4200
+          },
+          {
+            "money": 1500
+          }
+        ]
+      },
+      {
+        "day": 1,
+        "time": "21:00"
+      },
+      {
+        "enter": [
+          {
+            "money": 5100
+          },
+          {
+            "money": 1800
+          }
+        ]
+      },
+      {
+        "day": 2,
+        "time": "21:00"
+      },
+      {
+        "enter": [
+          {
+            "money": 4600
+          },
+          {
+            "money": 1400
+          }
+        ]
+      },
+      {
+        "see": 9200,
+        "as": "total net profit so far"
+      },
+      {
+        "see": 30800,
+        "as": "amount left to reach profit target"
+      }
+    ]
+  },
+  {
+    "id": "a-24",
+    "lang": "ml-IN",
+    "who": "desk",
+    "text": "വീട്ടിലെ ഗ്യാസ് സിലിണ്ടർ എപ്പോഴാണ് മാറിയതെന്ന് ഓർക്കാൻ പറ്റുന്നില്ല. മാറ്റിയ തീയതിയും വിലയും എഴുതി വയ്ക്കണം, അവസാനം മാറിയിട്ട് എത്ര ദിവസമായി എന്നും ശരാശരി വിലയും കാണിക്കണം.",
+    "right": "Logs gas cylinder change dates and prices, showing days since the last change and average price in Malayalam.",
+    "outcome": [
+      "app"
+    ],
+    "steps": [
+      {
+        "day": 0,
+        "time": "10:00"
+      },
+      {
+        "enter": [
+          {
+            "date": "0"
+          },
+          {
+            "money": 880
+          }
+        ]
+      },
+      {
+        "day": 28,
+        "time": "10:00"
+      },
+      {
+        "enter": [
+          {
+            "date": "0"
+          },
+          {
+            "money": 940
+          }
+        ]
+      },
+      {
+        "day": 37,
+        "time": "10:00"
+      },
+      {
+        "see": 9,
+        "unit": "days",
+        "as": "days since last gas cylinder"
+      },
+      {
+        "see": 910,
+        "as": "average gas cylinder price"
+      }
+    ]
+  },
+  {
+    "id": "a-25",
+    "lang": "pa-IN",
+    "who": "work",
+    "text": "ਮੇਰਾ ਟਰੈਕਟਰ ਕਿਰਾਏ 'ਤੇ ਚੱਲਦਾ ਹੈ। ਕਿਸਾਨ ਦਾ ਨਾਮ, ਕਿਰਾਏ ਦੀ ਰਕਮ ਤੇ ਪੈਸੇ ਮਿਲੇ ਜਾਂ ਨਹੀਂ ਲਿਖਣਾ ਹੈ। ਕਿੰਨੇ ਪੈਸੇ ਹਾਲੇ ਬਾਕੀ ਨੇ ਤੇ ਕੁੱਲ ਕਿੰਨੀ ਕਮਾਈ ਹੋਈ, ਦੋਵੇਂ ਦਿਸਣੇ ਚਾਹੀਦੇ ਨੇ।",
+    "right": "Logs tractor rentals with farmer, rent amount and paid status, showing unpaid balance and total rent in Punjabi.",
+    "outcome": [
+      "app"
+    ],
+    "steps": [
+      {
+        "day": 0,
+        "time": "11:00"
+      },
+      {
+        "enter": [
+          {
+            "person": "ਸੁਖਦੇਵ"
+          },
+          {
+            "money": 1800
+          },
+          {
+            "yes": false
+          }
+        ]
+      },
+      {
+        "enter": [
+          {
+            "person": "ਬਲਜੀਤ"
+          },
+          {
+            "money": 2400
+          },
+          {
+            "yes": true
+          }
+        ]
+      },
+      {
+        "enter": [
+          {
+            "person": "ਕੁਲਦੀਪ"
+          },
+          {
+            "money": 1350
+          },
+          {
+            "yes": false
+          }
+        ]
+      },
+      {
+        "see": 3150,
+        "as": "total unpaid rent"
+      },
+      {
+        "see": 5550,
+        "as": "total rent"
+      }
+    ]
+  }
+]
