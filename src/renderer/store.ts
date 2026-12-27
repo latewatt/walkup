@@ -114,6 +114,9 @@ function mergeMeta(current: AppMeta, patch: Partial<AppMeta>): AppMeta {
     ...(patch.ratePrices
       ? { ratePrices: { ...(current.ratePrices ?? {}), ...patch.ratePrices } }
       : {}),
+    ...(patch.settings
+      ? { settings: { ...(current.settings ?? {}), ...patch.settings } }
+      : {}),
   };
 }
 

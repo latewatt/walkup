@@ -1,6 +1,6 @@
 import { useMemo, useState } from "preact/hooks";
 import type { AppSpec } from "../../spec";
-import type { AppRecord, SpecField } from "../types";
+import type { AppRecord, SettingValue, SpecField, SpecSetting } from "../types";
 import {
   addLocalDays,
   formatIndianNumber,
@@ -11,7 +11,7 @@ import {
 } from "../format";
 import { AppIcon, UiIcon } from "../icons";
 import { getStrings } from "../strings";
-import { computeTotals } from "../totals";
+import { computeTotals, withComputed } from "../totals";
 import { EntrySheet, type EntrySheetResult } from "../components/EntrySheet";
 import { HeroHeader } from "../components/HeroHeader";
 
@@ -19,10 +19,13 @@ interface JobsViewProps {
   spec: AppSpec;
   records: AppRecord[];
   recentId: string | null;
+  effSettings: Record<string, SettingValue>;
   onAdd: (result: EntrySheetResult) => Promise<boolean>;
   onUpdate: (record: AppRecord, result: EntrySheetResult) => Promise<boolean>;
   onDelete: (record: AppRecord) => void;
   onToggleDone: (record: AppRecord, done: boolean) => void;
+  onSaveSetting: (settingId: string, value: SettingValue) => Promise<boolean>;
+  onEditSetting: (setting: SpecSetting) => void;
 }
 
 function getHeadlineField(spec: AppSpec): SpecField | undefined {
@@ -38,10 +41,13 @@ export function JobsView({
   spec,
   records,
   recentId,
+  effSettings,
   onAdd,
   onUpdate,
   onDelete,
   onToggleDone,
+  onSaveSetting,
+  onEditSetting,
 }: JobsViewProps) {
   const strings = getStrings(spec.lang);
   const jobsBlock = spec.jobs!;
@@ -53,7 +59,10 @@ export function JobsView({
   const [editing, setEditing] = useState<AppRecord | null>(null);
   const [showDone, setShowDone] = useState(false);
 
-  const totals = useMemo(() => computeTotals(spec, records, now), [spec, records]);
+  const totals = useMemo(
+    () => computeTotals(spec, records, now, effSettings),
+    [spec, records, effSettings],
+  );
   const headlineField = useMemo(() => getHeadlineField(spec), [spec]);
   const phoneField = useMemo(
     () => spec.fields.find((f) => f.type === "phone"),
@@ -139,16 +148,17 @@ export function JobsView({
   };
 
   const renderJobCard = (rec: AppRecord, isDone: boolean) => {
-    const dueStr = String(rec.values[jobsBlock.due] ?? "").trim();
+    const liveVals = withComputed(spec, rec.values, effSettings);
+    const dueStr = String(liveVals[jobsBlock.due] ?? "").trim();
     const headlineVal = headlineField
-      ? String(rec.values[headlineField.id] ?? "").trim()
+      ? String(liveVals[headlineField.id] ?? "").trim()
       : "";
     const phoneVal = phoneField
-      ? String(rec.values[phoneField.id] ?? "").trim()
+      ? String(liveVals[phoneField.id] ?? "").trim()
       : "";
     const moneyVal =
-      moneyField && rec.values[moneyField.id] !== null && rec.values[moneyField.id] !== undefined
-        ? Number(rec.values[moneyField.id])
+      moneyField && liveVals[moneyField.id] !== null && liveVals[moneyField.id] !== undefined
+        ? Number(liveVals[moneyField.id])
         : null;
 
     const detailFields = spec.fields.filter(
@@ -162,10 +172,11 @@ export function JobsView({
 
     const details = detailFields
       .map((f) => {
-        const v = rec.values[f.id];
+        const v = liveVals[f.id];
         if (v === null || v === undefined || String(v).trim() === "") return null;
         if (f.type === "yesno") return `${f.label}: ${v ? strings.yes : strings.no}`;
         if (f.type === "number") return `${f.label}: ${formatIndianNumber(Number(v))}`;
+        if (f.type === "money") return `${f.label}: ${formatMoney(Number(v))}`;
         if (f.type === "date") return `${f.label}: ${formatShortDate(String(v), now, spec.lang)}`;
         return String(v);
       })
@@ -249,7 +260,15 @@ export function JobsView({
 
   return (
     <>
-      <HeroHeader spec={spec} totals={totals} />
+      <HeroHeader
+        spec={spec}
+        totals={totals}
+        records={records}
+        effSettings={effSettings}
+        now={now}
+        onSaveSetting={onSaveSetting}
+        onEditSetting={onEditSetting}
+      />
 
       <main class="wu-body">
         {openJobs.length === 0 && doneJobs.length === 0 ? (
@@ -323,6 +342,7 @@ export function JobsView({
           title={editing ? strings.edit : spec.action.label}
           initialRecord={editing}
           knownPeople={knownPeople}
+          effSettings={effSettings}
           onSave={async (res) => {
             const ok = editing
               ? await onUpdate(editing, res)

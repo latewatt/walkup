@@ -57,6 +57,15 @@ describe("an entry counts when it happened, not when it was typed", () => {
   });
 });
 
+describe("shared expenses", () => {
+  it("cannot be saved without the name of who paid", () => {
+    const flat = fixture("list-flatmates.en.json");
+    const money = flat.fields.find((f) => f.type === "money" && !f.formula)!.id;
+    expect(canSave(flat, { [money]: 900 })).toBe(false);
+    expect(canSave(flat, { [money]: 900, [flat.group!.by]: "Asha" })).toBe(true);
+  });
+});
+
 describe("the scorer accepts what a person would do", () => {
   it("checks the interval of a repeating timer", () => {
     const water = fixture("timer-water.en.json");

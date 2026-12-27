@@ -90,6 +90,20 @@ export function playTimerAlarm(): void {
   }
 }
 
+export function playRepeatChime(): void {
+  vibrate([220, 120, 220]);
+  const ctx = getAudioContext();
+  if (!ctx) return;
+  if (ctx.state === "suspended") {
+    void ctx.resume();
+  }
+  try {
+    playChimeBurst(ctx);
+  } catch {
+    // Ignore
+  }
+}
+
 export function stopTimerAlarm(): void {
   if (alarmInterval !== null && typeof window !== "undefined") {
     window.clearInterval(alarmInterval);

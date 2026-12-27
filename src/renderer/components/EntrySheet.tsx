@@ -1,8 +1,16 @@
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { AppSpec } from "../../spec";
-import type { AppRecord, FieldValue, SpecField } from "../types";
+import type {
+  AppRecord,
+  FieldValue,
+  SettingValue,
+  SpecField,
+} from "../types";
 import {
   addLocalDays,
+  formatIndianNumber,
+  formatMoney,
+  formatTimeHHMM,
   localDateKey,
   parseDecimalInput,
   startOfLocalDay,
@@ -10,6 +18,12 @@ import {
 import { AppIcon, UiIcon } from "../icons";
 import { shrinkPhotoFile } from "../store";
 import { getStrings } from "../strings";
+import { canSave, withComputed } from "../totals";
+import {
+  explainMissingComputedField,
+  findMissingFieldIds,
+  getNeededFieldsForSave,
+} from "../display";
 
 export interface EntrySheetResult {
   values: Record<string, FieldValue>;
@@ -23,6 +37,7 @@ interface EntrySheetProps {
   initialPerson?: string;
   initialDirection?: "gave" | "got";
   knownPeople: string[];
+  effSettings?: Record<string, SettingValue>;
   onSave: (result: EntrySheetResult) => Promise<boolean> | boolean;
   onDelete?: () => void;
   onClose: () => void;
@@ -33,9 +48,11 @@ function buildInitialDraft(
   record: AppRecord | null | undefined,
   initialPerson: string | undefined,
   todayKey: string,
+  nowTime: string,
 ): Record<string, string | boolean> {
   const draft: Record<string, string | boolean> = {};
   for (const field of spec.fields) {
+    if (field.formula !== undefined) continue;
     const existing = record?.values[field.id];
     if (field.type === "yesno") {
       draft[field.id] = Boolean(existing);
@@ -44,6 +61,11 @@ function buildInitialDraft(
         typeof existing === "string" && existing.trim() !== ""
           ? existing
           : todayKey;
+    } else if (field.type === "time") {
+      draft[field.id] =
+        typeof existing === "string" && existing.trim() !== ""
+          ? existing
+          : nowTime;
     } else if (field.type === "person") {
       if (typeof existing === "string" && existing.trim() !== "") {
         draft[field.id] = existing;
@@ -61,6 +83,59 @@ function buildInitialDraft(
   return draft;
 }
 
+function parseDraft(
+  spec: AppSpec,
+  draft: Record<string, string | boolean>,
+  initialRecord?: AppRecord | null,
+): { values: Record<string, FieldValue>; numericErrors: Record<string, string> } {
+  const strings = getStrings(spec.lang);
+  const parsedValues: Record<string, FieldValue> = {};
+  const numericErrors: Record<string, string> = {};
+
+  if (initialRecord) {
+    for (const [k, v] of Object.entries(initialRecord.values)) {
+      parsedValues[k] = v;
+    }
+  }
+
+  for (const field of spec.fields) {
+    if (field.formula !== undefined) continue;
+    const raw = draft[field.id];
+    if (field.type === "yesno") {
+      parsedValues[field.id] = Boolean(raw);
+      continue;
+    }
+
+    const str = typeof raw === "string" ? raw.trim() : "";
+
+    if (field.type === "money" || field.type === "number") {
+      if (str === "") {
+        parsedValues[field.id] = null;
+      } else {
+        const num = parseDecimalInput(str);
+        if (num === null || num < 0) {
+          numericErrors[field.id] = strings.enterValidNumber;
+          parsedValues[field.id] = null;
+        } else if (
+          ((spec.kind === "balance" && spec.balance?.amount === field.id) ||
+            (spec.kind === "cycle" && spec.cycle?.every === field.id)) &&
+          num <= 0
+        ) {
+          numericErrors[field.id] = strings.enterPositiveNumber;
+          parsedValues[field.id] = num;
+        } else {
+          parsedValues[field.id] = num;
+        }
+      }
+      continue;
+    }
+
+    parsedValues[field.id] = str === "" ? null : str;
+  }
+
+  return { values: parsedValues, numericErrors };
+}
+
 export function EntrySheet({
   spec,
   title,
@@ -68,18 +143,19 @@ export function EntrySheet({
   initialPerson,
   initialDirection,
   knownPeople,
+  effSettings = {},
   onSave,
   onDelete,
   onClose,
 }: EntrySheetProps) {
   const strings = getStrings(spec.lang);
-  const hasRequiredFields = spec.fields.some((f) => f.required);
   const now = new Date();
   const todayKey = localDateKey(now);
   const tomorrowKey = localDateKey(addLocalDays(startOfLocalDay(now), 1));
+  const nowTime = formatTimeHHMM(now);
 
   const [draft, setDraft] = useState<Record<string, string | boolean>>(() =>
-    buildInitialDraft(spec, initialRecord, initialPerson, todayKey),
+    buildInitialDraft(spec, initialRecord, initialPerson, todayKey, nowTime),
   );
   const [direction, setDirection] = useState<"gave" | "got">(
     initialRecord?.direction ?? initialDirection ?? "gave",
@@ -89,6 +165,16 @@ export function EntrySheet({
   const [saving, setSaving] = useState(false);
   const [busyPhotoField, setBusyPhotoField] = useState<string | null>(null);
   const firstInputRef = useRef<HTMLInputElement | null>(null);
+
+  const needed = useMemo(() => getNeededFieldsForSave(spec), [spec]);
+  const liveParsed = useMemo(
+    () => parseDraft(spec, draft, initialRecord),
+    [spec, draft, initialRecord],
+  );
+  const liveComputed = useMemo(
+    () => withComputed(spec, liveParsed.values, effSettings),
+    [spec, liveParsed.values, effSettings],
+  );
 
   useEffect(() => {
     const onKey = (ev: KeyboardEvent) => {
@@ -126,59 +212,56 @@ export function EntrySheet({
     ev.preventDefault();
     if (saving) return;
     setSaveError(null);
-    const nextErrors: Record<string, string> = {};
-    const parsedValues: Record<string, FieldValue> = {};
 
-    // Preserve any unknown field keys from older spec versions when editing
-    if (initialRecord) {
-      for (const [k, v] of Object.entries(initialRecord.values)) {
-        parsedValues[k] = v;
-      }
-    }
+    const { values: parsedValues, numericErrors } = parseDraft(
+      spec,
+      draft,
+      initialRecord,
+    );
 
-    for (const field of spec.fields) {
-      const raw = draft[field.id];
-      if (field.type === "yesno") {
-        parsedValues[field.id] = Boolean(raw);
-        continue;
-      }
-
-      const str = typeof raw === "string" ? raw.trim() : "";
-
-      if (field.type === "money" || field.type === "number") {
-        if (str === "") {
-          if (field.required) {
-            nextErrors[field.id] = strings.requiredField;
-          } else {
-            parsedValues[field.id] = null;
-          }
-        } else {
-          const num = parseDecimalInput(str);
-          if (num === null || num < 0) {
-            nextErrors[field.id] = strings.enterValidNumber;
-          } else {
-            parsedValues[field.id] = num;
-          }
-        }
-        continue;
-      }
-
-      if (field.required && str === "") {
-        nextErrors[field.id] = strings.requiredField;
-      } else {
-        parsedValues[field.id] = str === "" ? null : str;
-      }
-    }
-
-    if (Object.keys(nextErrors).length > 0) {
-      setErrors(nextErrors);
+    if (Object.keys(numericErrors).length > 0) {
+      setErrors(numericErrors);
+      const firstId = Object.keys(numericErrors)[0]!;
+      const label = spec.fields.find((f) => f.id === firstId)?.label;
+      setSaveError(
+        label
+          ? `${label}: ${numericErrors[firstId]!}`
+          : numericErrors[firstId]!,
+      );
       return;
     }
+
+    // Use canSave from src/logic/ as the single source of truth (except calculator extra fields)
+    if (spec.kind !== "calculator" && !canSave(spec, parsedValues)) {
+      const missingIds = findMissingFieldIds(spec, parsedValues);
+      const nextErrors: Record<string, string> = {};
+      for (const id of missingIds) {
+        const isPos =
+          (spec.kind === "balance" && spec.balance?.amount === id) ||
+          (spec.kind === "cycle" && spec.cycle?.every === id);
+        nextErrors[id] =
+          isPos && parsedValues[id] !== null
+            ? strings.enterPositiveNumber
+            : strings.requiredField;
+      }
+      setErrors(nextErrors);
+      const labels = missingIds
+        .map((id) => spec.fields.find((f) => f.id === id)?.label)
+        .filter((x): x is string => Boolean(x));
+      setSaveError(
+        labels.length > 0
+          ? `${strings.fillMissing}: ${labels.join(" / ")}`
+          : strings.requiredField,
+      );
+      return;
+    }
+
+    const finalValues = withComputed(spec, parsedValues, effSettings);
 
     setSaving(true);
     try {
       const ok = await onSave({
-        values: parsedValues,
+        values: finalValues,
         ...(spec.kind === "balance" ? { direction } : {}),
       });
       if (!ok) {
@@ -192,10 +275,42 @@ export function EntrySheet({
   };
 
   const renderField = (field: SpecField, idx: number) => {
+    // Computed field: read-only live calculation, never an input
+    if (field.formula !== undefined) {
+      const val = liveComputed[field.id];
+      const hasVal = typeof val === "number" && Number.isFinite(val);
+      const formatted = hasVal
+        ? field.type === "money"
+          ? formatMoney(val)
+          : formatIndianNumber(val, { maxDecimals: 3 })
+        : "-";
+      return (
+        <div key={field.id} class="wu-computed-field">
+          <div class="wu-computed-label">{field.label}</div>
+          <div class="wu-computed-value wu-num">{formatted}</div>
+          {!hasVal && (
+            <div class="wu-computed-reason">
+              {explainMissingComputedField(
+                spec,
+                field.id,
+                liveParsed.values,
+                effSettings,
+              )}
+            </div>
+          )}
+        </div>
+      );
+    }
+
     const val = draft[field.id];
     const strVal = typeof val === "string" ? val : "";
     const err = errors[field.id];
     const inputId = `wu-f-${field.id}`;
+    const isMarkedNeeded = needed.ids.includes(field.id);
+    const fromNames =
+      field.from && Array.isArray(effSettings[field.from])
+        ? (effSettings[field.from] as string[])
+        : null;
 
     if (field.type === "yesno") {
       const boolVal = Boolean(val);
@@ -231,9 +346,7 @@ export function EntrySheet({
         <div key={field.id} class="wu-field">
           <label class="wu-field-label" for={inputId}>
             <span>{field.label}</span>
-            {hasRequiredFields && !field.required && (
-              <span class="wu-field-opt">{strings.optional}</span>
-            )}
+            {isMarkedNeeded && <span class="wu-field-req">*</span>}
           </label>
           <div class="wu-chip-row">
             <button
@@ -263,23 +376,61 @@ export function EntrySheet({
       );
     }
 
+    if (field.type === "time") {
+      return (
+        <div key={field.id} class="wu-field">
+          <label class="wu-field-label" for={inputId}>
+            <span>{field.label}</span>
+            {isMarkedNeeded && <span class="wu-field-req">*</span>}
+          </label>
+          <input
+            ref={idx === 0 ? firstInputRef : undefined}
+            id={inputId}
+            type="time"
+            class={`wu-input wu-num ${err ? "wu-input--error" : ""}`}
+            value={strVal}
+            onInput={(e) => setField(field.id, (e.target as HTMLInputElement).value)}
+          />
+          {err && <div class="wu-field-error">{err}</div>}
+        </div>
+      );
+    }
+
     if (field.type === "person") {
       const query = strVal.trim().toLocaleLowerCase();
-      const suggestions = knownPeople
-        .filter((p) =>
-          query === "" ? true : p.toLocaleLowerCase().includes(query),
-        )
-        .filter((p) => p.toLocaleLowerCase() !== query)
-        .slice(0, 6);
+      const suggestions = fromNames
+        ? []
+        : knownPeople
+            .filter((p) =>
+              query === "" ? true : p.toLocaleLowerCase().includes(query),
+            )
+            .filter((p) => p.toLocaleLowerCase() !== query)
+            .slice(0, 6);
 
       return (
         <div key={field.id} class="wu-field">
           <label class="wu-field-label" for={inputId}>
             <span>{field.label}</span>
-            {hasRequiredFields && !field.required && (
-              <span class="wu-field-opt">{strings.optional}</span>
-            )}
+            {isMarkedNeeded && <span class="wu-field-req">*</span>}
           </label>
+          {fromNames && fromNames.length > 0 && (
+            <div class="wu-chip-row" role="group" aria-label={field.label}>
+              {fromNames.map((name) => {
+                const active = query === name.toLocaleLowerCase();
+                return (
+                  <button
+                    key={name}
+                    type="button"
+                    class={`wu-chip ${active ? "wu-chip--active" : ""}`}
+                    aria-pressed={active}
+                    onClick={() => setField(field.id, name)}
+                  >
+                    {name}
+                  </button>
+                );
+              })}
+            </div>
+          )}
           <input
             ref={idx === 0 ? firstInputRef : undefined}
             id={inputId}
@@ -313,9 +464,7 @@ export function EntrySheet({
         <div key={field.id} class="wu-field">
           <label class="wu-field-label" for={inputId}>
             <span>{field.label}</span>
-            {hasRequiredFields && !field.required && (
-              <span class="wu-field-opt">{strings.optional}</span>
-            )}
+            {isMarkedNeeded && <span class="wu-field-req">*</span>}
           </label>
           <div class="wu-money-wrap">
             <span class="wu-money-symbol" aria-hidden="true">
@@ -342,9 +491,7 @@ export function EntrySheet({
         <div key={field.id} class="wu-field">
           <label class="wu-field-label" for={inputId}>
             <span>{field.label}</span>
-            {hasRequiredFields && !field.required && (
-              <span class="wu-field-opt">{strings.optional}</span>
-            )}
+            {isMarkedNeeded && <span class="wu-field-req">*</span>}
           </label>
           <input
             ref={idx === 0 ? firstInputRef : undefined}
@@ -365,9 +512,7 @@ export function EntrySheet({
         <div key={field.id} class="wu-field">
           <label class="wu-field-label" for={inputId}>
             <span>{field.label}</span>
-            {hasRequiredFields && !field.required && (
-              <span class="wu-field-opt">{strings.optional}</span>
-            )}
+            {isMarkedNeeded && <span class="wu-field-req">*</span>}
           </label>
           <input
             ref={idx === 0 ? firstInputRef : undefined}
@@ -389,9 +534,7 @@ export function EntrySheet({
         <div key={field.id} class="wu-field">
           <div class="wu-field-label">
             <span>{field.label}</span>
-            {hasRequiredFields && !field.required && (
-              <span class="wu-field-opt">{strings.optional}</span>
-            )}
+            {isMarkedNeeded && <span class="wu-field-req">*</span>}
           </div>
           <div class="wu-photo-box">
             {strVal && (
@@ -437,15 +580,32 @@ export function EntrySheet({
       );
     }
 
-    // Default: text
+    // Default: text (also supports `from` chips)
+    const query = strVal.trim().toLocaleLowerCase();
     return (
       <div key={field.id} class="wu-field">
         <label class="wu-field-label" for={inputId}>
           <span>{field.label}</span>
-          {hasRequiredFields && !field.required && (
-            <span class="wu-field-opt">{strings.optional}</span>
-          )}
+          {isMarkedNeeded && <span class="wu-field-req">*</span>}
         </label>
+        {fromNames && fromNames.length > 0 && (
+          <div class="wu-chip-row" role="group" aria-label={field.label}>
+            {fromNames.map((name) => {
+              const active = query === name.toLocaleLowerCase();
+              return (
+                <button
+                  key={name}
+                  type="button"
+                  class={`wu-chip ${active ? "wu-chip--active" : ""}`}
+                  aria-pressed={active}
+                  onClick={() => setField(field.id, name)}
+                >
+                  {name}
+                </button>
+              );
+            })}
+          </div>
+        )}
         <input
           ref={idx === 0 ? firstInputRef : undefined}
           id={inputId}

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "preact/hooks";
 import type { AppSpec } from "../../spec";
-import type { AppRecord } from "../types";
+import type { AppRecord, SettingValue, SpecSetting } from "../types";
 import { vibrate } from "../audio";
 import {
   addLocalDays,
@@ -18,15 +18,21 @@ import { HeroHeader } from "../components/HeroHeader";
 interface CounterViewProps {
   spec: AppSpec;
   records: AppRecord[];
+  effSettings: Record<string, SettingValue>;
   onTapItem: (item: NonNullable<AppSpec["counter"]>["items"][number]) => void;
   onUndoRecord: (record: AppRecord) => void;
+  onSaveSetting: (settingId: string, value: SettingValue) => Promise<boolean>;
+  onEditSetting: (setting: SpecSetting) => void;
 }
 
 export function CounterView({
   spec,
   records,
+  effSettings,
   onTapItem,
   onUndoRecord,
+  onSaveSetting,
+  onEditSetting,
 }: CounterViewProps) {
   const strings = getStrings(spec.lang);
   const counter = spec.counter!;
@@ -60,7 +66,10 @@ export function CounterView({
     };
   }, [counter.reset, now]);
 
-  const totals = useMemo(() => computeTotals(spec, records, now), [spec, records, now]);
+  const totals = useMemo(
+    () => computeTotals(spec, records, now, effSettings),
+    [spec, records, now, effSettings],
+  );
   const summary = useMemo(
     () => computeCounterSummary(spec, records, now),
     [spec, records, now],
@@ -97,7 +106,16 @@ export function CounterView({
 
   return (
     <>
-      <HeroHeader spec={spec} totals={totals} quietLine={quietLine} />
+      <HeroHeader
+        spec={spec}
+        totals={totals}
+        records={records}
+        effSettings={effSettings}
+        now={now}
+        quietLine={quietLine}
+        onSaveSetting={onSaveSetting}
+        onEditSetting={onEditSetting}
+      />
 
       <main class="wu-counter-stage">
         <div class={gridClass}>

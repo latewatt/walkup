@@ -28,10 +28,12 @@ export interface MomentCopy {
   tapToStop: string;
   thinking: string;
   building: string;
+  puttingTogether: string;
   permissionDenied: string;
   noMicrophone: string;
   tooShort: string;
   heardNothing: string;
+  heardLittle: (words: string) => string;
   typeInstead: string;
   typePlaceholder: string;
   typeAnswerPlaceholder: string;
@@ -74,10 +76,12 @@ const COPY: Record<UiLang, MomentCopy> = {
     tapToStop: "Tap to finish",
     thinking: "Making your app…",
     building: "Setting up your app…",
+    puttingTogether: "Putting your app together…",
     permissionDenied: "Microphone permission was blocked. You can type instead.",
     noMicrophone: "No microphone found on this device. You can type instead.",
-    tooShort: "That was too short. Hold a little longer and speak.",
-    heardNothing: "I did not hear anything. Please try again or type.",
+    tooShort: "I didn't hear anything. Hold the button while you speak.",
+    heardNothing: "I didn't hear anything. Hold the button while you speak.",
+    heardLittle: (words) => `I only heard “${words}”. Say a little more.`,
     typeInstead: "Type instead",
     typePlaceholder: "Describe what you need…",
     typeAnswerPlaceholder: "Type your answer…",
@@ -118,10 +122,12 @@ const COPY: Record<UiLang, MomentCopy> = {
     tapToStop: "रुकने के लिए दबाएँ",
     thinking: "आपका ऐप बन रहा है…",
     building: "ऐप तैयार हो रहा है…",
+    puttingTogether: "आपका ऐप सजाया जा रहा है…",
     permissionDenied: "माइक बंद है। आप नीचे लिखकर भी बता सकते हैं।",
     noMicrophone: "इस फ़ोन पर माइक नहीं मिला। आप लिखकर बता सकते हैं।",
-    tooShort: "बहुत छोटा था। थोड़ा रुककर पूरा बोलिए।",
-    heardNothing: "कुछ सुनाई नहीं दिया। कृपया फिर से बोलें या लिखें।",
+    tooShort: "कुछ सुनाई नहीं दिया। बोलते समय बटन दबाए रखें।",
+    heardNothing: "कुछ सुनाई नहीं दिया। बोलते समय बटन दबाए रखें।",
+    heardLittle: (words) => `मुझे सिर्फ़ “${words}” सुनाई दिया। थोड़ा और बोलिए।`,
     typeInstead: "लिखकर बताएँ",
     typePlaceholder: "बताएँ आपको क्या चाहिए…",
     typeAnswerPlaceholder: "अपना जवाब लिखें…",
@@ -162,10 +168,12 @@ const COPY: Record<UiLang, MomentCopy> = {
     tapToStop: "ನಿಲ್ಲಿಸಲು ಒತ್ತಿ",
     thinking: "ನಿಮ್ಮ ಆ್ಯಪ್ ತಯಾರಾಗುತ್ತಿದೆ…",
     building: "ಆ್ಯಪ್ ಸಿದ್ಧವಾಗುತ್ತಿದೆ…",
+    puttingTogether: "ನಿಮ್ಮ ಆ್ಯಪ್ ಜೋಡಿಸುತ್ತಿದ್ದೇವೆ…",
     permissionDenied: "ಮೈಕ್ ಅನುಮತಿ ಇಲ್ಲ. ಬದಲಿಗೆ ಟೈಪ್ ಮಾಡಿ ಹೇಳಬಹುದು.",
     noMicrophone: "ಈ ಸಾಧನದಲ್ಲಿ ಮೈಕ್ ಸಿಗಲಿಲ್ಲ. ಬದಲಿಗೆ ಟೈಪ್ ಮಾಡಿ.",
-    tooShort: "ತುಂಬಾ ಚಿಕ್ಕದಾಗಿತ್ತು. ಇನ್ನೊಮ್ಮೆ ಸ್ಪಷ್ಟವಾಗಿ ಹೇಳಿ.",
-    heardNothing: "ಏನೂ ಕೇಳಿಸಲಿಲ್ಲ. ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ ಅಥವಾ ಟೈಪ್ ಮಾಡಿ.",
+    tooShort: "ಏನೂ ಕೇಳಿಸಲಿಲ್ಲ. ಮಾತಾಡುವಾಗ ಬಟನ್ ಒತ್ತಿ ಹಿಡಿಯಿರಿ.",
+    heardNothing: "ಏನೂ ಕೇಳಿಸಲಿಲ್ಲ. ಮಾತಾಡುವಾಗ ಬಟನ್ ಒತ್ತಿ ಹಿಡಿಯಿರಿ.",
+    heardLittle: (words) => `ನನಗೆ “${words}” ಮಾತ್ರ ಕೇಳಿಸಿತು. ಇನ್ನೂ ಸ್ವಲ್ಪ ಹೇಳಿ.`,
     typeInstead: "ಟೈಪ್ ಮಾಡಿ",
     typePlaceholder: "ನಿಮಗೆ ಏನು ಬೇಕು ಎಂದು ಬರೆಯಿರಿ…",
     typeAnswerPlaceholder: "ನಿಮ್ಮ ಉತ್ತರ ಬರೆಯಿರಿ…",
@@ -206,10 +214,12 @@ const COPY: Record<UiLang, MomentCopy> = {
     tapToStop: "நிறுத்த தட்டவும்",
     thinking: "உங்கள் ஆப் தயாராகிறது…",
     building: "ஆப் அமைக்கப்படுகிறது…",
+    puttingTogether: "உங்கள் ஆப் உருவாகிறது…",
     permissionDenied: "மைக் அனுமதி இல்லை. அதற்குப் பதில் டைப் செய்யலாம்.",
     noMicrophone: "மைக் கிடைக்கவில்லை. டைப் செய்து சொல்லுங்கள்.",
-    tooShort: "மிகக் குறைவாக இருந்தது. இன்னும் கொஞ்சம் நேரம் பேசுங்கள்.",
-    heardNothing: "எதுவும் கேட்கவில்லை. மீண்டும் பேசவும் அல்லது டைப் செய்யவும்.",
+    tooShort: "எதுவும் கேட்கவில்லை. பேசும்போது பட்டனை அழுத்திப் பிடியுங்கள்.",
+    heardNothing: "எதுவும் கேட்கவில்லை. பேசும்போது பட்டனை அழுத்திப் பிடியுங்கள்.",
+    heardLittle: (words) => `“${words}” என்று மட்டும் கேட்டது. இன்னும் கொஞ்சம் சொல்லுங்கள்.`,
     typeInstead: "டைப் செய்",
     typePlaceholder: "உங்களுக்கு என்ன வேண்டும் என்று எழுதுங்கள்…",
     typeAnswerPlaceholder: "பதிலை எழுதுங்கள்…",
@@ -250,10 +260,12 @@ const COPY: Record<UiLang, MomentCopy> = {
     tapToStop: "ఆపడానికి నొక్కండి",
     thinking: "మీ యాప్ తయారవుతోంది…",
     building: "యాప్ సిద్ధమవుతోంది…",
+    puttingTogether: "మీ యాప్ కూర్చుతున్నాము…",
     permissionDenied: "మైక్ అనుమతి లేదు. బదులుగా టైప్ చేసి చెప్పవచ్చు.",
     noMicrophone: "మైక్ కనిపించలేదు. టైప్ చేసి చెప్పండి.",
-    tooShort: "చాలా చిన్నగా ఉంది. ఇంకొంచెం సేపు మాట్లాడండి.",
-    heardNothing: "ఏమీ వినిపించలేదు. మళ్ళీ చెప్పండి లేదా టైప్ చేయండి.",
+    tooShort: "ఏమీ వినిపించలేదు. మాట్లాడేటప్పుడు బటన్ నొక్కి పట్టుకోండి.",
+    heardNothing: "ఏమీ వినిపించలేదు. మాట్లాడేటప్పుడు బటన్ నొక్కి పట్టుకోండి.",
+    heardLittle: (words) => `నాకు “${words}” మాత్రమే వినిపించింది. ఇంకొంచెం చెప్పండి.`,
     typeInstead: "టైప్ చేయండి",
     typePlaceholder: "మీకు ఏం కావాలో రాయండి…",
     typeAnswerPlaceholder: "మీ సమాధానం రాయండి…",
@@ -294,10 +306,12 @@ const COPY: Record<UiLang, MomentCopy> = {
     tapToStop: "শেষ হলে চাপুন",
     thinking: "আপনার অ্যাপ তৈরি হচ্ছে…",
     building: "অ্যাপ সাজানো হচ্ছে…",
+    puttingTogether: "আপনার অ্যাপ গুছিয়ে তোলা হচ্ছে…",
     permissionDenied: "মাইকের অনুমতি বন্ধ আছে। চাইলে লিখেও বলতে পারেন।",
     noMicrophone: "এই ডিভাইসে মাইক পাওয়া যায়নি। লিখে বলুন।",
-    tooShort: "খুব ছোট হয়ে গেল। আরেকটু সময় ধরে বলুন।",
-    heardNothing: "কিছু শোনা যায়নি। আবার বলুন বা লিখে দিন।",
+    tooShort: "কিছু শোনা যায়নি। বলার সময় বোতাম চেপে ধরে থাকুন।",
+    heardNothing: "কিছু শোনা যায়নি। বলার সময় বোতাম চেপে ধরে থাকুন।",
+    heardLittle: (words) => `আমি শুধু “${words}” শুনেছি। আরেকটু বলুন।`,
     typeInstead: "লিখে বলুন",
     typePlaceholder: "কী দরকার লিখুন…",
     typeAnswerPlaceholder: "আপনার উত্তর লিখুন…",
@@ -338,10 +352,12 @@ const COPY: Record<UiLang, MomentCopy> = {
     tapToStop: "थांबवण्यासाठी दाबा",
     thinking: "तुमचे ॲप तयार होत आहे…",
     building: "ॲप सजत आहे…",
+    puttingTogether: "तुमचे ॲप जोडले जात आहे…",
     permissionDenied: "माईक बंद आहे. तुम्ही टाइप करूनही सांगू शकता.",
     noMicrophone: "माईक सापडला नाही. टाइप करून सांगा.",
-    tooShort: "खूपच लहान झाले. थोडे थांबून नीट बोला.",
-    heardNothing: "काहीच ऐकू आले नाही. पुन्हा बोला किंवा टाइप करा.",
+    tooShort: "काहीच ऐकू आले नाही. बोलताना बटण दाबून धरा.",
+    heardNothing: "काहीच ऐकू आले नाही. बोलताना बटण दाबून धरा.",
+    heardLittle: (words) => `मला फक्त “${words}” ऐकू आले. आणखी थोडे सांगा.`,
     typeInstead: "टाइप करा",
     typePlaceholder: "तुम्हाला काय हवे ते लिहा…",
     typeAnswerPlaceholder: "तुमचे उत्तर लिहा…",
@@ -382,10 +398,12 @@ const COPY: Record<UiLang, MomentCopy> = {
     tapToStop: "રોકવા માટે દબાવો",
     thinking: "તમારી એપ બની રહી છે…",
     building: "એપ તૈયાર થઈ રહી છે…",
+    puttingTogether: "તમારી એપ ગોઠવાઈ રહી છે…",
     permissionDenied: "માઈક બંધ છે. તમે ટાઈપ કરીને પણ કહી શકો છો.",
     noMicrophone: "માઈક મળ્યું નથી. ટાઈપ કરીને કહો.",
-    tooShort: "બહુ ટૂંકું હતું. થોડું વધારે બોલો.",
-    heardNothing: "કંઈ સંભળાયું નહીં. ફરીથી બોલો અથવા ટાઈપ કરો.",
+    tooShort: "કંઈ સંભળાયું નહીં. બોલતી વખતે બટન દબાવી રાખો.",
+    heardNothing: "કંઈ સંભળાયું નહીં. બોલતી વખતે બટન દબાવી રાખો.",
+    heardLittle: (words) => `મને ફક્ત “${words}” સંભળાયું. થોડું વધારે બોલો.`,
     typeInstead: "ટાઈપ કરો",
     typePlaceholder: "તમને શું જોઈએ તે લખો…",
     typeAnswerPlaceholder: "તમારો જવાબ લખો…",
@@ -426,10 +444,12 @@ const COPY: Record<UiLang, MomentCopy> = {
     tapToStop: "നിർത്താൻ അമർത്തുക",
     thinking: "നിങ്ങളുടെ ആപ്പ് തയ്യാറാകുന്നു…",
     building: "ആപ്പ് ഒരുങ്ങുന്നു…",
+    puttingTogether: "നിങ്ങളുടെ ആപ്പ് ഒരുക്കുകയാണ്…",
     permissionDenied: "മൈക്ക് അനുമതി ഇല്ല. പകരം ടൈപ്പ് ചെയ്തു പറയാം.",
     noMicrophone: "മൈക്ക് കണ്ടെത്തിയില്ല. ടൈപ്പ് ചെയ്തു പറയുക.",
-    tooShort: "വളരെ ചെറുതായിരുന്നു. അൽപ്പം കൂടി നേരം സംസാരിക്കൂ.",
-    heardNothing: "ഒന്നും കേട്ടില്ല. വീണ്ടും പറയൂ അല്ലെങ്കിൽ ടൈപ്പ് ചെയ്യൂ.",
+    tooShort: "ഒന്നും കേട്ടില്ല. സംസാരിക്കുമ്പോൾ ബട്ടൺ അമർത്തിപ്പിടിക്കുക.",
+    heardNothing: "ഒന്നും കേട്ടില്ല. സംസാരിക്കുമ്പോൾ ബട്ടൺ അമർത്തിപ്പിടിക്കുക.",
+    heardLittle: (words) => `“${words}” എന്ന് മാത്രമേ കേട്ടുള്ളൂ. കുറച്ചുകൂടി പറയൂ.`,
     typeInstead: "ടൈപ്പ് ചെയ്യുക",
     typePlaceholder: "എന്താണ് വേണ്ടതെന്ന് എഴുതുക…",
     typeAnswerPlaceholder: "നിങ്ങളുടെ ഉത്തരം എഴുതുക…",
@@ -470,10 +490,12 @@ const COPY: Record<UiLang, MomentCopy> = {
     tapToStop: "ਰੋਕਣ ਲਈ ਦਬਾਓ",
     thinking: "ਤੁਹਾਡਾ ਐਪ ਬਣ ਰਿਹਾ ਹੈ…",
     building: "ਐਪ ਤਿਆਰ ਹੋ ਰਿਹਾ ਹੈ…",
+    puttingTogether: "ਤੁਹਾਡਾ ਐਪ ਸਜਾਇਆ ਜਾ ਰਿਹਾ ਹੈ…",
     permissionDenied: "ਮਾਈਕ ਬੰਦ ਹੈ। ਤੁਸੀਂ ਟਾਈਪ ਕਰਕੇ ਵੀ ਦੱਸ ਸਕਦੇ ਹੋ।",
     noMicrophone: "ਮਾਈਕ ਨਹੀਂ ਮਿਲਿਆ। ਟਾਈਪ ਕਰਕੇ ਦੱਸੋ।",
-    tooShort: "ਬਹੁਤ ਛੋਟਾ ਸੀ। ਥੋੜ੍ਹਾ ਰੁਕ ਕੇ ਪੂਰਾ ਬੋਲੋ।",
-    heardNothing: "ਕੁਝ ਸੁਣਾਈ ਨਹੀਂ ਦਿੱਤਾ। ਦੁਬਾਰਾ ਬੋਲੋ ਜਾਂ ਟਾਈਪ ਕਰੋ।",
+    tooShort: "ਕੁਝ ਸੁਣਾਈ ਨਹੀਂ ਦਿੱਤਾ। ਬੋਲਦੇ ਸਮੇਂ ਬਟਨ ਦਬਾ ਕੇ ਰੱਖੋ।",
+    heardNothing: "ਕੁਝ ਸੁਣਾਈ ਨਹੀਂ ਦਿੱਤਾ। ਬੋਲਦੇ ਸਮੇਂ ਬਟਨ ਦਬਾ ਕੇ ਰੱਖੋ।",
+    heardLittle: (words) => `ਮੈਨੂੰ ਸਿਰਫ਼ “${words}” ਸੁਣਾਈ ਦਿੱਤਾ। ਥੋੜ੍ਹਾ ਹੋਰ ਬੋਲੋ।`,
     typeInstead: "ਟਾਈਪ ਕਰੋ",
     typePlaceholder: "ਦੱਸੋ ਤੁਹਾਨੂੰ ਕੀ ਚਾਹੀਦਾ ਹੈ…",
     typeAnswerPlaceholder: "ਆਪਣਾ ਜਵਾਬ ਲਿਖੋ…",
@@ -514,10 +536,12 @@ const COPY: Record<UiLang, MomentCopy> = {
     tapToStop: "ରୋକିବାକୁ ଦବାନ୍ତୁ",
     thinking: "ଆପଣଙ୍କ ଆପ୍ ତିଆରି ହେଉଛି…",
     building: "ଆପ୍ ସଜାଯାଉଛି…",
+    puttingTogether: "ଆପଣଙ୍କ ଆପ୍ ଯୋଡ଼ାଯାଉଛି…",
     permissionDenied: "ମାଇକ୍ ବନ୍ଦ ଅଛି। ଆପଣ ଟାଇପ୍ କରି ମଧ୍ୟ କହିପାରିବେ।",
     noMicrophone: "ମାଇକ୍ ମିଳିଲା ନାହିଁ। ଟାଇପ୍ କରି କୁହନ୍ତୁ।",
-    tooShort: "ବହୁତ ଛୋଟ ହେଲା। ଆଉ ଟିକିଏ ସମୟ କହି ରୁହନ୍ତୁ।",
-    heardNothing: "କିଛି ଶୁଣାଗଲା ନାହିଁ। ପୁଣି କୁହନ୍ତୁ କିମ୍ବା ଟାଇପ୍ କରନ୍ତୁ।",
+    tooShort: "କିଛି ଶୁଣାଗଲା ନାହିଁ। କହିବା ବେଳେ ବଟନ୍ ଦବାଇ ରଖନ୍ତୁ।",
+    heardNothing: "କିଛି ଶୁଣାଗଲା ନାହିଁ। କହିବା ବେଳେ ବଟନ୍ ଦବାଇ ରଖନ୍ତୁ।",
+    heardLittle: (words) => `ମୁଁ କେବଳ “${words}” ଶୁଣିଲି। ଆଉ ଟିକିଏ କୁହନ୍ତୁ।`,
     typeInstead: "ଟାଇପ୍ କରନ୍ତୁ",
     typePlaceholder: "ଆପଣଙ୍କୁ କଣ ଦରକାର ଲେଖନ୍ତୁ…",
     typeAnswerPlaceholder: "ଆପଣଙ୍କ ଉତ୍ତର ଲେଖନ୍ତୁ…",
@@ -558,9 +582,19 @@ export function getMomentCopy(lang?: string | null): MomentCopy {
   return COPY[uiLang];
 }
 
-export function messageForErrorCode(code: string, lang?: string | null): string {
+export function messageForErrorCode(
+  code: string,
+  lang?: string | null,
+  transcript?: string | null,
+): string {
   const c = getMomentCopy(lang);
   switch (code) {
+    case "HEARD_NOTHING":
+      return c.heardNothing;
+    case "HEARD_LITTLE": {
+      const cleaned = transcript?.trim();
+      return cleaned ? c.heardLittle(cleaned) : c.heardNothing;
+    }
     case "VISITOR_CAP":
       return c.errVisitorCap;
     case "GLOBAL_CAP":

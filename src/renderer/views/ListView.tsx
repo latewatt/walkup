@@ -1,17 +1,29 @@
-import { useMemo, useState } from "preact/hooks";
+import { useEffect, useMemo, useState } from "preact/hooks";
 import type { AppSpec } from "../../spec";
-import type { AppRecord, FieldValue, SpecField } from "../types";
+import type {
+  AppRecord,
+  FieldValue,
+  SettingValue,
+  SpecField,
+  SpecSetting,
+} from "../types";
 import {
   addLocalDays,
   formatIndianNumber,
   formatMoney,
+  formatMoneyPaise,
   formatShortDate,
   localDateKey,
   startOfLocalDay,
 } from "../format";
 import { AppIcon, UiIcon } from "../icons";
 import { getStrings } from "../strings";
-import { computeTotals } from "../totals";
+import {
+  computeTotals,
+  entryMoment,
+  groupRows,
+  withComputed,
+} from "../totals";
 import { EntrySheet, type EntrySheetResult } from "../components/EntrySheet";
 import { HeroHeader } from "../components/HeroHeader";
 
@@ -19,9 +31,12 @@ interface ListViewProps {
   spec: AppSpec;
   records: AppRecord[];
   recentId: string | null;
+  effSettings: Record<string, SettingValue>;
   onAdd: (result: EntrySheetResult) => Promise<boolean>;
   onUpdate: (record: AppRecord, result: EntrySheetResult) => Promise<boolean>;
   onDelete: (record: AppRecord) => void;
+  onSaveSetting: (settingId: string, value: SettingValue) => Promise<boolean>;
+  onEditSetting: (setting: SpecSetting) => void;
 }
 
 const PAGE_SIZE = 60;
@@ -60,20 +75,58 @@ export function ListView({
   spec,
   records,
   recentId,
+  effSettings,
   onAdd,
   onUpdate,
   onDelete,
+  onSaveSetting,
+  onEditSetting,
 }: ListViewProps) {
   const strings = getStrings(spec.lang);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [editing, setEditing] = useState<AppRecord | null>(null);
   const [visibleLimit, setVisibleLimit] = useState(PAGE_SIZE);
+  const [now, setNow] = useState(() => new Date());
 
-  const now = new Date();
+  const hasHourlySince = useMemo(
+    () => spec.totals.some((t) => t.op === "since" && t.unit === "hours"),
+    [spec.totals],
+  );
+
+  useEffect(() => {
+    if (!hasHourlySince) return;
+    const id = window.setInterval(() => setNow(new Date()), 30_000);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") setNow(new Date());
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.clearInterval(id);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [hasHourlySince]);
+
   const todayKey = localDateKey(now);
   const yesterdayKey = localDateKey(addLocalDays(startOfLocalDay(now), -1));
 
-  const totals = useMemo(() => computeTotals(spec, records, now), [spec, records]);
+  const totals = useMemo(
+    () => computeTotals(spec, records, now, effSettings),
+    [spec, records, now, effSettings],
+  );
+
+  const groupedSummary = useMemo(() => {
+    if (!spec.group) return [];
+    return groupRows(spec, { records, settings: effSettings }, now);
+  }, [spec, records, effSettings, now]);
+
+  const equalShareFormatted = useMemo(() => {
+    if (!spec.group?.even || groupedSummary.length === 0) return null;
+    const first = groupedSummary[0]!;
+    if (first.share === null) return null;
+    return first.unit === "money" && first.sharePaise !== null
+      ? formatMoneyPaise(first.sharePaise)
+      : formatIndianNumber(first.share, { maxDecimals: 3 });
+  }, [spec.group, groupedSummary]);
 
   const knownPeople = useMemo(() => {
     const personIds = spec.fields
@@ -94,14 +147,22 @@ export function ListView({
     return list;
   }, [spec.fields, records]);
 
-  const visibleRecords = records.slice(0, visibleLimit);
-  const remaining = Math.max(0, records.length - visibleRecords.length);
+  const sortedRecords = useMemo(
+    () =>
+      [...records].sort(
+        (a, b) => entryMoment(spec, b) - entryMoment(spec, a) || b.created - a.created,
+      ),
+    [spec, records],
+  );
+
+  const visibleRecords = sortedRecords.slice(0, visibleLimit);
+  const remaining = Math.max(0, sortedRecords.length - visibleRecords.length);
 
   const grouped = useMemo(() => {
     const groups: Array<{ dayKey: string; heading: string; items: AppRecord[] }> = [];
     const map = new Map<string, AppRecord[]>();
     for (const rec of visibleRecords) {
-      const key = localDateKey(rec.created);
+      const key = localDateKey(entryMoment(spec, rec));
       let bucket = map.get(key);
       if (!bucket) {
         bucket = [];
@@ -115,7 +176,7 @@ export function ListView({
       bucket.push(rec);
     }
     return groups;
-  }, [visibleRecords, todayKey, yesterdayKey, spec.lang, strings.today, strings.yesterday]);
+  }, [spec, visibleRecords, todayKey, yesterdayKey, now, strings.today, strings.yesterday]);
 
   const openAdd = () => {
     setEditing(null);
@@ -127,11 +188,67 @@ export function ListView({
     setSheetOpen(true);
   };
 
+  const formatDiffText = (row: (typeof groupedSummary)[number]): string => {
+    if (row.diff === null) return "-";
+    if (row.diff === 0) return strings.settled;
+    const absText =
+      row.unit === "money" && row.diffPaise !== null
+        ? formatMoneyPaise(row.diffPaise, { abs: true })
+        : formatIndianNumber(Math.abs(row.diff), { maxDecimals: 3 });
+    return row.diff > 0
+      ? `${strings.getsBack} ${absText}`
+      : `${strings.owesAmount} ${absText}`;
+  };
+
   return (
     <>
-      <HeroHeader spec={spec} totals={totals} />
+      <HeroHeader
+        spec={spec}
+        totals={totals}
+        records={records}
+        effSettings={effSettings}
+        now={now}
+        onSaveSetting={onSaveSetting}
+        onEditSetting={onEditSetting}
+      />
 
       <main class="wu-body">
+        {spec.group && groupedSummary.length > 0 && (
+          <section class="wu-group-section" data-testid="group-summary">
+            {equalShareFormatted && (
+              <div class="wu-group-share-bar wu-num">
+                <span class="wu-group-share-label">{strings.equalShare}</span>
+                <span class="wu-group-share-val">{equalShareFormatted}</span>
+              </div>
+            )}
+            <div class="wu-list">
+              {groupedSummary.map((row) => {
+                const badgeClass =
+                  row.diff === null || row.diff === 0
+                    ? "wu-badge--neutral"
+                    : row.diff > 0
+                      ? "wu-badge--ok"
+                      : "wu-badge--warn";
+                return (
+                  <div key={row.key} class="wu-row wu-row--static">
+                    <div class="wu-row-main">
+                      <div class="wu-row-title">{row.name}</div>
+                    </div>
+                    <div class="wu-row-aside">
+                      <span class="wu-row-amount">{row.formattedTotal}</span>
+                      {spec.group!.even && (
+                        <span class={`wu-badge ${badgeClass} wu-num`}>
+                          {formatDiffText(row)}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        )}
+
         {records.length === 0 ? (
           <div class="wu-empty">
             <span class="wu-empty-icon">
@@ -146,22 +263,22 @@ export function ListView({
                 <h2 class="wu-section-heading">{group.heading}</h2>
                 <div class="wu-list">
                   {group.items.map((rec) => {
-                    // Late note: a record of a list shows its first non-empty field as the headline
+                    const liveVals = withComputed(spec, rec.values, effSettings);
                     const filledFields = spec.fields.filter((f) =>
-                      isFieldFilled(f, rec.values[f.id]),
+                      isFieldFilled(f, liveVals[f.id]),
                     );
                     const headlineField = filledFields[0];
                     const restFields = filledFields.slice(1);
                     const photoField = filledFields.find(
-                      (f) => f.type === "photo" && typeof rec.values[f.id] === "string",
+                      (f) => f.type === "photo" && typeof liveVals[f.id] === "string",
                     );
 
                     const headlineText = headlineField
                       ? headlineField.type === "photo"
                         ? headlineField.label
                         : headlineField.type === "money" || headlineField.type === "number"
-                          ? `${headlineField.label}: ${formatFieldValue(headlineField, rec.values[headlineField.id], now, spec)}`
-                          : formatFieldValue(headlineField, rec.values[headlineField.id], now, spec)
+                          ? `${headlineField.label}: ${formatFieldValue(headlineField, liveVals[headlineField.id], now, spec)}`
+                          : formatFieldValue(headlineField, liveVals[headlineField.id], now, spec)
                       : strings.entries;
 
                     const secondaryMoney = restFields.find((f) => f.type === "money");
@@ -176,9 +293,9 @@ export function ListView({
                         class={`wu-row ${rec.id === recentId ? "wu-row--enter" : ""}`}
                         onClick={() => openEdit(rec)}
                       >
-                        {photoField && typeof rec.values[photoField.id] === "string" && (
+                        {photoField && typeof liveVals[photoField.id] === "string" && (
                           <img
-                            src={rec.values[photoField.id] as string}
+                            src={liveVals[photoField.id] as string}
                             alt=""
                             class="wu-row-thumb"
                           />
@@ -189,9 +306,9 @@ export function ListView({
                             <div class="wu-row-meta">
                               {metaFields.map((mf) => (
                                 <span key={mf.id} class="wu-row-meta-item wu-num">
-                                  {mf.type === "text" || mf.type === "person"
-                                    ? formatFieldValue(mf, rec.values[mf.id], now, spec)
-                                    : `${mf.label}: ${formatFieldValue(mf, rec.values[mf.id], now, spec)}`}
+                                  {mf.type === "text" || mf.type === "person" || mf.type === "time"
+                                    ? formatFieldValue(mf, liveVals[mf.id], now, spec)
+                                    : `${mf.label}: ${formatFieldValue(mf, liveVals[mf.id], now, spec)}`}
                                 </span>
                               ))}
                             </div>
@@ -202,7 +319,7 @@ export function ListView({
                             <span class="wu-row-amount">
                               {formatFieldValue(
                                 secondaryMoney,
-                                rec.values[secondaryMoney.id],
+                                liveVals[secondaryMoney.id],
                                 now,
                                 spec,
                               )}
@@ -245,6 +362,7 @@ export function ListView({
           title={editing ? strings.edit : spec.action.label}
           initialRecord={editing}
           knownPeople={knownPeople}
+          effSettings={effSettings}
           onSave={async (res) => {
             const ok = editing
               ? await onUpdate(editing, res)

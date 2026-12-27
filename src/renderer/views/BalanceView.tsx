@@ -1,6 +1,6 @@
 import { useMemo, useState } from "preact/hooks";
 import type { AppSpec } from "../../spec";
-import type { AppRecord } from "../types";
+import type { AppRecord, SettingValue, SpecSetting } from "../types";
 import {
   addLocalDays,
   formatMoney,
@@ -15,8 +15,10 @@ import { getStrings } from "../strings";
 import {
   computePersonBalances,
   computeTotals,
+  withComputed,
   type PersonBalance,
 } from "../totals";
+import { balanceSideLabel } from "../display";
 import { EntrySheet, type EntrySheetResult } from "../components/EntrySheet";
 import { HeroHeader } from "../components/HeroHeader";
 
@@ -24,21 +26,28 @@ interface BalanceViewProps {
   spec: AppSpec;
   records: AppRecord[];
   recentId: string | null;
+  effSettings: Record<string, SettingValue>;
   onAdd: (result: EntrySheetResult) => Promise<boolean>;
   onUpdate: (record: AppRecord, result: EntrySheetResult) => Promise<boolean>;
   onDelete: (record: AppRecord) => void;
+  onSaveSetting: (settingId: string, value: SettingValue) => Promise<boolean>;
+  onEditSetting: (setting: SpecSetting) => void;
 }
 
 export function BalanceView({
   spec,
   records,
   recentId,
+  effSettings,
   onAdd,
   onUpdate,
   onDelete,
+  onSaveSetting,
+  onEditSetting,
 }: BalanceViewProps) {
   const strings = getStrings(spec.lang);
   const balanceBlock = spec.balance!;
+  const side = balanceBlock.side ?? "they_owe";
   const now = new Date();
   const todayKey = localDateKey(now);
   const yesterdayKey = localDateKey(addLocalDays(startOfLocalDay(now), -1));
@@ -58,7 +67,10 @@ export function BalanceView({
     direction?: "gave" | "got";
   }>({ open: false, editing: null });
 
-  const totals = useMemo(() => computeTotals(spec, records, now), [spec, records]);
+  const totals = useMemo(
+    () => computeTotals(spec, records, now, effSettings),
+    [spec, records, effSettings],
+  );
   const people = useMemo(
     () => computePersonBalances(spec, records),
     [spec, records],
@@ -87,16 +99,12 @@ export function BalanceView({
   const closeSheet = () => setSheetState({ open: false, editing: null });
 
   if (selectedPerson) {
-    const isOverpaid = selectedPerson.paise < 0;
+    const isFlipped = selectedPerson.paise < 0;
     const isSettled = selectedPerson.paise === 0;
     const formattedPersonBalance = formatMoneyPaise(selectedPerson.paise, {
-      abs: isOverpaid,
+      abs: isFlipped,
     });
-    const statusLabel = isOverpaid
-      ? strings.overpaid
-      : isSettled
-        ? strings.settled
-        : strings.owes;
+    const statusLabel = balanceSideLabel(side, selectedPerson.paise, strings);
 
     return (
       <>
@@ -131,10 +139,9 @@ export function BalanceView({
               >
                 {formattedPersonBalance}
               </div>
-              {isOverpaid && (
-                <span class="wu-hero-tag">{strings.overpaid}</span>
+              {(isFlipped || isSettled) && (
+                <span class="wu-hero-tag">{statusLabel}</span>
               )}
-              {isSettled && <span class="wu-hero-tag">{strings.settled}</span>}
             </div>
           </div>
         </header>
@@ -143,12 +150,13 @@ export function BalanceView({
           <h2 class="wu-section-heading">{strings.history}</h2>
           <div class="wu-list">
             {selectedPerson.records.map((rec) => {
+              const liveVals = withComputed(spec, rec.values, effSettings);
               const isGot = rec.direction === "got";
-              const amt = Number(rec.values[balanceBlock.amount] ?? 0);
+              const amt = Number(liveVals[balanceBlock.amount] ?? 0);
               const dateStr = formatActivityDate(rec.created);
               const details = extraFields
                 .map((f) => {
-                  const v = rec.values[f.id];
+                  const v = liveVals[f.id];
                   if (v === null || v === undefined || String(v).trim() === "")
                     return null;
                   if (f.type === "yesno") return `${f.label}: ${v ? strings.yes : strings.no}`;
@@ -250,6 +258,7 @@ export function BalanceView({
             initialPerson={sheetState.person}
             initialDirection={sheetState.direction}
             knownPeople={knownPeople}
+            effSettings={effSettings}
             onSave={async (res) => {
               const ok = sheetState.editing
                 ? await onUpdate(sheetState.editing, res)
@@ -274,7 +283,15 @@ export function BalanceView({
 
   return (
     <>
-      <HeroHeader spec={spec} totals={totals} />
+      <HeroHeader
+        spec={spec}
+        totals={totals}
+        records={records}
+        effSettings={effSettings}
+        now={now}
+        onSaveSetting={onSaveSetting}
+        onEditSetting={onEditSetting}
+      />
 
       <main class="wu-body">
         {people.length === 0 ? (
@@ -282,17 +299,20 @@ export function BalanceView({
             <span class="wu-empty-icon">
               <AppIcon name={spec.icon} size={34} />
             </span>
-            <p class="wu-empty-text">{strings.emptyBalance}</p>
+            <p class="wu-empty-text">
+              {side === "i_owe" ? strings.emptyBalanceIOwe : strings.emptyBalance}
+            </p>
           </div>
         ) : (
           <div class="wu-list" style={{ marginTop: "14px" }}>
             {people.map((person) => {
-              const isOverpaid = person.paise < 0;
+              const isFlipped = person.paise < 0;
               const isSettled = person.paise === 0;
               const formatted = formatMoneyPaise(person.paise, {
-                abs: isOverpaid,
+                abs: isFlipped,
               });
               const lastDate = formatActivityDate(person.lastActivity);
+              const rowSideLabel = balanceSideLabel(side, person.paise, strings);
 
               return (
                 <button
@@ -311,7 +331,7 @@ export function BalanceView({
                   <div class="wu-row-aside">
                     <span
                       class={`wu-row-amount ${
-                        isOverpaid
+                        isFlipped
                           ? "wu-row-amount--overpaid"
                           : isSettled
                             ? "wu-row-amount--settled"
@@ -322,18 +342,14 @@ export function BalanceView({
                     </span>
                     <span
                       class={`wu-badge ${
-                        isOverpaid
+                        isFlipped
                           ? "wu-badge--ok"
                           : isSettled
                             ? "wu-badge--neutral"
                             : "wu-badge--accent"
                       }`}
                     >
-                      {isOverpaid
-                        ? strings.overpaid
-                        : isSettled
-                          ? strings.settled
-                          : strings.owes}
+                      {rowSideLabel}
                     </span>
                   </div>
                 </button>
@@ -344,25 +360,40 @@ export function BalanceView({
       </main>
 
       <div class="wu-dock">
-        <button
-          type="button"
-          class="wu-main-btn"
-          onClick={() =>
-            setSheetState({ open: true, editing: null, direction: "gave" })
-          }
-        >
-          <UiIcon name="plus" size={24} />
-          <span>{spec.action.label}</span>
-        </button>
+        <div class="wu-dock-row">
+          <button
+            type="button"
+            class="wu-main-btn"
+            onClick={() =>
+              setSheetState({ open: true, editing: null, direction: "gave" })
+            }
+          >
+            <span>{balanceBlock.gave}</span>
+          </button>
+          <button
+            type="button"
+            class="wu-main-btn wu-main-btn--ok"
+            onClick={() =>
+              setSheetState({ open: true, editing: null, direction: "got" })
+            }
+          >
+            <span>{balanceBlock.got}</span>
+          </button>
+        </div>
       </div>
 
       {sheetState.open && (
         <EntrySheet
           spec={spec}
-          title={spec.action.label}
+          title={
+            sheetState.direction === "got"
+              ? balanceBlock.got
+              : balanceBlock.gave
+          }
           initialRecord={sheetState.editing}
           initialDirection={sheetState.direction}
           knownPeople={knownPeople}
+          effSettings={effSettings}
           onSave={async (res) => {
             const ok = await onAdd(res);
             if (ok) closeSheet();

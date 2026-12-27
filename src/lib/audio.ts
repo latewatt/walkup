@@ -1,8 +1,13 @@
-import { unlockAudio as unlockRendererAudio } from "../renderer/audio";
+import {
+  stopTimerAlarm,
+  unlockAudio as unlockRendererAudio,
+} from "../renderer/audio";
 
 export const MAX_RECORD_SECONDS = 28;
 export const COUNTDOWN_START_SECONDS = 23; // Last 5 seconds: 5, 4, 3, 2, 1
-export const MIN_RECORD_MS = 380;
+export const MIN_RECORD_MS = 400;
+export const SILENCE_PEAK_THRESHOLD = 0.008;
+export const TRACK_WARMUP_MAX_MS = 1000;
 
 const CANDIDATE_MIME_TYPES = [
   "audio/webm;codecs=opus",
@@ -19,15 +24,22 @@ const SILENT_WAV_DATA_URL =
 let sharedAudioCtx: AudioContext | null = null;
 let sharedAudioEl: HTMLAudioElement | null = null;
 let audioUnlocked = false;
+let lastPlaybackStoppedAt = 0;
 
-function getAudioContext(): AudioContext | null {
+function getAudioContextCtor(): typeof AudioContext | null {
   if (typeof window === "undefined") return null;
-  const Ctor =
+  return (
     window.AudioContext ||
     (window as unknown as { webkitAudioContext?: typeof AudioContext })
-      .webkitAudioContext;
+      .webkitAudioContext ||
+    null
+  );
+}
+
+function getAudioContext(): AudioContext | null {
+  const Ctor = getAudioContextCtor();
   if (!Ctor) return null;
-  if (!sharedAudioCtx) {
+  if (!sharedAudioCtx || sharedAudioCtx.state === "closed") {
     try {
       sharedAudioCtx = new Ctor();
     } catch {
@@ -47,6 +59,25 @@ function getSharedAudioElement(): HTMLAudioElement | null {
   return sharedAudioEl;
 }
 
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+}
+
+async function resumeContextWithTimeout(
+  ctx: AudioContext,
+  timeoutMs = 250,
+): Promise<boolean> {
+  if (ctx.state === "running") return true;
+  try {
+    await Promise.race([ctx.resume(), delay(timeoutMs)]);
+  } catch {
+    return false;
+  }
+  return (ctx.state as string) === "running";
+}
+
 /**
  * Unlocks WebAudio and the shared HTMLAudioElement inside the user's first tap/press
  * so Bulbul speech playback works on iOS Safari without being blocked.
@@ -54,7 +85,7 @@ function getSharedAudioElement(): HTMLAudioElement | null {
 export function unlockAudioSession(): void {
   unlockRendererAudio();
   const ctx = getAudioContext();
-  if (ctx && ctx.state === "suspended") {
+  if (ctx && ctx.state !== "running") {
     void ctx.resume().catch(() => {});
   }
   if (audioUnlocked) return;
@@ -107,6 +138,10 @@ export interface RecordedClip {
   blob: Blob;
   mime: string;
   durationSec: number;
+  /** Loudest peak amplitude (0..1) measured while recording */
+  peakLevel: number;
+  /** True only when the WebAudio level meter actually ran and read samples */
+  meterRan: boolean;
 }
 
 export interface RecorderCallbacks {
@@ -115,16 +150,97 @@ export interface RecorderCallbacks {
   onAutoStop: (clip: RecordedClip) => void;
 }
 
+export interface TrackLike {
+  readonly readyState: MediaStreamTrackState;
+  readonly muted: boolean;
+  addEventListener: (type: "unmute" | "ended", listener: () => void) => void;
+  removeEventListener: (type: "unmute" | "ended", listener: () => void) => void;
+}
+
+/**
+ * Waits for a MediaStreamTrack to become live and unmuted (at most `maxWaitMs`).
+ * Fixes iOS Safari delivering a muted mic track right after audio playback ends.
+ */
+export async function waitForLiveUnmutedTrack(
+  track: TrackLike,
+  maxWaitMs = TRACK_WARMUP_MAX_MS,
+): Promise<boolean> {
+  if (track.readyState === "ended") return false;
+  if (track.readyState === "live" && !track.muted) return true;
+
+  return new Promise<boolean>((resolve) => {
+    let settled = false;
+    const finish = (ready: boolean) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeoutId);
+      clearInterval(pollId);
+      try {
+        track.removeEventListener("unmute", onCheck);
+        track.removeEventListener("ended", onEnded);
+      } catch {
+        // Ignore
+      }
+      resolve(ready);
+    };
+
+    const onCheck = () => {
+      if (track.readyState === "ended") {
+        finish(false);
+      } else if (track.readyState === "live" && !track.muted) {
+        finish(true);
+      }
+    };
+
+    const onEnded = () => finish(false);
+
+    try {
+      track.addEventListener("unmute", onCheck);
+      track.addEventListener("ended", onEnded);
+    } catch {
+      // Ignore if event listeners are unsupported
+    }
+
+    // Poll as well because Safari can flip track.muted without firing unmute
+    const pollId = setInterval(onCheck, 40);
+    const timeoutId = setTimeout(
+      () => finish(track.readyState === "live" && !track.muted),
+      maxWaitMs,
+    );
+  });
+}
+
+/**
+ * Rejects clips that are too short (< 0.4 s) or silent throughout when the level meter ran.
+ * If the level meter could not run (`meterRan === false`), uploads anyway.
+ */
+export function shouldRejectSilentClip(
+  clip: Pick<RecordedClip, "durationSec" | "blob" | "peakLevel" | "meterRan">,
+): boolean {
+  if (clip.durationSec * 1000 < MIN_RECORD_MS) return true;
+  if (clip.blob.size < 200) return true;
+  if (clip.meterRan && clip.peakLevel < SILENCE_PEAK_THRESHOLD) return true;
+  return false;
+}
+
 export class VoiceRecorder {
   private stream: MediaStream | null = null;
   private recorder: MediaRecorder | null = null;
   private chunks: Blob[] = [];
   private startedAt = 0;
   private rafId: number | null = null;
+  private meterPollId: number | null = null;
   private tickId: number | null = null;
   private sourceNode: MediaStreamAudioSourceNode | null = null;
   private analyser: AnalyserNode | null = null;
+  private meterCtx: AudioContext | null = null;
+  private ownsMeterCtx = false;
+  private meterFloatBuf: Float32Array<ArrayBuffer> | null = null;
+  private meterByteBuf: Uint8Array<ArrayBuffer> | null = null;
+  private peakLevel = 0;
+  private meterRan = false;
   private stopping = false;
+  private cancelled = false;
   private stopPromise: Promise<RecordedClip | null> | null = null;
   private resolveStop: ((clip: RecordedClip | null) => void) | null = null;
 
@@ -136,9 +252,62 @@ export class VoiceRecorder {
     return this.startedAt > 0 ? Date.now() - this.startedAt : 0;
   }
 
+  private sampleMeterOnce(onLevel?: (level: number) => void): void {
+    const analyser = this.analyser;
+    const ctx = this.meterCtx;
+    if (!analyser || !ctx || ctx.state !== "running") return;
+
+    let maxPeak = 0;
+    let sumSq = 0;
+    let count = 0;
+
+    if (typeof analyser.getFloatTimeDomainData === "function") {
+      if (!this.meterFloatBuf || this.meterFloatBuf.length !== analyser.fftSize) {
+        this.meterFloatBuf = new Float32Array(analyser.fftSize);
+      }
+      analyser.getFloatTimeDomainData(this.meterFloatBuf);
+      count = this.meterFloatBuf.length;
+      for (let i = 0; i < count; i += 1) {
+        const v = this.meterFloatBuf[i]!;
+        const abs = Math.abs(v);
+        if (abs > maxPeak) maxPeak = abs;
+        sumSq += v * v;
+      }
+    } else {
+      if (!this.meterByteBuf || this.meterByteBuf.length !== analyser.fftSize) {
+        this.meterByteBuf = new Uint8Array(analyser.fftSize);
+      }
+      analyser.getByteTimeDomainData(this.meterByteBuf);
+      count = this.meterByteBuf.length;
+      for (let i = 0; i < count; i += 1) {
+        const v = (this.meterByteBuf[i]! - 128) / 128;
+        const abs = Math.abs(v);
+        if (abs > maxPeak) maxPeak = abs;
+        sumSq += v * v;
+      }
+    }
+
+    if (count > 0) {
+      this.meterRan = true;
+      if (maxPeak > this.peakLevel) {
+        this.peakLevel = maxPeak;
+      }
+      const rms = Math.sqrt(sumSq / count);
+      onLevel?.(Math.min(1, rms * 4.5));
+    }
+  }
+
   async start(
     callbacks: RecorderCallbacks,
   ): Promise<{ ok: true } | { ok: false; error: MicErrorKind }> {
+    // Always stop any active speech/alarm playback before requesting the microphone
+    stopSpokenAudio();
+    this.cleanup();
+    this.cancelled = false;
+    this.stopping = false;
+    this.peakLevel = 0;
+    this.meterRan = false;
+
     if (
       typeof navigator === "undefined" ||
       !navigator.mediaDevices ||
@@ -148,6 +317,13 @@ export class VoiceRecorder {
       return { ok: false, error: "no_microphone" };
     }
 
+    // Brief settle window after tearing down playback so iOS Safari switches audio sessions cleanly
+    if (lastPlaybackStoppedAt > 0 && Date.now() - lastPlaybackStoppedAt < 80) {
+      await delay(60);
+      if (this.cancelled) return { ok: false, error: "unknown" };
+    }
+
+    // Always request a fresh MediaStream (never reuse a cached stream across recordings)
     let stream: MediaStream;
     try {
       stream = await navigator.mediaDevices.getUserMedia({
@@ -176,11 +352,86 @@ export class VoiceRecorder {
       return { ok: false, error: "unknown" };
     }
 
+    if (this.cancelled) {
+      for (const track of stream.getTracks()) track.stop();
+      return { ok: false, error: "unknown" };
+    }
+
     this.stream = stream;
+
+    // Wait up to 1 s for the mic track to be live and unmuted before starting MediaRecorder or saying "listening"
+    const audioTrack = stream.getAudioTracks()[0];
+    if (audioTrack) {
+      await waitForLiveUnmutedTrack(audioTrack, TRACK_WARMUP_MAX_MS);
+      if (this.cancelled) {
+        this.cleanup();
+        return { ok: false, error: "unknown" };
+      }
+    }
+
     this.chunks = [];
-    this.stopping = false;
     this.stopPromise = null;
     this.resolveStop = null;
+
+    // Live audio level meter via WebAudio AnalyserNode (handles suspended/interrupted iOS AudioContext)
+    try {
+      let ctx = getAudioContext();
+      let ownsCtx = false;
+      if (ctx) {
+        const ok = await resumeContextWithTimeout(ctx, 250);
+        if (!ok) {
+          const Ctor = getAudioContextCtor();
+          if (Ctor) {
+            try {
+              const fresh = new Ctor();
+              const freshOk = await resumeContextWithTimeout(fresh, 250);
+              if (freshOk) {
+                ctx = fresh;
+                ownsCtx = true;
+              } else {
+                void fresh.close().catch(() => {});
+                ctx = null;
+              }
+            } catch {
+              ctx = null;
+            }
+          } else {
+            ctx = null;
+          }
+        }
+      }
+
+      if (this.cancelled) {
+        if (ownsCtx && ctx) void ctx.close().catch(() => {});
+        this.cleanup();
+        return { ok: false, error: "unknown" };
+      }
+
+      if (ctx && ctx.state === "running") {
+        const source = ctx.createMediaStreamSource(stream);
+        const analyser = ctx.createAnalyser();
+        analyser.fftSize = 256;
+        analyser.smoothingTimeConstant = 0.6;
+        source.connect(analyser);
+        this.meterCtx = ctx;
+        this.ownsMeterCtx = ownsCtx;
+        this.sourceNode = source;
+        this.analyser = analyser;
+
+        const tickMeter = () => {
+          if (!this.analyser || this.stopping) return;
+          this.sampleMeterOnce(callbacks.onLevel);
+          this.rafId = window.requestAnimationFrame(tickMeter);
+        };
+        this.rafId = window.requestAnimationFrame(tickMeter);
+        // Backup timer in case rAF is throttled during touch hold
+        this.meterPollId = window.setInterval(() => {
+          if (!this.stopping) this.sampleMeterOnce(callbacks.onLevel);
+        }, 60);
+      }
+    } catch {
+      // If the level meter itself could not run, meterRan stays false and we upload anyway
+    }
 
     const chosenMime = pickRecorderMimeType();
     let recorder: MediaRecorder;
@@ -200,7 +451,7 @@ export class VoiceRecorder {
     };
 
     recorder.onstop = () => {
-      const elapsedSec = Math.max(0.1, (Date.now() - this.startedAt) / 1000);
+      const elapsedSec = Math.max(0.05, (Date.now() - this.startedAt) / 1000);
       const realMime =
         recorder.mimeType ||
         this.chunks[0]?.type ||
@@ -211,6 +462,8 @@ export class VoiceRecorder {
         blob,
         mime: realMime,
         durationSec: Math.min(MAX_RECORD_SECONDS, elapsedSec),
+        peakLevel: this.peakLevel,
+        meterRan: this.meterRan,
       };
       this.cleanup();
       const resolver = this.resolveStop;
@@ -222,41 +475,6 @@ export class VoiceRecorder {
       }
     };
 
-    // Live audio level via WebAudio AnalyserNode
-    try {
-      const ctx = getAudioContext();
-      if (ctx) {
-        if (ctx.state === "suspended") {
-          void ctx.resume().catch(() => {});
-        }
-        const source = ctx.createMediaStreamSource(stream);
-        const analyser = ctx.createAnalyser();
-        analyser.fftSize = 256;
-        analyser.smoothingTimeConstant = 0.72;
-        source.connect(analyser);
-        this.sourceNode = source;
-        this.analyser = analyser;
-
-        const data = new Uint8Array(analyser.fftSize);
-        const sampleLevel = () => {
-          if (!this.analyser || this.stopping) return;
-          this.analyser.getByteTimeDomainData(data);
-          let sumSq = 0;
-          for (let i = 0; i < data.length; i += 1) {
-            const v = (data[i]! - 128) / 128;
-            sumSq += v * v;
-          }
-          const rms = Math.sqrt(sumSq / data.length);
-          const level = Math.min(1, rms * 4.5);
-          callbacks.onLevel(level);
-          this.rafId = window.requestAnimationFrame(sampleLevel);
-        };
-        this.rafId = window.requestAnimationFrame(sampleLevel);
-      }
-    } catch {
-      // Live level is progressive enhancement; never block recording
-    }
-
     this.startedAt = Date.now();
     recorder.start(250);
 
@@ -267,6 +485,14 @@ export class VoiceRecorder {
         callbacks.onCountdown(null);
         if (!this.stopping && this.recorder?.state === "recording") {
           this.stopping = true;
+          this.sampleMeterOnce();
+          try {
+            if (typeof this.recorder.requestData === "function") {
+              this.recorder.requestData();
+            }
+          } catch {
+            // Ignore
+          }
           this.recorder.stop();
         }
         return;
@@ -289,10 +515,16 @@ export class VoiceRecorder {
       return Promise.resolve(null);
     }
     this.stopping = true;
-    // Stop timers & level animation immediately upon user stop
+    // Take one last meter sample before tearing down
+    this.sampleMeterOnce();
+
     if (this.rafId !== null) {
       window.cancelAnimationFrame(this.rafId);
       this.rafId = null;
+    }
+    if (this.meterPollId !== null) {
+      window.clearInterval(this.meterPollId);
+      this.meterPollId = null;
     }
     if (this.tickId !== null) {
       window.clearInterval(this.tickId);
@@ -309,19 +541,34 @@ export class VoiceRecorder {
       };
 
       const safetyTimer = window.setTimeout(() => {
-        const elapsedSec = Math.max(0.1, (Date.now() - this.startedAt) / 1000);
+        const elapsedSec = Math.max(0.05, (Date.now() - this.startedAt) / 1000);
         const mime =
           this.recorder?.mimeType || this.chunks[0]?.type || "audio/webm";
         const blob = new Blob(this.chunks, { type: mime });
+        const peakLevel = this.peakLevel;
+        const meterRan = this.meterRan;
         this.cleanup();
         finish({
           blob,
           mime,
           durationSec: Math.min(MAX_RECORD_SECONDS, elapsedSec),
+          peakLevel,
+          meterRan,
         });
       }, 1500);
 
       this.resolveStop = finish;
+      try {
+        // Flush any buffered audio frames before stopping (important on Safari)
+        if (
+          this.recorder?.state === "recording" &&
+          typeof this.recorder.requestData === "function"
+        ) {
+          this.recorder.requestData();
+        }
+      } catch {
+        // Ignore if requestData is unsupported or state changed
+      }
       try {
         this.recorder?.stop();
       } catch {
@@ -333,6 +580,7 @@ export class VoiceRecorder {
   }
 
   cancel(): void {
+    this.cancelled = true;
     this.stopping = true;
     if (this.recorder) {
       this.recorder.onstop = null;
@@ -356,6 +604,10 @@ export class VoiceRecorder {
       window.cancelAnimationFrame(this.rafId);
       this.rafId = null;
     }
+    if (this.meterPollId !== null) {
+      window.clearInterval(this.meterPollId);
+      this.meterPollId = null;
+    }
     if (this.tickId !== null) {
       window.clearInterval(this.tickId);
       this.tickId = null;
@@ -369,6 +621,11 @@ export class VoiceRecorder {
       this.sourceNode = null;
     }
     this.analyser = null;
+    if (this.ownsMeterCtx && this.meterCtx) {
+      void this.meterCtx.close().catch(() => {});
+    }
+    this.meterCtx = null;
+    this.ownsMeterCtx = false;
     if (this.stream) {
       for (const track of this.stream.getTracks()) {
         track.stop();
@@ -386,26 +643,43 @@ let activeAbort: AbortController | null = null;
 let activeBufferSource: AudioBufferSourceNode | null = null;
 
 export function stopSpokenAudio(): void {
+  stopTimerAlarm();
+  let stoppedActive = false;
+
   if (activeAbort) {
     activeAbort.abort();
     activeAbort = null;
+    stoppedActive = true;
   }
   if (activeBufferSource) {
     try {
       activeBufferSource.stop();
+      activeBufferSource.disconnect();
     } catch {
       // Ignore
     }
     activeBufferSource = null;
+    stoppedActive = true;
   }
   const el = sharedAudioEl;
   if (el) {
     try {
+      const hadPlayback =
+        !el.paused || el.currentTime > 0 || el.hasAttribute("src");
+      el.onended = null;
+      el.onerror = null;
       el.pause();
-      el.currentTime = 0;
+      if (el.hasAttribute("src")) {
+        el.removeAttribute("src");
+        el.load();
+      }
+      if (hadPlayback) stoppedActive = true;
     } catch {
       // Ignore
     }
+  }
+  if (stoppedActive) {
+    lastPlaybackStoppedAt = Date.now();
   }
 }
 
@@ -470,6 +744,15 @@ export async function playSpokenAudio(
             });
           }
         });
+        // Release the media element cleanly after playback finishes so iOS Safari can record next
+        try {
+          el.pause();
+          el.removeAttribute("src");
+          el.load();
+          lastPlaybackStoppedAt = Date.now();
+        } catch {
+          // Ignore
+        }
         onState?.(false);
         return;
       } catch {
@@ -480,8 +763,8 @@ export async function playSpokenAudio(
 
     const ctx = getAudioContext();
     if (ctx && arrayBuf && !controller.signal.aborted) {
-      if (ctx.state === "suspended") {
-        await ctx.resume().catch(() => {});
+      if (ctx.state !== "running") {
+        await resumeContextWithTimeout(ctx, 250);
       }
       const decoded = await ctx.decodeAudioData(arrayBuf.slice(0));
       if (controller.signal.aborted) return;
@@ -493,6 +776,7 @@ export async function playSpokenAudio(
         onState?.(true);
         src.onended = () => {
           activeBufferSource = null;
+          lastPlaybackStoppedAt = Date.now();
           onState?.(false);
           resolve();
         };

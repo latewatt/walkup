@@ -1,4 +1,4 @@
-const CACHE_NAME = "walkup-shell-v2";
+const CACHE_NAME = "walkup-shell-v3";
 const PRECACHE_URLS = [
   "/",
   "/manifest.webmanifest",
