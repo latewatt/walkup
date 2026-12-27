@@ -1,0 +1,55 @@
+{
+  "v": 1,
+  "kind": "list",
+  "name": "Flatmates Expenses",
+  "lang": "en-IN",
+  "icon": "home",
+  "settings": [
+    {
+      "id": "flatmates",
+      "label": "Flatmates",
+      "type": "names",
+      "value": ["Asha", "Bala", "Chitra"]
+    }
+  ],
+  "fields": [
+    {
+      "id": "who",
+      "label": "Paid by",
+      "type": "person",
+      "from": "flatmates",
+      "required": false
+    },
+    {
+      "id": "amount",
+      "label": "Amount",
+      "type": "money",
+      "required": false
+    },
+    {
+      "id": "item",
+      "label": "Item",
+      "type": "text",
+      "required": false
+    }
+  ],
+  "action": {
+    "label": "Add expense"
+  },
+  "totals": [
+    {
+      "id": "total_spent",
+      "label": "Total spent",
+      "op": "sum",
+      "plus": ["amount"],
+      "minus": [],
+      "period": "all"
+    }
+  ],
+  "group": {
+    "by": "who",
+    "sum": "amount",
+    "even": true,
+    "people": "flatmates"
+  }
+}

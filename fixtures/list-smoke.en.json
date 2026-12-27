@@ -1,0 +1,34 @@
+{
+  "v": 1,
+  "kind": "list",
+  "name": "Smoke Free",
+  "lang": "en-IN",
+  "icon": "heart",
+  "settings": [],
+  "fields": [
+    {
+      "id": "note",
+      "label": "What triggered it",
+      "type": "text",
+      "required": false
+    }
+  ],
+  "action": {
+    "label": "Log slip"
+  },
+  "totals": [
+    {
+      "label": "Days since last smoked",
+      "op": "since",
+      "unit": "days",
+      "period": "all"
+    },
+    {
+      "label": "Total logs",
+      "op": "count",
+      "plus": [],
+      "minus": [],
+      "period": "all"
+    }
+  ]
+}

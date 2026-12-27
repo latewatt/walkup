@@ -1,0 +1,49 @@
+{
+  "v": 1,
+  "kind": "cycle",
+  "name": "Plant Watering",
+  "lang": "en-IN",
+  "icon": "leaf",
+  "settings": [],
+  "fields": [
+    {
+      "id": "plant",
+      "label": "Plant name",
+      "type": "text",
+      "required": false
+    },
+    {
+      "id": "every_days",
+      "label": "Every N days",
+      "type": "number",
+      "required": false
+    },
+    {
+      "id": "last_watered",
+      "label": "Last watered",
+      "type": "date",
+      "required": false
+    }
+  ],
+  "action": {
+    "label": "Add plant"
+  },
+  "totals": [
+    {
+      "label": "Due today",
+      "op": "count",
+      "plus": [],
+      "minus": [],
+      "period": "all",
+      "where": {
+        "field": "due_now",
+        "is": true
+      }
+    }
+  ],
+  "cycle": {
+    "every": "every_days",
+    "last": "last_watered",
+    "doneLabel": "Watered"
+  }
+}

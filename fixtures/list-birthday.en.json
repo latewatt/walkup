@@ -1,0 +1,35 @@
+{
+  "v": 1,
+  "kind": "list",
+  "name": "Birthday Countdown",
+  "lang": "en-IN",
+  "icon": "star",
+  "settings": [],
+  "fields": [
+    {
+      "id": "person",
+      "label": "Name",
+      "type": "person",
+      "required": false
+    },
+    {
+      "id": "dob",
+      "label": "Birthday",
+      "type": "date",
+      "required": false
+    }
+  ],
+  "action": {
+    "label": "Add birthday"
+  },
+  "totals": [
+    {
+      "label": "Days until next birthday",
+      "op": "until",
+      "field": "dob",
+      "yearly": true,
+      "unit": "days",
+      "period": "all"
+    }
+  ]
+}

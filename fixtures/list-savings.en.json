@@ -1,0 +1,53 @@
+{
+  "v": 1,
+  "kind": "list",
+  "name": "Savings Goal",
+  "lang": "en-IN",
+  "icon": "rupee",
+  "settings": [
+    {
+      "id": "target",
+      "label": "Savings target",
+      "type": "money",
+      "value": 20000
+    }
+  ],
+  "fields": [
+    {
+      "id": "amount",
+      "label": "Saved",
+      "type": "money",
+      "required": false
+    },
+    {
+      "id": "note",
+      "label": "Note",
+      "type": "text",
+      "required": false
+    }
+  ],
+  "action": {
+    "label": "Add savings"
+  },
+  "totals": [
+    {
+      "id": "saved_total",
+      "label": "Total saved",
+      "op": "sum",
+      "plus": ["amount"],
+      "minus": [],
+      "period": "all"
+    },
+    {
+      "label": "Left to save",
+      "op": "formula",
+      "formula": "target - saved_total",
+      "unit": "money",
+      "period": "all"
+    }
+  ],
+  "goal": {
+    "of": "saved_total",
+    "target": "target"
+  }
+}

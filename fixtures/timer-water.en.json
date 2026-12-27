@@ -1,0 +1,26 @@
+{
+  "v": 1,
+  "kind": "timer",
+  "name": "Drink Water",
+  "lang": "en-IN",
+  "icon": "water",
+  "settings": [],
+  "fields": [],
+  "action": {
+    "label": "Start"
+  },
+  "totals": [],
+  "timer": {
+    "mode": "repeat",
+    "presets": [
+      {
+        "label": "Every hour",
+        "seconds": 3600
+      },
+      {
+        "label": "Every 30 min",
+        "seconds": 1800
+      }
+    ]
+  }
+}

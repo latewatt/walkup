@@ -1,0 +1,25 @@
+{
+  "v": 1,
+  "kind": "turns",
+  "name": "Kitchen Duty",
+  "lang": "en-IN",
+  "icon": "pot",
+  "settings": [
+    {
+      "id": "members",
+      "label": "Housemates",
+      "type": "names",
+      "value": ["Asha", "Bala", "Chitra", "Dev"]
+    }
+  ],
+  "fields": [],
+  "action": {
+    "label": "Done"
+  },
+  "totals": [],
+  "turns": {
+    "people": "members",
+    "advance": "daily",
+    "doneLabel": "Done"
+  }
+}

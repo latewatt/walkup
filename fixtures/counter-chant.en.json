@@ -1,0 +1,44 @@
+{
+  "v": 1,
+  "kind": "counter",
+  "name": "Mala Counter",
+  "lang": "en-IN",
+  "icon": "counter",
+  "settings": [
+    {
+      "id": "target",
+      "label": "Goal",
+      "type": "number",
+      "value": 108
+    }
+  ],
+  "fields": [],
+  "action": {
+    "label": "+1"
+  },
+  "totals": [
+    {
+      "id": "beads",
+      "label": "Today",
+      "op": "sum",
+      "plus": ["count"],
+      "minus": [],
+      "period": "today"
+    }
+  ],
+  "goal": {
+    "of": "beads",
+    "target": "target"
+  },
+  "counter": {
+    "items": [
+      {
+        "id": "bead",
+        "label": "Bead",
+        "step": 1,
+        "price": null
+      }
+    ],
+    "reset": "daily"
+  }
+}

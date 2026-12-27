@@ -1,0 +1,47 @@
+{
+  "v": 1,
+  "kind": "balance",
+  "name": "Supplier Ledger",
+  "lang": "en-IN",
+  "icon": "truck",
+  "settings": [],
+  "fields": [
+    {
+      "id": "supplier",
+      "label": "Supplier",
+      "type": "person",
+      "required": false
+    },
+    {
+      "id": "amount",
+      "label": "Amount",
+      "type": "money",
+      "required": false
+    },
+    {
+      "id": "item",
+      "label": "Stock",
+      "type": "text",
+      "required": false
+    }
+  ],
+  "action": {
+    "label": "Add entry"
+  },
+  "totals": [
+    {
+      "label": "I owe suppliers",
+      "op": "balance",
+      "plus": [],
+      "minus": [],
+      "period": "all"
+    }
+  ],
+  "balance": {
+    "person": "supplier",
+    "amount": "amount",
+    "gave": "Took stock",
+    "got": "Paid supplier",
+    "side": "i_owe"
+  }
+}

@@ -1,0 +1,62 @@
+{
+  "v": 1,
+  "kind": "calculator",
+  "name": "इस्त्री का हिसाब",
+  "lang": "hi-IN",
+  "icon": "iron",
+  "settings": [
+    {
+      "id": "daily_goal",
+      "label": "आज का लक्ष्य",
+      "type": "money",
+      "value": 1000
+    }
+  ],
+  "fields": [],
+  "action": {
+    "label": "बिल बनाओ"
+  },
+  "totals": [
+    {
+      "id": "today_sales",
+      "label": "आज की कमाई",
+      "op": "sum",
+      "plus": ["amount"],
+      "minus": [],
+      "period": "today"
+    },
+    {
+      "label": "आज के कपड़े",
+      "op": "sum",
+      "plus": ["quantity"],
+      "minus": [],
+      "period": "today"
+    }
+  ],
+  "goal": {
+    "of": "today_sales",
+    "target": "daily_goal"
+  },
+  "calculator": {
+    "rates": [
+      {
+        "id": "shirt",
+        "label": "शर्ट",
+        "unit": "नग",
+        "price": 10
+      },
+      {
+        "id": "pant",
+        "label": "पैंट",
+        "unit": "नग",
+        "price": 15
+      },
+      {
+        "id": "saree",
+        "label": "साड़ी",
+        "unit": "नग",
+        "price": 30
+      }
+    ]
+  }
+}

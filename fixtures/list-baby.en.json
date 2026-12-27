@@ -1,0 +1,53 @@
+{
+  "v": 1,
+  "kind": "list",
+  "name": "Baby Feeds",
+  "lang": "en-IN",
+  "icon": "baby",
+  "settings": [],
+  "fields": [
+    {
+      "id": "feed_time",
+      "label": "Feed time",
+      "type": "time",
+      "required": false
+    },
+    {
+      "id": "ml",
+      "label": "Milk (ml)",
+      "type": "number",
+      "required": false
+    },
+    {
+      "id": "note",
+      "label": "Note",
+      "type": "text",
+      "required": false
+    }
+  ],
+  "action": {
+    "label": "Log feed"
+  },
+  "totals": [
+    {
+      "label": "Since last feed",
+      "op": "since",
+      "unit": "hours",
+      "period": "all"
+    },
+    {
+      "label": "Feeds today",
+      "op": "count",
+      "plus": [],
+      "minus": [],
+      "period": "today"
+    },
+    {
+      "label": "Total ml today",
+      "op": "sum",
+      "plus": ["ml"],
+      "minus": [],
+      "period": "today"
+    }
+  ]
+}

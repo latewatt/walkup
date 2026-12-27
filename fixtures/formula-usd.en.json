@@ -1,0 +1,33 @@
+{
+  "v": 1,
+  "kind": "formula",
+  "name": "Dollars to Rupees",
+  "lang": "en-IN",
+  "icon": "rupee",
+  "settings": [
+    {
+      "id": "rate",
+      "label": "Rupees per dollar",
+      "type": "money",
+      "value": null
+    }
+  ],
+  "fields": [
+    {
+      "id": "dollars",
+      "label": "Dollars",
+      "type": "number",
+      "required": false
+    },
+    {
+      "id": "rupees",
+      "label": "Rupees",
+      "type": "money",
+      "formula": "dollars * rate"
+    }
+  ],
+  "action": {
+    "label": "Save"
+  },
+  "totals": []
+}

@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { ICONS, KINDS, parseReply, parseSpec, type AppSpec } from "../src/spec.js";
@@ -30,9 +30,12 @@ describe("fixtures", () => {
     expect(ICONS.length).toBe(40);
   });
 
-  it("parses every fixture and covers all six kinds", () => {
+  it("parses every fixture and covers all kinds", () => {
     const seenKinds = new Set<string>();
-    for (const file of FIXTURE_FILES) {
+    const allFiles = readdirSync(resolve(process.cwd(), "fixtures")).filter((f) =>
+      f.endsWith(".json"),
+    );
+    for (const file of allFiles) {
       const raw = readFileSync(resolve(process.cwd(), "fixtures", file), "utf8");
       const result = parseSpec(JSON.parse(raw));
       expect(result.ok, `${file}: ${result.ok ? "" : result.errors.join("; ")}`).toBe(true);

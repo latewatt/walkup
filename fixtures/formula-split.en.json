@@ -1,0 +1,33 @@
+{
+  "v": 1,
+  "kind": "formula",
+  "name": "Split a Bill",
+  "lang": "en-IN",
+  "icon": "rupee",
+  "settings": [
+    {
+      "id": "people",
+      "label": "Number of people",
+      "type": "number",
+      "value": 5
+    }
+  ],
+  "fields": [
+    {
+      "id": "bill",
+      "label": "Total bill",
+      "type": "money",
+      "required": false
+    },
+    {
+      "id": "each",
+      "label": "Each person pays",
+      "type": "money",
+      "formula": "bill / people"
+    }
+  ],
+  "action": {
+    "label": "Save split"
+  },
+  "totals": []
+}

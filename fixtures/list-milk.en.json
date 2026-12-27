@@ -1,0 +1,63 @@
+{
+  "v": 1,
+  "kind": "list",
+  "name": "Milk Yield",
+  "lang": "en-IN",
+  "icon": "milk",
+  "settings": [
+    {
+      "id": "rate",
+      "label": "Price per litre",
+      "type": "money",
+      "value": 60
+    }
+  ],
+  "fields": [
+    {
+      "id": "litres",
+      "label": "Litres",
+      "type": "number",
+      "required": false
+    },
+    {
+      "id": "earning",
+      "label": "Earning",
+      "type": "money",
+      "formula": "litres * rate"
+    }
+  ],
+  "action": {
+    "label": "Log milk"
+  },
+  "totals": [
+    {
+      "id": "avg_litres",
+      "label": "Average litres",
+      "op": "average",
+      "plus": ["litres"],
+      "minus": [],
+      "period": "all"
+    },
+    {
+      "label": "Max litres",
+      "op": "max",
+      "plus": ["litres"],
+      "minus": [],
+      "period": "all"
+    },
+    {
+      "label": "Min litres",
+      "op": "min",
+      "plus": ["litres"],
+      "minus": [],
+      "period": "all"
+    },
+    {
+      "label": "Latest litres",
+      "op": "latest",
+      "plus": ["litres"],
+      "minus": [],
+      "period": "all"
+    }
+  ]
+}

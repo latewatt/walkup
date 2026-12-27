@@ -1,0 +1,59 @@
+{
+  "v": 1,
+  "kind": "jobs",
+  "name": "Tent House",
+  "lang": "en-IN",
+  "icon": "box",
+  "settings": [],
+  "fields": [
+    {
+      "id": "customer",
+      "label": "Customer",
+      "type": "person",
+      "required": false
+    },
+    {
+      "id": "chairs",
+      "label": "Chairs",
+      "type": "number",
+      "required": false
+    },
+    {
+      "id": "due_back",
+      "label": "Due back",
+      "type": "date",
+      "required": false
+    }
+  ],
+  "action": {
+    "label": "New booking"
+  },
+  "totals": [
+    {
+      "label": "Chairs due back today",
+      "op": "sum",
+      "plus": ["chairs"],
+      "minus": [],
+      "period": "all",
+      "where": {
+        "field": "due_now",
+        "is": true
+      }
+    },
+    {
+      "label": "Open bookings",
+      "op": "count",
+      "plus": [],
+      "minus": [],
+      "period": "all",
+      "where": {
+        "field": "done",
+        "is": false
+      }
+    }
+  ],
+  "jobs": {
+    "due": "due_back",
+    "doneLabel": "Returned"
+  }
+}
