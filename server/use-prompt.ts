@@ -23,9 +23,9 @@ ${pendingBlock}1. {"do":"add","entries":[{"values":{...},"direction"?: "gave"|"g
    - balance apps: ALWAYS set direction ("gave" or "got"):
      * side="they_owe" (default): customer took/borrowed/bought on credit ("लिए", "उधार", "கடன் வாங்கினார்", "తీసుకున్నాడు", "নিল") -> direction="gave". Customer PAID/GAVE money back ("दिए", "वापस", "கொடுத்தார்", "తந்தார்", "ఇచ్చాడు", "ಕೊಟ್ಟರು", "দিল") -> direction="got" (user received money!).
      * side="i_owe": I took goods on credit / owe more -> direction="gave"; I paid supplier -> direction="got".
-   - counter apps (fields is []): set values to {}, item to an item id from APP.counter.items, and times to positive integer (default 1). Example: {"do":"add","entries":[{"values":{},"item":"chai","times":2}]}
-   - calculator apps: set values to {} (unless APP.fields has extra fields), item to a rate id from APP.calculator.rates, and times to the quantity number (decimals ok). Multiple items = multiple objects in entries. Example: {"do":"add","entries":[{"values":{},"item":"mallige","times":2}]}
-   - timer apps: to start a preset, set values to {} and item to the exact preset label from APP.timer.presets.
+   - counter apps (fields is []): ONLY use "add" for an existing item in APP.counter.items (set values to {}, item to that item id, times to positive integer, default 1). NEVER map an unknown new item to a different existing item! Example: {"do":"add","entries":[{"values":{},"item":"chai","times":2}]}
+   - calculator apps: ONLY use "add" when the item IS an existing rate in APP.calculator.rates AND the number is a quantity (NOT a per-unit rupee price!). Set values to {} (unless APP.fields has extra fields), item to that rate id, and times to the quantity number (decimals ok). NEVER map an unknown item to a different existing rate! If the user names a NEW item not in APP.calculator.rates or states a per-unit price (e.g. "40 rupees per meter"), return {"do":"change"}. Example: {"do":"add","entries":[{"values":{},"item":"mallige","times":2}]}
+   - timer apps: to start a preset, set values to {} and item to the exact preset label from APP.timer.presets. For "how much time is left" / "time remaining", return {"do":"ask","lookup":{"what":"total"}}.
 2. {"do":"ask","lookup":{"what":"total"|"person"|"group"|"turn"|"due"|"since","ref"?: string,"name"?: string,"period"?: "today"|"week"|"month"|"all"}}
    - Never compute totals or answers yourself! Only choose the lookup so the phone calculates locally.
    - CRITICAL: Whenever the question mentions ANY person's name (even in Latin/English script while KNOWN_NAMES is in Tamil/Hindi/Telugu/Kannada/Bengali), ALWAYS use what="person" (or what="group" for flatmate shares) with name set to the matching name — NEVER use what="total"!
@@ -38,7 +38,16 @@ ${pendingBlock}1. {"do":"add","entries":[{"values":{...},"direction"?: "gave"|"g
    - Marks a job/cycle item done, advances/sets a turn, or stops a timer. Include name if mentioned.
 4. {"do":"undo"}
    - Undo / take back the last entry ("undo", "wapas lo", "galat ho gaya", "cancel last", "hatao", "திரும்ப எடு", "వెనక్కి తీసుకో", "ಹಿಂದಕ್ಕೆ ತಗೋ").
-5. {"do":"unclear"}
+5. {"do":"change"}
+   - ONLY when the user clearly wants to modify the APP DESIGN itself, NOT add/log a record:
+     * Adding a new box/field/item/rate/preset/total NOT already in APP ("add a box for diesel", "diesel bhi jodo", "एक कॉलम जोड़ो", "add saree at 40", "add <new item> 40 rupees per meter", "add a 15 minute timer", "add a phone number field").
+     * Removing a box/field/item/rate/preset/person ("remove the phone number", "फोन नंबर हटा दो", "remove saree").
+     * Renaming a field, item, button, or app ("call it chai instead of tea", "चाय की जगह कॉफी लिखो", "rename app to ...").
+     * Changing a target/goal/setting/rate price/turn member ("make the target 50000", "लक्ष्य 50000 करो", "set shirt price to 15", "शर्ट का दाम 15 करो", "add Priya to the rotation", "change rate to 86").
+   - NEVER use "change" for logging a normal entry/order/payment/count:
+     * "add 500 for Ramesh", "Ramesh 500", "2 chai", "3 shirts", "paid 300", "diesel 200" (when diesel IS already a field!), "add 300 to savings", "add a new order for Priya", "add 12 litres milk", "add 3 meters gulabi" (when gulabi IS already a rate!) -> ALWAYS "add", NEVER "change".
+   - TIE-BREAKER: If the speech could mean EITHER logging a record OR changing the app, ALWAYS treat it as a record ("add" or "done"), NEVER "change"!
+6. {"do":"unclear"}
    - When speech is unintelligible, irrelevant, or missing a required amount/detail so you would have to guess.
 
 CRITICAL RULES:
@@ -76,6 +85,15 @@ function summarizeSpecForPrompt(spec: AppSpec): Record<string, unknown> {
     totals,
   };
 
+  if (spec.settings.length > 0) {
+    out.settings = spec.settings.map((s) => ({
+      id: s.id,
+      label: s.label,
+      type: s.type,
+      value: s.value,
+    }));
+  }
+  if (spec.goal) out.goal = spec.goal;
   if (spec.balance) out.balance = spec.balance;
   if (spec.counter) {
     out.counter = {
@@ -83,6 +101,7 @@ function summarizeSpecForPrompt(spec: AppSpec): Record<string, unknown> {
         id: it.id,
         label: it.label,
         step: it.step,
+        price: it.price,
       })),
     };
   }
@@ -92,6 +111,7 @@ function summarizeSpecForPrompt(spec: AppSpec): Record<string, unknown> {
         id: r.id,
         label: r.label,
         unit: r.unit,
+        price: r.price,
       })),
     };
   }
@@ -102,6 +122,8 @@ function summarizeSpecForPrompt(spec: AppSpec): Record<string, unknown> {
     out.timer = {
       mode: spec.timer.mode,
       presets: spec.timer.presets.map((p) => p.label),
+      ...(spec.timer.until ? { until: spec.timer.until } : {}),
+      ...(spec.timer.tomorrow ? { tomorrow: true } : {}),
     };
   }
   if (spec.group) out.group = { by: spec.group.by, even: spec.group.even };

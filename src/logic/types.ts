@@ -65,7 +65,7 @@ export interface Fact {
 
 export interface TimerPersistedState {
   mode: "down" | "up" | "repeat";
-  status: "idle" | "running" | "paused" | "finished";
+  status: "idle" | "running" | "paused" | "finished" | "passed";
   presetIndex: number | null;
   presetLabel: string | null;
   durationMs: number;
@@ -77,6 +77,10 @@ export interface TimerPersistedState {
   startedAtMs: number | null;
   /** Accumulated ms before current run (mode === "up") */
   accumulatedMs: number;
+  /** Target 24h clock time "HH:MM" for clock-time countdowns */
+  until?: string;
+  /** Local YYYY-MM-DD day key the clock target belongs to */
+  targetDay?: string;
 }
 
 export interface AppMeta {

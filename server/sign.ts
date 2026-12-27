@@ -17,6 +17,8 @@ export const BULBUL_LANGS = new Set<string>([
 
 export const MAX_SAY_CHARS = 200;
 const SAY_TOKEN_TTL_MS = 15 * 60_000;
+export const ANSWER_TICKET_TTL_MS = 2 * 60_000;
+export const ANSWER_TICKET_MAX_USES = 3;
 
 /**
  * Fixed phrases authored by Walkup itself that are safe to cache in static TTS storage.
@@ -172,4 +174,72 @@ export function verifySayToken(
   opts?: { key?: string; now?: number },
 ): boolean {
   return verifySayTokenDetails(token, text, lang, opts).ok;
+}
+
+function computeAnswerTicketMac(
+  key: string,
+  expMs: number,
+  nonce: string,
+  lang: string,
+  visitorId: string,
+): string {
+  const payload = `at1\0${expMs}\0${nonce}\0${lang}\0${visitorId}`;
+  return createHmac("sha256", key).update(payload).digest("base64url");
+}
+
+export function signAnswerTicket(
+  lang: string,
+  visitorId: string,
+  opts?: { key?: string; now?: number; ttlMs?: number; nonce?: string },
+): string {
+  const key = resolveSigningKey(opts?.key);
+  const now = opts?.now ?? Date.now();
+  const expMs = now + (opts?.ttlMs ?? ANSWER_TICKET_TTL_MS);
+  const nonce = opts?.nonce ?? randomBytes(12).toString("base64url");
+  const mac = computeAnswerTicketMac(key, expMs, nonce, lang, visitorId);
+  return `at1.${expMs}.${nonce}.${mac}`;
+}
+
+export type VerifyAnswerTicketResult =
+  | { ok: true; nonce: string; remainingMs: number }
+  | { ok: false };
+
+export function verifyAnswerTicket(
+  ticket: string,
+  lang: string,
+  visitorId: string,
+  opts?: { key?: string; now?: number },
+): VerifyAnswerTicketResult {
+  if (typeof ticket !== "string" || !ticket) return { ok: false };
+  if (!isBulbulLang(lang)) return { ok: false };
+  if (typeof visitorId !== "string" || !visitorId) return { ok: false };
+
+  const parts = ticket.split(".");
+  if (parts.length !== 4 || parts[0] !== "at1") return { ok: false };
+
+  const expStr = parts[1]!;
+  const nonce = parts[2]!;
+  const providedMac = parts[3]!;
+  if (!expStr || !/^\d+$/.test(expStr)) return { ok: false };
+  if (!nonce || !/^[A-Za-z0-9_-]{8,48}$/.test(nonce)) return { ok: false };
+  if (!providedMac) return { ok: false };
+
+  const expMs = Number(expStr);
+  const now = opts?.now ?? Date.now();
+  if (!Number.isFinite(expMs) || now > expMs) return { ok: false };
+
+  let key: string;
+  try {
+    key = resolveSigningKey(opts?.key);
+  } catch {
+    return { ok: false };
+  }
+
+  const expectedMac = computeAnswerTicketMac(key, expMs, nonce, lang, visitorId);
+  const a = Buffer.from(providedMac, "utf8");
+  const b = Buffer.from(expectedMac, "utf8");
+  if (a.length !== b.length) return { ok: false };
+  if (!timingSafeEqual(a, b)) return { ok: false };
+
+  return { ok: true, nonce, remainingMs: Math.max(1000, expMs - now) };
 }

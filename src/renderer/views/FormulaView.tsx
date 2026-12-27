@@ -382,7 +382,7 @@ export function FormulaView({
             <h2 class="wu-section-heading">{strings.history}</h2>
             <div class="wu-list">
               {records.slice(0, 12).map((rec) => {
-                const live = withComputed(spec, rec.values, effSettings);
+                const live = withComputed(spec, rec.values, effSettings, { keepSaved: true });
                 const mainOut = primaryResultField
                   ? formatComputedVal(primaryResultField, live[primaryResultField.id])
                   : "-";

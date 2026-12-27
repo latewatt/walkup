@@ -7,6 +7,7 @@ import {
 import {
   addLocalDays,
   calendarDayDiff,
+  formatClock,
   formatElapsedMinutes,
   formatIndianNumber,
   formatMoney,
@@ -235,6 +236,9 @@ export function missingSettings(
 
 /**
  * Returns a copy of `values` with all computed fields evaluated in order.
+ * When `options.keepSaved` is true, computed fields that already have a finite
+ * saved number on `values` keep their saved amount instead of being rewritten
+ * when a setting/price changes later.
  * Any computed field that cannot be evaluated (missing value, missing setting,
  * division by zero) is set to null, never 0 or NaN.
  */
@@ -242,11 +246,13 @@ export function withComputed(
   spec: AppSpec,
   values: Record<string, FieldValue>,
   settings?: Record<string, SettingValue> | null,
+  options?: { keepSaved?: boolean },
 ): Record<string, FieldValue> {
   const out: Record<string, FieldValue> = { ...values };
   const hasComputed = spec.fields.some((f) => f.formula !== undefined);
   if (!hasComputed) return out;
 
+  const keepSaved = Boolean(options?.keepSaved);
   const eff = effectiveSettings(spec, settings ? { settings } : null);
   const env = new Map<string, number | null>();
 
@@ -265,6 +271,14 @@ export function withComputed(
 
   for (const f of spec.fields) {
     if (f.formula === undefined) continue;
+    if (keepSaved) {
+      const saved = parseOptionalNumber(values[f.id]);
+      if (saved !== null) {
+        out[f.id] = saved;
+        env.set(f.id, saved);
+        continue;
+      }
+    }
     const parsed = parseFormulaSyntax(f.formula);
     if (!parsed.ok) {
       out[f.id] = null;
@@ -823,7 +837,7 @@ export function computeTotal(
     const entries: Array<{ at: number; created: number; value: number }> = [];
     if (fieldId) {
       for (const r of matching) {
-        const computed = withComputed(spec, r.values, effSettings);
+        const computed = withComputed(spec, r.values, effSettings, { keepSaved: true });
         const val = parseOptionalNumber(computed[fieldId]);
         if (val !== null) {
           entries.push({ at: entryMoment(spec, r), created: r.created, value: val });
@@ -933,7 +947,7 @@ export function computeTotal(
   if (unit === "money") {
     let paise = 0;
     for (const r of matching) {
-      const vals = withComputed(spec, r.values, effSettings);
+      const vals = withComputed(spec, r.values, effSettings, { keepSaved: true });
       for (const id of total.plus) {
         paise += toPaise(numericValue(vals[id]));
       }
@@ -956,7 +970,7 @@ export function computeTotal(
   // Numeric sum scaled by 10,000 to avoid IEEE-754 decimal drift (0.1 + 0.2)
   let scaled = 0;
   for (const r of matching) {
-    const vals = withComputed(spec, r.values, effSettings);
+    const vals = withComputed(spec, r.values, effSettings, { keepSaved: true });
     for (const id of total.plus) {
       scaled += Math.round(numericValue(vals[id]) * 10000);
     }
@@ -1181,13 +1195,97 @@ export function computeCounterSummary(
   };
 }
 
+const CLOCK_TIME_RE = /^([01]\d|2[0-3]):([0-5]\d)$/;
+
+/**
+ * Parses a 24-hour clock string "HH:MM" into hours and minutes.
+ */
+export function parseClockTimeHHMM(
+  hhmm: string,
+): { hours: number; minutes: number } | null {
+  const m = CLOCK_TIME_RE.exec(hhmm.trim());
+  if (!m) return null;
+  return { hours: Number(m[1]), minutes: Number(m[2]) };
+}
+
+/**
+ * Resolves a 24-hour local clock time ("HH:MM") relative to `now`.
+ * Never advances to tomorrow unless `tomorrow` is true.
+ */
+export function resolveClockTargetMs(
+  hhmm: string,
+  now: Date,
+  tomorrow = false,
+): number | null {
+  const parsed = parseClockTimeHHMM(hhmm);
+  if (!parsed) return null;
+  const baseDay = tomorrow
+    ? addLocalDays(startOfLocalDay(now), 1)
+    : startOfLocalDay(now);
+  return new Date(
+    baseDay.getFullYear(),
+    baseDay.getMonth(),
+    baseDay.getDate(),
+    parsed.hours,
+    parsed.minutes,
+    0,
+    0,
+  ).getTime();
+}
+
+/**
+ * Builds the initial persisted state when a clock-time timer (`timer.until`) is first opened.
+ * Starts running immediately if the clock time is still ahead; marks `status: "passed"` if
+ * the time has already passed (never silently rolling over to tomorrow).
+ */
+export function initClockTimerState(
+  timer: NonNullable<AppSpec["timer"]>,
+  now: Date = new Date(),
+): TimerPersistedState {
+  const until = timer.until!;
+  const targetMs = resolveClockTargetMs(until, now, Boolean(timer.tomorrow));
+  const targetDay = targetMs !== null ? localDateKey(targetMs) : localDateKey(now);
+  if (targetMs === null || now.getTime() >= targetMs) {
+    return {
+      mode: "down",
+      status: "passed",
+      presetIndex: null,
+      presetLabel: null,
+      durationMs: 0,
+      endAtMs: targetMs,
+      pausedRemainingMs: null,
+      startedAtMs: null,
+      accumulatedMs: 0,
+      until,
+      targetDay,
+    };
+  }
+  const remaining = targetMs - now.getTime();
+  return {
+    mode: "down",
+    status: "running",
+    presetIndex: null,
+    presetLabel: null,
+    durationMs: remaining,
+    endAtMs: targetMs,
+    pausedRemainingMs: null,
+    startedAtMs: null,
+    accumulatedMs: 0,
+    until,
+    targetDay,
+  };
+}
+
 /**
  * Computes exact timer display ms from wall-clock timestamps, accurate even after phone sleep.
  */
 export function computeTimerDisplay(
   state: TimerPersistedState,
   nowMs: number,
-): { displayMs: number; isFinished: boolean } {
+): { displayMs: number; isFinished: boolean; isPassed?: boolean } {
+  if (state.status === "passed") {
+    return { displayMs: 0, isFinished: false, isPassed: true };
+  }
   if (state.mode === "down" || state.mode === "repeat") {
     if (state.status === "finished") {
       return { displayMs: 0, isFinished: true };
@@ -1419,7 +1517,7 @@ export function groupRows(
       buckets.set(key, bucket);
       orderedKeys.push(key);
     }
-    const vals = withComputed(spec, r.values, eff);
+    const vals = withComputed(spec, r.values, eff, { keepSaved: true });
     const val = parseOptionalNumber(vals[sumId]);
     if (val !== null) {
       if (unit === "money") {
@@ -1544,6 +1642,17 @@ export function groupRows(
       count: b.count,
     };
   });
+}
+
+/**
+ * Returns true when a jobs or cycle app already shows a total of what is due now.
+ */
+export function hasDueNowTotal(spec: AppSpec): boolean {
+  return spec.totals.some(
+    (t) =>
+      t.where?.field === "due_now" &&
+      t.where.is === true,
+  );
 }
 
 /**
@@ -1742,6 +1851,16 @@ export function computeAll(
   // 6. Due items (cycle & jobs)
   if (spec.kind === "cycle" || spec.kind === "jobs") {
     const items = dueList(spec, state, now);
+    if (!hasDueNowTotal(spec)) {
+      const dueNowCount = items.filter((i) => i.dueNow).length;
+      facts.push({
+        where: "total",
+        label: "Due now",
+        value: dueNowCount,
+        unit: "count",
+        text: formatIndianNumber(dueNowCount, { maxDecimals: 0 }),
+      });
+    }
     for (const item of items) {
       if (item.dueNow) {
         facts.push({
@@ -1810,7 +1929,7 @@ export function computeAll(
   ) {
     const computedFields = spec.fields.filter((f) => f.formula !== undefined);
     for (const r of state.records) {
-      const vals = withComputed(spec, r.values, eff);
+      const vals = withComputed(spec, r.values, eff, { keepSaved: true });
       for (const f of computedFields) {
         const val = parseOptionalNumber(vals[f.id]);
         const unit: FactUnit = f.type === "money" ? "money" : "number";
@@ -1827,6 +1946,30 @@ export function computeAll(
                 : formatIndianNumber(val, { maxDecimals: 3 }),
         });
       }
+    }
+  }
+
+  // 10. Clock-time countdown timer (`timer.until`)
+  if (spec.kind === "timer" && spec.timer?.until) {
+    const init = initClockTimerState(spec.timer, now);
+    if (init.status === "passed") {
+      facts.push({
+        where: "result",
+        label: `Until ${spec.timer.until}`,
+        value: null,
+        unit: "hours",
+        text: "already passed",
+      });
+    } else {
+      const display = computeTimerDisplay(init, now.getTime());
+      const secs = Math.ceil(display.displayMs / 1000);
+      facts.push({
+        where: "result",
+        label: `Until ${spec.timer.until}`,
+        value: cleanNumber(display.displayMs / 3_600_000),
+        unit: "hours",
+        text: formatClock(secs),
+      });
     }
   }
 

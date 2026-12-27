@@ -1425,6 +1425,18 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
+.wu-timer-clock--long {
+  font-size: 48px;
+}
+
+.wu-timer-passed {
+  margin-top: 14px;
+  font-size: 24px;
+  font-weight: 700;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+}
+
 .wu-timer-status-row {
   display: flex;
   align-items: center;
@@ -2300,6 +2312,251 @@ body {
     opacity: 1;
     transform: translateY(0);
   }
+}
+
+/* ==================== CHANGE THIS APP UI ==================== */
+
+.wu-change-hero-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 40px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.34);
+  background: rgba(255, 255, 255, 0.14);
+  color: var(--app-on-primary);
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.25;
+  flex-shrink: 0;
+  white-space: nowrap;
+  transition: transform 100ms var(--wu-ease), background-color 120ms var(--wu-ease);
+}
+
+/* On a phone the app's own name needs the width */
+@media (max-width: 480px) {
+  .wu-change-hero-btn {
+    width: 44px;
+    height: 44px;
+    padding: 0;
+  }
+
+  .wu-change-hero-word {
+    display: none;
+  }
+}
+
+.wu-change-hero-btn:active {
+  transform: scale(0.96);
+  background: rgba(255, 255, 255, 0.24);
+}
+
+.wu-change-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.wu-change-textarea {
+  width: 100%;
+  padding: 12px 14px;
+  border-radius: 14px;
+  border: 2px solid #ccc7bc;
+  background: #faf9f6;
+  color: var(--wu-ink);
+  font-size: 18px;
+  line-height: 1.45;
+  resize: none;
+}
+
+.wu-change-textarea:focus {
+  outline: none;
+  border-color: var(--app-primary);
+  background: #ffffff;
+}
+
+.wu-change-error {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--wu-warn-bg);
+  color: var(--wu-warn);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.wu-change-actions {
+  display: flex;
+  gap: 10px;
+  align-items: stretch;
+}
+
+.wu-change-cancel-btn {
+  min-height: 58px;
+  padding: 10px 16px;
+  border-radius: 14px;
+  border: 2px solid var(--wu-border);
+  background: var(--wu-surface);
+  color: var(--wu-ink);
+  font-size: 17px;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.wu-change-actions .wu-main-btn {
+  min-height: 58px;
+  font-size: 18px;
+}
+
+.wu-change-loss-card {
+  gap: 12px;
+}
+
+.wu-change-loss-body {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.45;
+  color: var(--wu-ink-2);
+}
+
+.wu-change-loss-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.wu-change-loss-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: #f6f5f1;
+  border: 1px solid var(--wu-border);
+}
+
+.wu-change-loss-name {
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--wu-ink);
+  overflow-wrap: anywhere;
+}
+
+.wu-change-loss-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+.wu-change-danger-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 50px;
+  padding: 10px 16px;
+  border-radius: 14px;
+  border: 1.5px solid var(--wu-danger);
+  background: var(--wu-danger-bg);
+  color: var(--wu-danger);
+  font-size: 17px;
+  font-weight: 700;
+}
+
+.wu-change-danger-btn:active {
+  filter: brightness(0.95);
+}
+
+.wu-change-banner-wrap {
+  position: fixed;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: calc(96px + env(safe-area-inset-bottom, 0px));
+  width: calc(100% - 28px);
+  max-width: 452px;
+  z-index: 45;
+}
+
+.wu-change-banner {
+  background: #151412;
+  color: #ffffff;
+  border-radius: 18px;
+  padding: 14px 16px;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.28);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.wu-change-banner-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.wu-change-banner-title {
+  font-size: 16px;
+  font-weight: 800;
+}
+
+.wu-change-banner-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border: none;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+}
+
+.wu-change-banner-list {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 15px;
+  line-height: 1.4;
+  color: rgba(255, 255, 255, 0.92);
+  overflow-wrap: anywhere;
+}
+
+.wu-change-banner-note {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.4;
+  color: #f7d8a8;
+  overflow-wrap: anywhere;
+}
+
+.wu-change-undo-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  align-self: flex-start;
+  min-height: 44px;
+  padding: 8px 16px;
+  border: none;
+  border-radius: 12px;
+  background: #ffffff;
+  color: #151412;
+  font-size: 16px;
+  font-weight: 800;
+}
+
+.wu-change-undo-btn:active {
+  transform: scale(0.97);
 }
 
 @media (prefers-reduced-motion: reduce) {

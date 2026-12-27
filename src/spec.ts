@@ -248,6 +248,8 @@ const CounterBlockSchema = z.strictObject({
   reset: z.enum(["daily", "never"]),
 });
 
+const CLOCK_HHMM_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+
 const TimerPresetSchema = z.strictObject({
   label: trimmedString(1, 40),
   seconds: z.number().int().min(1).max(86400),
@@ -255,7 +257,12 @@ const TimerPresetSchema = z.strictObject({
 
 const TimerBlockSchema = z.strictObject({
   mode: z.enum(["down", "up", "repeat"]),
-  presets: z.array(TimerPresetSchema).max(6),
+  presets: z.array(TimerPresetSchema).max(6).default([]),
+  until: z
+    .string()
+    .regex(CLOCK_HHMM_RE, 'must be a 24-hour clock time "HH:MM" (00:00 to 23:59)')
+    .optional(),
+  tomorrow: z.boolean().optional(),
 });
 
 const TurnsBlockSchema = z.strictObject({
@@ -813,16 +820,34 @@ export const AppSpecSchema = z
           message: 'not allowed when kind is "timer"',
         });
       }
-      if (
-        spec.timer &&
-        (spec.timer.mode === "down" || spec.timer.mode === "repeat") &&
-        spec.timer.presets.length < 1
-      ) {
-        ctx.addIssue({
-          code: "custom",
-          path: ["timer", "presets"],
-          message: `timer mode "${spec.timer.mode}" requires at least 1 preset`,
-        });
+      if (spec.timer) {
+        if (spec.timer.until !== undefined) {
+          if (spec.timer.mode !== "down") {
+            ctx.addIssue({
+              code: "custom",
+              path: ["timer", "mode"],
+              message: 'timer with "until" must use mode "down"',
+            });
+          }
+        } else {
+          if (spec.timer.tomorrow === true) {
+            ctx.addIssue({
+              code: "custom",
+              path: ["timer", "tomorrow"],
+              message: 'timer "tomorrow" requires "until"',
+            });
+          }
+          if (
+            (spec.timer.mode === "down" || spec.timer.mode === "repeat") &&
+            spec.timer.presets.length < 1
+          ) {
+            ctx.addIssue({
+              code: "custom",
+              path: ["timer", "presets"],
+              message: `timer mode "${spec.timer.mode}" requires at least 1 preset`,
+            });
+          }
+        }
       }
     }
 

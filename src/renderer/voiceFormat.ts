@@ -2,17 +2,60 @@ import type { AppSpec } from "../spec";
 import type { LookupAnswer } from "../logic";
 import {
   formatIndianNumber,
-  formatMoney,
   formatMoneyPaise,
-  fromPaise,
 } from "./format";
 import {
   formatLocalizedDays,
   formatLocalizedElapsed,
+  formatSpokenDate,
+  formatSpokenDuration,
+  formatSpokenMoney,
+  formatSpokenNameList,
   getStrings,
 } from "./strings";
 import type { VoiceAnswerState } from "./components/VoiceOverlays";
 import type { UncertainName } from "../use-types";
+
+const MAX_SPOKEN_CHARS = 200;
+
+/**
+ * Prepares any answer sentence for natural Bulbul TTS across all 11 languages:
+ * expands currency symbols ("₹1,250") into localized currency words,
+ * expands ISO dates ("2026-03-15") into spoken dates, removes awkward
+ * punctuation (em dashes, middle dots), and keeps length <= 200 chars cleanly.
+ */
+export function prepareTextForBulbul(
+  raw: string,
+  lang: AppSpec["lang"] | string,
+  now: Date = new Date(),
+): string {
+  let text = raw
+    // Convert -₹1,250.50 or ₹1,250.50 into natural spoken currency
+    .replace(/(-?)₹\s*([\d,]+(?:\.\d{1,2})?)/g, (_m, sign: string, digits: string) => {
+      const cleaned = Number(`${sign}${digits.replace(/,/g, "")}`);
+      return Number.isFinite(cleaned) ? formatSpokenMoney(cleaned, lang) : digits;
+    })
+    // Convert ISO YYYY-MM-DD dates into natural spoken dates
+    .replace(/\b(\d{4}-\d{2}-\d{2})\b/g, (_m, dateKey: string) =>
+      formatSpokenDate(dateKey, now, lang),
+    )
+    .replace(/[—–]/g, ", ")
+    .replace(/\s*·\s*/g, ", ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  if (text.length <= MAX_SPOKEN_CHARS) return text;
+
+  const sliced = text.slice(0, MAX_SPOKEN_CHARS);
+  const lastBreak = Math.max(
+    sliced.lastIndexOf(", "),
+    sliced.lastIndexOf(". "),
+    sliced.lastIndexOf(" "),
+  );
+  return (lastBreak >= 40 ? sliced.slice(0, lastBreak) : sliced)
+    .replace(/[,:\s]+$/, "")
+    .trim();
+}
 
 /**
  * Formats a locally computed `LookupAnswer` into localized display & speech text
@@ -22,18 +65,21 @@ export function formatLookupAnswerForScreen(
   spec: AppSpec,
   ans: LookupAnswer,
   uncertainName?: UncertainName,
+  now: Date = new Date(),
 ): Omit<VoiceAnswerState, "wasSpoken"> {
   const s = getStrings(spec.lang);
   const uncertainQuestion = uncertainName
     ? `${uncertainName.candidate}?`
     : undefined;
+  const finalize = (rawSpoken: string) =>
+    prepareTextForBulbul(rawSpoken, spec.lang, now);
 
   if (!ans.found && ans.kind === "missing") {
     return {
       headline: "-",
       label: ans.label,
       detail: s.noEntriesYet,
-      spokenText: `${ans.label}: ${s.noEntriesYet}`,
+      spokenText: finalize(`${ans.label}, ${s.noEntriesYet}`),
       uncertainQuestion,
     };
   }
@@ -50,11 +96,21 @@ export function formatLookupAnswerForScreen(
       ans.side === "settled"
         ? formatMoneyPaise(0)
         : ans.headline;
+    const spokenMoney =
+      ans.side === "settled"
+        ? formatSpokenMoney(0, spec.lang)
+        : typeof ans.value === "number"
+          ? formatSpokenMoney(Math.abs(ans.value), spec.lang)
+          : headline;
     return {
       headline,
       label: ans.label,
       detail: sideLabel,
-      spokenText: `${ans.label}, ${headline}, ${sideLabel}`,
+      spokenText: finalize(
+        ans.side === "settled"
+          ? `${ans.label}, ${sideLabel}`
+          : `${ans.label}, ${spokenMoney}, ${sideLabel}`,
+      ),
       uncertainQuestion,
     };
   }
@@ -63,11 +119,15 @@ export function formatLookupAnswerForScreen(
   if (ans.side === "gets_back" || ans.side === "owes") {
     const sideLabel =
       ans.side === "gets_back" ? s.getsBack : s.owesAmount;
+    const spokenAmount =
+      ans.kind === "money" && typeof ans.value === "number"
+        ? formatSpokenMoney(Math.abs(ans.value), spec.lang)
+        : ans.headline;
     return {
       headline: ans.headline,
       label: ans.label,
       detail: `${sideLabel}${ans.detail ? ` (${s.total}: ${ans.detail})` : ""}`,
-      spokenText: `${ans.label}, ${sideLabel} ${ans.headline}`,
+      spokenText: finalize(`${ans.label}, ${sideLabel} ${spokenAmount}`),
       uncertainQuestion,
     };
   }
@@ -79,30 +139,33 @@ export function formatLookupAnswerForScreen(
       headline: ans.headline,
       label: s.todaysTurn,
       detail,
-      spokenText: detail
-        ? `${s.todaysTurn}: ${ans.headline}. ${detail}`
-        : `${s.todaysTurn}: ${ans.headline}`,
+      spokenText: finalize(
+        detail
+          ? `${s.todaysTurn}, ${ans.headline}. ${detail}`
+          : `${s.todaysTurn}, ${ans.headline}`,
+      ),
       uncertainQuestion,
     };
   }
 
-  // Due items list (jobs / cycle)
+  // Due items list (jobs / cycle) or multi-item list
   if (ans.items !== undefined) {
     if (ans.items.length === 0) {
       return {
         headline: "0",
         label: s.cycleDueToday,
         detail: s.allCaughtUp,
-        spokenText: s.allCaughtUp,
+        spokenText: finalize(s.allCaughtUp),
         uncertainQuestion,
       };
     }
-    const listText = ans.items.slice(0, 6).join(", ");
+    const screenList = ans.items.slice(0, 6).join(", ");
+    const spokenList = formatSpokenNameList(ans.items, spec.lang, 3);
     return {
       headline: formatIndianNumber(ans.items.length, { maxDecimals: 0 }),
       label: s.cycleDueToday,
-      detail: listText,
-      spokenText: `${s.cycleDueToday}: ${ans.items.length}. ${listText}`,
+      detail: screenList,
+      spokenText: finalize(`${s.cycleDueToday}, ${ans.items.length}. ${spokenList}`),
       uncertainQuestion,
     };
   }
@@ -110,10 +173,11 @@ export function formatLookupAnswerForScreen(
   // Elapsed hours / minutes
   if (ans.kind === "hours" && ans.elapsedMinutes !== undefined) {
     const localized = formatLocalizedElapsed(ans.elapsedMinutes, spec.lang);
+    const spokenDur = formatSpokenDuration(ans.elapsedMinutes * 60, spec.lang);
     return {
       headline: localized,
       label: ans.label,
-      spokenText: `${ans.label}: ${localized}`,
+      spokenText: finalize(`${ans.label}, ${spokenDur}`),
       uncertainQuestion,
     };
   }
@@ -124,7 +188,7 @@ export function formatLookupAnswerForScreen(
     return {
       headline: localized,
       label: ans.label,
-      spokenText: `${ans.label}: ${localized}`,
+      spokenText: finalize(`${ans.label}, ${localized}`),
       uncertainQuestion,
     };
   }
@@ -132,10 +196,14 @@ export function formatLookupAnswerForScreen(
   // Goal remaining
   if (ans.goalLeft) {
     const label = `${ans.label} · ${s.left}`;
+    const spokenAmount =
+      ans.kind === "money" && typeof ans.value === "number"
+        ? formatSpokenMoney(Math.abs(ans.value), spec.lang)
+        : ans.headline;
     return {
       headline: ans.headline,
       label,
-      spokenText: `${ans.headline} ${s.left}`,
+      spokenText: finalize(`${spokenAmount} ${s.left}`),
       uncertainQuestion,
     };
   }
@@ -143,14 +211,14 @@ export function formatLookupAnswerForScreen(
   // Money or general total
   const spokenHeadline =
     ans.kind === "money" && typeof ans.value === "number"
-      ? formatMoney(fromPaise(Math.round(Math.abs(ans.value) * 100)))
+      ? formatSpokenMoney(ans.value, spec.lang)
       : ans.headline;
 
   return {
     headline: ans.headline,
     label: ans.label,
     detail: ans.detail,
-    spokenText: `${ans.label}: ${spokenHeadline}`,
+    spokenText: finalize(`${ans.label}, ${spokenHeadline}`),
     uncertainQuestion,
   };
 }

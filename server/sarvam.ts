@@ -13,7 +13,14 @@ export const CHAT_OUTPUT_INR_PER_1M = 25.0;
 export function loadWalkupEnv(): void {
   const envPath = process.env.WALKUP_ENV || ".env";
   if (existsSync(envPath)) {
-    process.loadEnvFile(envPath);
+    try {
+      process.loadEnvFile(envPath);
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException)?.code;
+      if (code !== "ENOENT" && code !== "EACCES" && code !== "EPERM") {
+        throw err;
+      }
+    }
   }
 }
 
@@ -183,6 +190,8 @@ export interface SpeakInput {
   languageCode: string;
   speaker?: string;
   speechSampleRate?: number;
+  enablePreprocessing?: boolean;
+  pace?: number;
 }
 
 export interface SpeakResult {
@@ -518,9 +527,13 @@ export function createSarvamClient(options: SarvamClientOptions = {}): SarvamCli
         language_code: input.languageCode,
         model: "bulbul:v4-flash",
         speech_sample_rate: input.speechSampleRate ?? 16_000,
+        enable_preprocessing: input.enablePreprocessing ?? true,
       };
       if (input.speaker) {
         bodyPayload.speaker = input.speaker;
+      }
+      if (typeof input.pace === "number" && Number.isFinite(input.pace)) {
+        bodyPayload.pace = input.pace;
       }
 
       const response = await requestWithRetry("/text-to-speech", (apiKey, signal) => ({

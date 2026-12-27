@@ -1,4 +1,4 @@
-import { fitSentences, repairShape } from "./repairs.js";
+import { fitSentences, repairShape, saysToday } from "./repairs.js";
 import {
   computeAll,
   effectiveSettings,
@@ -351,6 +351,19 @@ function makeUniqueAsciiId(base: string, used: Set<string>): string {
   return `${root.slice(0, 18)}_sum`;
 }
 
+/** True when the boxes already work out the money, so a separate list of rates has no use. */
+function worksOutItsOwnMoney(fields: unknown): boolean {
+  return (
+    Array.isArray(fields) &&
+    fields.some((f) => {
+      const { type, formula } = (f ?? {}) as { type?: unknown; formula?: unknown };
+      return (
+        type === "money" && typeof formula === "string" && !/\b(?:amount|quantity)\b/.test(formula)
+      );
+    })
+  );
+}
+
 /**
  * Strips the model's internal `plan` object and applies unambiguous structural
  * repairs before `parseReply` (never modifying numbers, names, or labels):
@@ -399,7 +412,20 @@ export function normalizeReplyInput(raw: unknown): unknown {
   const app = reply.app;
   if (app !== null && typeof app === "object" && !Array.isArray(app)) {
     const appObj = app as Record<string, unknown>;
+    for (const key of ["question", "notice"]) {
+      if (key in appObj) {
+        if (reply[key] == null && typeof appObj[key] === "string") reply[key] = appObj[key];
+        delete appObj[key];
+      }
+    }
+    const blanks = () =>
+      Array.isArray(appObj.settings)
+        ? appObj.settings.filter((x) => (x as { value?: unknown } | null)?.value == null).length
+        : 0;
+    const asked = blanks();
     repairShape(appObj, (label) => LABEL_SHARE_RE.test(label));
+    // The question was about a blank that is gone
+    if (asked > 0 && blanks() === 0 && appObj.kind !== "balance") reply.question = null;
     const kind = typeof appObj.kind === "string" ? appObj.kind : "";
 
     cleanUserTextField(appObj, "name");
@@ -411,7 +437,7 @@ export function normalizeReplyInput(raw: unknown): unknown {
     // Repair kind "calculator" when there is no calculator block and computed fields are present
     if (
       kind === "calculator" &&
-      appObj.calculator === undefined &&
+      (appObj.calculator === undefined || worksOutItsOwnMoney(appObj.fields)) &&
       Array.isArray(appObj.fields) &&
       appObj.fields.some(
         (f) =>
@@ -872,6 +898,15 @@ export function normalizeReplyInput(raw: unknown): unknown {
 
     if (appObj.timer && typeof appObj.timer === "object" && !Array.isArray(appObj.timer)) {
       const tm = appObj.timer as Record<string, unknown>;
+      if (tm.until === null || tm.until === undefined || tm.until === "") {
+        delete tm.until;
+      }
+      if (tm.tomorrow !== true) {
+        delete tm.tomorrow;
+      }
+      if (!Array.isArray(tm.presets) && typeof tm.until === "string") {
+        tm.presets = [];
+      }
       if (Array.isArray(tm.presets)) {
         for (const p of tm.presets) {
           if (p && typeof p === "object" && !Array.isArray(p)) {
@@ -1655,6 +1690,10 @@ const LABEL_AVERAGE_RE =
   /(?:\baverage\b|\bavg\b|औसत|सरासरी|ಸರಾಸರಿ|சராசரி|సగటు|গড়|સરેરાશ|ശരാശരി|ਔਸਤ)/iu;
 const LABEL_DUE_RE =
   /(?:\bdue\b|\boverdue\b|देय|நிலுவை|బకాయి|বকেয়া|കുടിശ്ശിക)/iu;
+const LABEL_TODAY_OR_OVERDUE_RE =
+  /(?:\btoday(?:'s)?\b|\boverdue\b|\bdue\s+(?:now|today|by|back)\b|\bpast\s+due\b|आज|अभी\s*देय|समय\s*बीत|तारीख\s*बीत|उशीर|இன்று|இன்றைய|இப்போது|தேதி\s*கடந்த|தாமதம்|ఈరోజు|నేటి|గడువు\s*దాటి|ఆలస్యం|ಇಂದು|ಇಂದಿನ|ಇವತ್ತು|ತಡ|আজ|আজকের|এখন|সময়\s*পেরিয়ে|দেরি|આજે|આજ|મોડું|ഇന്ന്|ഇന്നത്തെ|ഇതുവരെ|സമയം\s*കഴിഞ്ഞു|വൈകി|ਅੱਜ|ਸਮਾਂ\s*ਲੰਘ|ਦੇਰੀ|ଆଜି|ସମୟ\s*ଗଡ଼ି|ଡେରି|آج|تاخیر)/iu;
+const LABEL_DUE_NOW_ELIGIBLE_RE =
+  /(?:\bdue\b|\boverdue\b|\btoday(?:'s)?\b|\bnow\b|\blate\b|आज|अभी|देय|देने|तारीख\s*बीत|समय\s*बीत|उशीर|द्यायचे|இன்று|இன்றைய|இப்போது|நிலுவை|கொடுக்க\s*வேண்டிய|தர\s*வேண்டிய|மாற்ற\s*வேண்டிய|செய்ய\s*வேண்டிய|தேதி\s*கடந்த|ఈరోజు|నేటి|గడువు|బకాయి|ఇవ్వాల్సిన|చేయాల్సిన|ಇಂದು|ಇಂದಿನ|ಇವತ್ತು|ತಡ|ಕೊಡಬೇಕಾದ|ಮಾಡಬೇಕಾದ|আজ|আজকের|এখন|বকেয়া|দিতে\s*হবে|করতে\s*হবে|આજે|આજ|આપવાના|કરવાનું|ഇന്ന്|ഇന്നത്തെ|ഇതുവരെ|നൽകേണ്ട|ചെയ്യേണ്ട|കുടിശ്ശിക|ਅੱਜ|ਦੇਣੇ|ਕਰਨਾ|ଆଜି|ଦେବାର|କରିବାର|آج)/iu;
 const LABEL_TURN_RE =
   /(?:\bturn\b|\bturns\b|बारी|पाळी|ಸರದಿ|முறை|వంతు|পালা|વારો|ഊഴം|ਵਾਰੀ)/iu;
 
@@ -1725,6 +1764,17 @@ function collectDesignNumbers(spec: AppSpec): Set<number> {
       addNum(p.seconds);
       if (p.seconds % 60 === 0) addNum(p.seconds / 60);
       if (p.seconds % 3600 === 0) addNum(p.seconds / 3600);
+    }
+    if (spec.timer.until) {
+      const m = /^(\d{2}):(\d{2})$/.exec(spec.timer.until);
+      if (m) {
+        const hh = Number(m[1]);
+        const mm = Number(m[2]);
+        addNum(hh);
+        addNum(mm);
+        if (hh > 12) addNum(hh - 12);
+        if (hh === 0) addNum(12);
+      }
     }
   }
 
@@ -1873,12 +1923,46 @@ export function findFreeCheckErrors(
       );
     }
 
-    if (LABEL_DUE_RE.test(label)) {
-      const canMeanDue =
-        total.where !== undefined || op === "balance" || op === "until";
-      if (!canMeanDue) {
+    const isJobsOrCycle = spec.kind === "jobs" || spec.kind === "cycle";
+    const isDueNowFilter =
+      total.where?.field === "due_now" && total.where.is === true;
+
+    if (isJobsOrCycle) {
+      if (isDueNowFilter && total.period !== "all") {
         errors.push(
-          `app.totals[${idx}].label ("${label}"): op "${op}" without a "where" filter counts everything instead of what is due; add where (e.g. due_now: true or done: false) or use op "balance".`,
+          `app.totals[${idx}] ("${label}"): a total with where due_now: true must use period "all" (period "${total.period}" misses items entered earlier that are due today or overdue).`,
+        );
+      }
+
+      const labelSaysDueToday =
+        LABEL_TODAY_OR_OVERDUE_RE.test(label) ||
+        (LABEL_DUE_RE.test(label) && op === "count");
+      if (labelSaysDueToday && !isDueNowFilter) {
+        errors.push(
+          `app.totals[${idx}].label ("${label}"): label says due/today/overdue, but the filter does not use where {"field":"due_now","is":true}; use due_now: true with period "all", or relabel to match all unfinished items.`,
+        );
+      } else if (isDueNowFilter && !LABEL_DUE_NOW_ELIGIBLE_RE.test(label)) {
+        errors.push(
+          `app.totals[${idx}].label ("${label}"): this total filters by due_now: true (due today or overdue), so its label must say due now / due today or overdue rather than all or open items.`,
+        );
+      }
+    } else {
+      if (LABEL_DUE_RE.test(label)) {
+        const canMeanDue =
+          total.where !== undefined || op === "balance" || op === "until";
+        if (!canMeanDue) {
+          errors.push(
+            `app.totals[${idx}].label ("${label}"): op "${op}" without a "where" filter counts everything instead of what is due; add where (e.g. due_now: true or done: false) or use op "balance".`,
+          );
+        }
+      }
+      if (
+        saysToday(label) &&
+        total.period !== "today" &&
+        (op === "sum" || op === "count" || op === "average" || op === "max" || op === "min")
+      ) {
+        errors.push(
+          `app.totals[${idx}].label ("${label}"): label says today, so period must be "today" (got "${total.period}").`,
         );
       }
     }
@@ -1997,6 +2081,17 @@ export function findFreeCheckErrors(
     );
   }
 
+  // 5b. Never count to tomorrow on a clock-time timer unless the request explicitly said tomorrow
+  if (spec.kind === "timer" && spec.timer?.until && spec.timer.tomorrow === true) {
+    const TOMORROW_REQ_RE =
+      /(?:\btomorrow\b|कल|நாளை|రేపు|ನಾಳೆ|আগামীকাল|কাল|उद्या|કાલે|നാളെ|ਕੱਲ੍ਹ|କାଲି|کل)/iu;
+    if (!TOMORROW_REQ_RE.test(checkTextSource)) {
+      errors.push(
+        'app.timer.tomorrow: do not set tomorrow: true unless the request explicitly asked for tomorrow.',
+      );
+    }
+  }
+
   // 6. Names in a `names` setting must appear verbatim in the request when same script (catches misspelled or invented names)
   const reqScript = inferExpectedScriptFromTranscript(checkTextSource);
   const reqLower = checkTextSource.toLocaleLowerCase();
@@ -2060,7 +2155,10 @@ function formatSampleEntries(spec: AppSpec, state: AppState, now: Date): string 
     const presets = (spec.timer?.presets ?? [])
       .map((p) => `${p.label}=${p.seconds}s`)
       .join(", ");
-    return `timer mode=${spec.timer?.mode ?? "down"} presets=[${presets}]`;
+    const untilPart = spec.timer?.until
+      ? ` until=${spec.timer.until}${spec.timer.tomorrow ? " (tomorrow)" : ""}`
+      : "";
+    return `timer mode=${spec.timer?.mode ?? "down"}${untilPart} presets=[${presets}]`;
   }
   if (spec.kind === "counter" && spec.counter) {
     const items = spec.counter.items
@@ -2407,19 +2505,21 @@ Always put "plan" as the FIRST key of your JSON:
    Use kind "cycle". Needs >= 3 fields: first a "text" or "person" field (the item), a typed "number" field (every N days), and a "date" field (last done). Block "cycle": { "every": "<num_field>", "last": "<date_field>", "doneLabel": "<button text>" }. For a count of items due now, add a total with op "count" and where: { "field": "due_now", "is": true }.
 7. **One-off tasks or orders with due dates** (customer work orders, scheduled tasks, upcoming bills):
    Also use it for things lent, rented or hired out that must come back: who has them, how many (a "number" field), and the return date; total "sum" of the number where { "field": "done", "is": false } is how many are still out.
-   "due_now" means due today OR late, so label it that way, never just "today".
-   Use kind "jobs". Needs >= 2 fields including a "date" field ("jobs.due") and "jobs.doneLabel". Never add a separate "yesno" field for done. Use where: { "field": "done", "is": false } for unfinished, or where: { "field": "due_now", "is": true } for due today/overdue and not done.
+   "due_now" means due today OR late, so label it that way, never just "all" or "open".
+   Use kind "jobs". Needs >= 2 fields including a "date" field ("jobs.due") and "jobs.doneLabel". Never add a separate "yesno" field for done. Use where: { "field": "done", "is": false } with period: "all" for all unfinished items, or where: { "field": "due_now", "is": true } with period: "all" (never period: "today") for items due today or overdue and not done. Every total's label MUST match its filter.
 8. **A running credit/debt balance per person** (who owes whom over time):
    Use kind "balance". Needs a "person" field, a "money" field, totals: [{ "label": "...", "op": "balance", "period": "all" }], and "balance": { "person": "<person_id>", "amount": "<money_id>", "gave": "...", "got": "...", "side": "they_owe"|"i_owe" }.
    - "side": "they_owe" when others owe the user (customers on credit). "gave" raises what they owe; "got" lowers it.
    - "side": "i_owe" when the user owes others (buying from suppliers on credit, borrowing). "gave" raises what I owe; "got" lowers it.
    - Write clear "gave"/"got" button labels for that direction. If it is unclear who owes whom, pick a sensible "side" and ask in "question".
 9. **Fixed per-unit rate billing** (billing per piece, per metre, per kg, per hour):
-   Use kind "calculator" ONLY when billing fixed unit rates (qty x rate). Keep fields: [] unless an extra non-item detail is needed. Built-in summable ids: "amount" (money), "quantity" (number). Never use "calculator" for variable daily earnings/expenses.
+   Use kind "calculator" ONLY when billing fixed unit rates (qty x rate). When the amount is worked out from sizes typed each time (length x width x rate, weight x days x rate), use kind "list": the sizes are number fields, the area and the cost are fields with a "formula", the rate is a setting. Keep fields: [] unless an extra non-item detail is needed. Built-in summable ids: "amount" (money), "quantity" (number). Never use "calculator" for variable daily earnings/expenses.
 10. **Tallying identical fixed taps** (identical units, laps, prayers or rounds even when there is a target, or fixed-price sales):
    Use kind "counter", fields: [], "counter": { "items": [{ "id", "label", "step", "price": number|null }], "reset": "daily"|"never" }. Put any stated per-tap price directly in "counter.items[i].price" (NOT in "settings"). Built-in summable ids: "count" (number) and "amount" (money, ONLY when >= 1 item has non-null price).
-11. **Timing or repeating intervals** (countdown for N minutes, repeating buzzer every N minutes/hours):
-   Use kind "timer", fields: [], totals: [], "timer": { "mode": "down"|"up"|"repeat", "presets": [{ "label", "seconds" }] }. Use "repeat" for "every N min/hour" and ALWAYS set "notice" saying it only rings while the app stays open. NEVER use "timer" when no duration is spoken or to log times of day.
+11. **Timing, repeating intervals, or counting down to a clock time** (countdown for N minutes, repeating buzzer every N minutes/hours, countdown until 11:42 or 5:30 pm):
+   Use kind "timer", fields: [], totals: [], "timer": { "mode": "down"|"up"|"repeat", "presets": [{ "label", "seconds" }], "until"?: "HH:MM", "tomorrow"?: boolean }.
+   - For a countdown to a clock time ("countdown until 11:42", "timer until 5:30 pm", "countdown until 7 am tomorrow"), set mode: "down", until: "HH:MM" in 24-hour phone local time (e.g. "11:42", "17:30", "07:00"), presets: []. Set "tomorrow": true ONLY when they explicitly said tomorrow; NEVER count to tomorrow otherwise.
+   - Use "repeat" for "every N min/hour" and ALWAYS set "notice" saying it only rings while the app stays open. NEVER use "timer" when no duration or clock time is spoken, or to log times of day.
 12. **Cannot do vs partial limitation vs refuse**:
    - outcome "cannot": any decent request no kind can do (quizzes, games, live external feeds/status/forecasts, messaging/calls, reading phone hardware). Set app: null, question: null, a plain "notice" in their language saying what we can't do, and "offer" (1..80 chars in their language) written as a concrete first-person request that we CAN build when sent verbatim (for example "Keep the score of our quiz night for four teams"), never a question.
    - Partial limitation (core job works, one extra can't: e.g. background alarm, live exchange rate, auto-UPI): return outcome "app", build the working app, and explain the limitation honestly in "notice".
@@ -2450,7 +2550,7 @@ AppSpec keys ONLY:
   - "balance": { "person": "<person field id>", "amount": "<the one money field id>", "gave": "<button text>", "got": "<button text>", "side": "they_owe"|"i_owe" }. Money only, never a number of things.
   - "turns": { "people": "<names setting id>", "advance": "daily"|"weekly"|"done", "doneLabel": "<button text>" }
   - "cycle": { "every": "<number field id>", "last": "<date field id>", "doneLabel": "<button text>" }
-  - "timer": { "mode": "down"|"up"|"repeat", "presets": [{ "label": "<text>", "seconds": number }] }
+  - "timer": { "mode": "down"|"up"|"repeat", "presets": [{ "label": "<text>", "seconds": number }], "until"?: "HH:MM", "tomorrow"?: boolean }
 - "action" is always required.
 - Optional blocks: include ONLY the block matching "kind" ("balance", "calculator", "jobs", "counter", "timer", "turns", "cycle") plus optional "goal" (not on timer) and "group" (list only). Omit all unused blocks.
 
