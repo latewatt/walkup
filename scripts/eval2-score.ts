@@ -210,7 +210,7 @@ export interface Eval2CliArgs {
 }
 
 // Fixed Monday local start time so weekly turns and calendar days are deterministic.
-export const DEFAULT_SCENARIO_START = new Date(2026, 5, 1, 9, 0, 0);
+export const DEFAULT_SCENARIO_START = new Date(2026, 5, 1, 0, 1, 0);
 
 type ScriptName =
   | "Latin"
