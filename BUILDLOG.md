@@ -6,7 +6,7 @@ What happened while building Walkup, including what went wrong. Test scores come
 
 So far only the maker, on an iPhone. No shopkeeper or other outside tester has used it yet. Entries go here when they do: trade, language, what they asked for, what broke, what changed.
 
-**28 December, the maker, iPhone.** A second recording came back as "unclear". The speech call cost money but the app builder was never called, so the clip held fewer than three words and was probably silent or almost empty. We had not logged its size, so we could not prove why. Changed: the page checks that the microphone is really delivering sound before it says "listening", says plainly when it heard nothing, and logs size and length, never words. Still to be confirmed on a real iPhone.
+**28 December, the maker, iPhone.** A second recording came back as "unclear". The speech call cost money but the app builder was never called, so the clip held fewer than three words and was probably silent or almost empty. We had not logged its size, so we could not prove why. Changed: the page waits up to a second for the microphone to go live before it says "listening", refuses silent clips, says plainly when it heard nothing, and logs size and length, never words. Still to be confirmed on a real iPhone.
 
 **Same night, nine requests that failed.** The apps opened but did not do the work: they stored numbers instead of calculating them, or put a number under a label it did not match. Changed: the app format gained settings, formulas, dates, turns, goals and a repeating timer, and our own code does every calculation. All nine now work or say honestly what they can't do.
 
