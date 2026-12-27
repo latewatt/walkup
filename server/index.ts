@@ -6,15 +6,25 @@ import { serve } from "@hono/node-server";
 import { Hono, type Context } from "hono";
 import { parseSpec, type AppSpec, type Reply } from "../src/spec.js";
 import { pickTheme } from "../src/renderer/theme.js";
+import {
+  BodyReadGate,
+  BodyTimeoutError,
+  BodyTooLargeError,
+  loadBodyGateConfigFromEnv,
+  TooManyUploadsError,
+  type BodyReadGateConfig,
+} from "./body.js";
 import { getBuiltinExample } from "./examples.js";
 import {
   estimateSayWorstCaseInr,
+  loadLimitsConfigFromEnv,
   SpendingLimiter,
   WORST_CASE_AUDIO_MAKE_INR,
   WORST_CASE_TEXT_MAKE_INR,
   type LimitsConfig,
 } from "./limits.js";
 import { buildAppManifest, escapeHtmlAttr, renderAppIconSvg } from "./manifest.js";
+import { redactReply } from "./redact.js";
 import {
   createSarvamClient,
   loadWalkupEnv,
@@ -22,13 +32,25 @@ import {
 } from "./sarvam.js";
 import {
   isBulbulLang,
+  isFixedOwnSpeech,
   MAX_SAY_CHARS,
+  resolveSigningKey,
   signSayToken,
   speakerForLang,
   ttsCacheKey,
-  verifySayToken,
+  verifySayTokenDetails,
 } from "./sign.js";
-import { FileStorage, isValidAppId, type Storage } from "./storage.js";
+import {
+  FileStorage,
+  isHostedRuntime,
+  isValidAppId,
+  RedisStorage,
+  StorageFullError,
+  StorageUnavailableError,
+  UnavailableStorage,
+  type Storage,
+  type StorageBounds,
+} from "./storage.js";
 import {
   audioToText,
   countTranscriptWords,
@@ -95,56 +117,6 @@ const STATIC_MIME: Record<string, string> = {
   ".woff2": "font/woff2",
 };
 
-class BodyTooLargeError extends Error {
-  constructor() {
-    super("Request body exceeds size limit");
-    this.name = "BodyTooLargeError";
-  }
-}
-
-async function readBodyLimited(req: Request, maxBytes: number): Promise<Uint8Array> {
-  const lenHeader = req.headers.get("content-length");
-  if (lenHeader !== null) {
-    const parsed = Number(lenHeader);
-    if (Number.isFinite(parsed) && parsed > maxBytes) {
-      throw new BodyTooLargeError();
-    }
-  }
-
-  if (!req.body) {
-    return new Uint8Array(0);
-  }
-
-  const reader = req.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (value) {
-        total += value.byteLength;
-        if (total > maxBytes) {
-          await reader.cancel().catch(() => {});
-          throw new BodyTooLargeError();
-        }
-        chunks.push(value);
-      }
-    }
-  } finally {
-    reader.releaseLock();
-  }
-
-  const out = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    out.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return out;
-}
-
 function normalizeMime(raw: string): string {
   return raw.split(";")[0]?.trim().toLowerCase() ?? "";
 }
@@ -155,7 +127,11 @@ function detectLanIp(): string | null {
     for (const iface of Object.values(nets)) {
       if (!iface) continue;
       for (const addr of iface) {
-        if (addr.family === "IPv4" && !addr.internal && !addr.address.startsWith("169.254.")) {
+        if (
+          addr.family === "IPv4" &&
+          !addr.internal &&
+          !addr.address.startsWith("169.254.")
+        ) {
           return addr.address;
         }
       }
@@ -166,8 +142,12 @@ function detectLanIp(): string | null {
   return null;
 }
 
-function resolveReachableOrigin(req: Request, configuredPublicUrl?: string): string | null {
-  const envUrl = (configuredPublicUrl ?? process.env.PUBLIC_URL ?? "").trim();
+function resolveReachableOrigin(
+  req: Request,
+  configuredPublicUrl?: string,
+  env: NodeJS.ProcessEnv = process.env,
+): string | null {
+  const envUrl = (configuredPublicUrl ?? env.PUBLIC_URL ?? "").trim();
   if (envUrl) {
     return envUrl.replace(/\/+$/, "");
   }
@@ -259,12 +239,18 @@ export interface RequestLogEntry {
 
 export interface ServerOptions {
   storage?: Storage;
+  storageBounds?: Partial<StorageBounds>;
   limits?: SpendingLimiter;
   limitsConfig?: Partial<LimitsConfig>;
+  bodyGate?: BodyReadGate;
+  bodyGateConfig?: Partial<BodyReadGateConfig>;
   sarvamClient?: SarvamClient;
   signingKey?: string;
   publicUrl?: string;
   distDir?: string;
+  hosted?: boolean;
+  env?: NodeJS.ProcessEnv;
+  fetchImpl?: typeof fetch;
   logger?: (line: string, entry: RequestLogEntry) => void;
 }
 
@@ -273,17 +259,92 @@ function defaultLogger(line: string): void {
 }
 
 export function createServerApp(options: ServerOptions = {}): Hono {
-  const storage = options.storage ?? new FileStorage(process.env.DATA_DIR || ".data");
+  const env = options.env ?? process.env;
+  const hosted = options.hosted ?? isHostedRuntime(env);
+  const logger = options.logger ?? defaultLogger;
+
+  const missingHostedSettings: string[] = [];
+  const kvUrl = env.KV_REST_API_URL?.trim() ?? "";
+  const kvToken = env.KV_REST_API_TOKEN?.trim() ?? "";
+
+  if (hosted) {
+    if (!options.storage) {
+      if (!kvUrl) missingHostedSettings.push("KV_REST_API_URL");
+      if (!kvToken) missingHostedSettings.push("KV_REST_API_TOKEN");
+    }
+    if (!options.signingKey && !env.WALKUP_SIGNING_KEY?.trim()) {
+      missingHostedSettings.push("WALKUP_SIGNING_KEY");
+    }
+    if (
+      !options.limits &&
+      !options.limitsConfig?.visitorSalt &&
+      !env.VISITOR_SALT?.trim()
+    ) {
+      missingHostedSettings.push("VISITOR_SALT");
+    }
+  }
+
+  let storage: Storage;
+  if (options.storage) {
+    storage = options.storage;
+  } else if (kvUrl && kvToken) {
+    storage = new RedisStorage({
+      url: kvUrl,
+      token: kvToken,
+      fetchImpl: options.fetchImpl,
+      bounds: options.storageBounds,
+    });
+  } else if (hosted) {
+    // Never fall back silently to files on a host with no lasting disk
+    storage = new UnavailableStorage(
+      `Missing hosted settings: ${missingHostedSettings.join(", ")}`,
+    );
+  } else {
+    storage = new FileStorage(env.DATA_DIR || ".data", options.storageBounds);
+  }
+
+  const effectiveSigningKey =
+    options.signingKey ??
+    (env.WALKUP_SIGNING_KEY?.trim()
+      ? resolveSigningKey(undefined, env)
+      : undefined);
+
   const limits =
-    options.limits ?? new SpendingLimiter(storage, options.limitsConfig);
+    options.limits ??
+    new SpendingLimiter(storage, {
+      ...loadLimitsConfigFromEnv(env),
+      ...options.limitsConfig,
+    });
+
+  const bodyGate =
+    options.bodyGate ??
+    new BodyReadGate({
+      ...loadBodyGateConfigFromEnv(env),
+      ...options.bodyGateConfig,
+    });
+
   const sarvamClient =
-    options.sarvamClient ?? createSarvamClient({
+    options.sarvamClient ??
+    createSarvamClient({
+      apiKey: env.SARVAM_API_KEY,
       onSpend: () => {},
       // The daily ledger in SpendingLimiter is the cap; the client's own total never resets.
       maxSpendInr: Number.POSITIVE_INFINITY,
     });
-  const logger = options.logger ?? defaultLogger;
+
   const distDir = resolve(options.distDir ?? join(process.cwd(), "dist"));
+
+  if (missingHostedSettings.length > 0) {
+    const missingLine = `Walkup hosted configuration missing required settings: ${missingHostedSettings.join(", ")}`;
+    logger(missingLine, {
+      time: new Date().toISOString(),
+      method: "BOOT",
+      path: "/",
+      costInr: 0,
+      durationMs: 0,
+      outcome: "MISSING_CONFIG",
+    });
+  }
 
   const app = new Hono();
 
@@ -336,6 +397,20 @@ export function createServerApp(options: ServerOptions = {}): Hono {
     logger(parts.join(" "), entry);
   }
 
+  function assertHostedReady(): string | null {
+    if (missingHostedSettings.length === 0) return null;
+    const msg = `Refusing request: missing required hosted settings: ${missingHostedSettings.join(", ")}`;
+    logger(msg, {
+      time: new Date().toISOString(),
+      method: "CONFIG",
+      path: "/api",
+      costInr: 0,
+      durationMs: 0,
+      outcome: "STORE_UNAVAILABLE",
+    });
+    return msg;
+  }
+
   async function lookupApp(id: string): Promise<AppSpec | null> {
     if (!isValidAppId(id)) return null;
     const builtin = getBuiltinExample(id);
@@ -349,7 +424,10 @@ export function createServerApp(options: ServerOptions = {}): Hono {
     c.header("X-Content-Type-Options", "nosniff");
     c.header("X-Frame-Options", "DENY");
     c.header("Referrer-Policy", "no-referrer");
-    c.header("Permissions-Policy", "microphone=(self), camera=(self), geolocation=()");
+    c.header(
+      "Permissions-Policy",
+      "microphone=(self), camera=(self), geolocation=()",
+    );
     c.header("Cross-Origin-Opener-Policy", "same-origin");
     c.header("Content-Security-Policy", CSP_HEADER);
     if (c.req.path.startsWith("/api/") || c.req.path === "/api") {
@@ -363,7 +441,7 @@ export function createServerApp(options: ServerOptions = {}): Hono {
   });
 
   app.get("/api/config", (c) => {
-    const publicOrigin = resolveReachableOrigin(c.req.raw, options.publicUrl);
+    const publicOrigin = resolveReachableOrigin(c.req.raw, options.publicUrl, env);
     return c.json({ publicOrigin });
   });
 
@@ -374,12 +452,28 @@ export function createServerApp(options: ServerOptions = {}): Hono {
       logRequest("GET", "/api/apps/:id", 0, performance.now() - start, "INVALID_ID");
       return c.json({ code: "INVALID_ID" }, 400);
     }
-    const spec = await lookupApp(id);
+    let spec: AppSpec | null;
+    try {
+      spec = await lookupApp(id);
+    } catch (err) {
+      if (err instanceof StorageUnavailableError) {
+        logRequest(
+          "GET",
+          "/api/apps/:id",
+          0,
+          performance.now() - start,
+          "STORE_UNAVAILABLE",
+        );
+        return c.json({ code: "STORE_UNAVAILABLE" }, 503);
+      }
+      logRequest("GET", "/api/apps/:id", 0, performance.now() - start, "SERVER_ERROR");
+      return c.json({ code: "SERVER_ERROR" }, 500);
+    }
     if (!spec) {
       logRequest("GET", "/api/apps/:id", 0, performance.now() - start, "NOT_FOUND");
       return c.json({ code: "NOT_FOUND" }, 404);
     }
-    const publicOrigin = resolveReachableOrigin(c.req.raw, options.publicUrl);
+    const publicOrigin = resolveReachableOrigin(c.req.raw, options.publicUrl, env);
     logRequest("GET", "/api/apps/:id", 0, performance.now() - start, "OK");
     return c.json({
       id,
@@ -391,19 +485,55 @@ export function createServerApp(options: ServerOptions = {}): Hono {
 
   app.post("/api/say", async (c) => {
     const start = performance.now();
+    if (assertHostedReady()) {
+      logRequest("POST", "/api/say", 0, performance.now() - start, "STORE_UNAVAILABLE");
+      return c.json({ code: "STORE_UNAVAILABLE" }, 503);
+    }
+
     const contentType = normalizeMime(c.req.header("content-type") ?? "");
     if (contentType !== "application/json") {
-      logRequest("POST", "/api/say", 0, performance.now() - start, "UNSUPPORTED_MEDIA_TYPE");
+      logRequest(
+        "POST",
+        "/api/say",
+        0,
+        performance.now() - start,
+        "UNSUPPORTED_MEDIA_TYPE",
+      );
       return c.json({ code: "UNSUPPORTED_MEDIA_TYPE" }, 415);
+    }
+
+    const visitorId = limits.visitorIdFromRequest(
+      c.req.raw,
+      getSocketRemoteAddress(c),
+    );
+    const rate = await limits.checkRateLimit(visitorId);
+    if (!rate.ok) {
+      logRequest("POST", "/api/say", 0, performance.now() - start, rate.code);
+      return c.json(
+        { code: rate.code },
+        rate.code === "STORE_UNAVAILABLE" ? 503 : 429,
+      );
     }
 
     let rawBytes: Uint8Array;
     try {
-      rawBytes = await readBodyLimited(c.req.raw, MAX_JSON_SAY_BYTES);
+      rawBytes = await bodyGate.readLimited(
+        c.req.raw,
+        visitorId,
+        MAX_JSON_SAY_BYTES,
+      );
     } catch (err) {
       if (err instanceof BodyTooLargeError) {
         logRequest("POST", "/api/say", 0, performance.now() - start, "BODY_TOO_LARGE");
         return c.json({ code: "BODY_TOO_LARGE" }, 413);
+      }
+      if (err instanceof BodyTimeoutError) {
+        logRequest("POST", "/api/say", 0, performance.now() - start, "UPLOAD_TIMEOUT");
+        return c.json({ code: "UPLOAD_TIMEOUT" }, 408);
+      }
+      if (err instanceof TooManyUploadsError) {
+        logRequest("POST", "/api/say", 0, performance.now() - start, "RATE_LIMIT");
+        return c.json({ code: "RATE_LIMIT" }, 429);
       }
       logRequest("POST", "/api/say", 0, performance.now() - start, "BAD_REQUEST");
       return c.json({ code: "BAD_REQUEST" }, 400);
@@ -430,36 +560,63 @@ export function createServerApp(options: ServerOptions = {}): Hono {
       return c.json({ code: "INVALID_TEXT" }, 400);
     }
     if (!isBulbulLang(lang)) {
-      logRequest("POST", "/api/say", 0, performance.now() - start, "UNSUPPORTED_LANG");
+      logRequest(
+        "POST",
+        "/api/say",
+        0,
+        performance.now() - start,
+        "UNSUPPORTED_LANG",
+      );
       return c.json({ code: "UNSUPPORTED_LANG" }, 400);
     }
-    if (!verifySayToken(token, text, lang, { key: options.signingKey })) {
+    const verified = verifySayTokenDetails(token, text, lang, {
+      key: effectiveSigningKey,
+    });
+    if (!verified.ok) {
       logRequest("POST", "/api/say", 0, performance.now() - start, "INVALID_TOKEN");
       return c.json({ code: "INVALID_TOKEN" }, 403);
     }
 
     const speaker = speakerForLang(lang);
     const cacheKey = ttsCacheKey(text, lang, speaker);
-    const cached = await storage.getCachedAudio(cacheKey);
-    if (cached) {
-      logRequest("POST", "/api/say", 0, performance.now() - start, "CACHE_HIT");
-      return new Response(new Uint8Array(cached), {
-        status: 200,
-        headers: {
-          "Content-Type": "audio/wav",
-          "Cache-Control": "no-store, no-cache, must-revalidate",
-        },
-      });
+
+    // Only fixed text of our own is read from or written to the speech cache
+    if (verified.cacheable) {
+      let cached: Buffer | null;
+      try {
+        cached = await storage.getCachedAudio(cacheKey);
+      } catch {
+        logRequest(
+          "POST",
+          "/api/say",
+          0,
+          performance.now() - start,
+          "STORE_UNAVAILABLE",
+        );
+        return c.json({ code: "STORE_UNAVAILABLE" }, 503);
+      }
+      if (cached) {
+        logRequest("POST", "/api/say", 0, performance.now() - start, "CACHE_HIT");
+        return new Response(new Uint8Array(cached), {
+          status: 200,
+          headers: {
+            "Content-Type": "audio/wav",
+            "Cache-Control": "no-store, no-cache, must-revalidate",
+          },
+        });
+      }
     }
 
-    const visitorId = limits.visitorIdFromRequest(
-      c.req.raw,
-      getSocketRemoteAddress(c),
+    const reserved = await limits.reserveSpend(
+      visitorId,
+      estimateSayWorstCaseInr(text.length),
     );
-    const reserved = await limits.reserve(visitorId, estimateSayWorstCaseInr(text.length));
     if (!reserved.ok) {
       logRequest("POST", "/api/say", 0, performance.now() - start, reserved.code);
-      return c.json({ code: reserved.code }, 429);
+      return c.json(
+        { code: reserved.code },
+        reserved.code === "STORE_UNAVAILABLE" ? 503 : 429,
+      );
     }
 
     let actualCostInr = 0;
@@ -472,7 +629,9 @@ export function createServerApp(options: ServerOptions = {}): Hono {
       });
       actualCostInr = tts.costInr;
       billedInr = tts.costInr;
-      await storage.setCachedAudio(cacheKey, tts.audio);
+      if (verified.cacheable) {
+        await storage.setCachedAudio(cacheKey, tts.audio).catch(() => {});
+      }
       logRequest("POST", "/api/say", actualCostInr, performance.now() - start, "OK");
       return new Response(new Uint8Array(tts.audio), {
         status: 200,
@@ -482,7 +641,13 @@ export function createServerApp(options: ServerOptions = {}): Hono {
         },
       });
     } catch {
-      logRequest("POST", "/api/say", actualCostInr, performance.now() - start, "TTS_FAILED");
+      logRequest(
+        "POST",
+        "/api/say",
+        actualCostInr,
+        performance.now() - start,
+        "TTS_FAILED",
+      );
       return c.json({ code: "TTS_FAILED" }, 502);
     } finally {
       await reserved.reservation.settle(billedInr);
@@ -491,8 +656,41 @@ export function createServerApp(options: ServerOptions = {}): Hono {
 
   app.post("/api/make", async (c) => {
     const start = performance.now();
+    if (assertHostedReady()) {
+      logRequest("POST", "/api/make", 0, performance.now() - start, "STORE_UNAVAILABLE");
+      return c.json({ code: "STORE_UNAVAILABLE" }, 503);
+    }
+
     const rawContentType = c.req.header("content-type") ?? "";
     const contentType = normalizeMime(rawContentType);
+
+    if (
+      contentType !== "multipart/form-data" &&
+      contentType !== "application/json"
+    ) {
+      logRequest(
+        "POST",
+        "/api/make",
+        0,
+        performance.now() - start,
+        "UNSUPPORTED_MEDIA_TYPE",
+      );
+      return c.json({ code: "UNSUPPORTED_MEDIA_TYPE" }, 415);
+    }
+
+    // Rate limit requests per minute BEFORE reading the request body
+    const visitorId = limits.visitorIdFromRequest(
+      c.req.raw,
+      getSocketRemoteAddress(c),
+    );
+    const rate = await limits.checkRateLimit(visitorId);
+    if (!rate.ok) {
+      logRequest("POST", "/api/make", 0, performance.now() - start, rate.code);
+      return c.json(
+        { code: rate.code },
+        rate.code === "STORE_UNAVAILABLE" ? 503 : 429,
+      );
+    }
 
     let mode: "audio" | "text";
     let audioBytes: Uint8Array | null = null;
@@ -507,11 +705,35 @@ export function createServerApp(options: ServerOptions = {}): Hono {
       mode = "audio";
       let rawBody: Uint8Array;
       try {
-        rawBody = await readBodyLimited(c.req.raw, MAX_MULTIPART_BODY_BYTES);
+        rawBody = await bodyGate.readLimited(
+          c.req.raw,
+          visitorId,
+          MAX_MULTIPART_BODY_BYTES,
+        );
       } catch (err) {
         if (err instanceof BodyTooLargeError) {
-          logRequest("POST", "/api/make", 0, performance.now() - start, "BODY_TOO_LARGE");
+          logRequest(
+            "POST",
+            "/api/make",
+            0,
+            performance.now() - start,
+            "BODY_TOO_LARGE",
+          );
           return c.json({ code: "BODY_TOO_LARGE" }, 413);
+        }
+        if (err instanceof BodyTimeoutError) {
+          logRequest(
+            "POST",
+            "/api/make",
+            0,
+            performance.now() - start,
+            "UPLOAD_TIMEOUT",
+          );
+          return c.json({ code: "UPLOAD_TIMEOUT" }, 408);
+        }
+        if (err instanceof TooManyUploadsError) {
+          logRequest("POST", "/api/make", 0, performance.now() - start, "RATE_LIMIT");
+          return c.json({ code: "RATE_LIMIT" }, 429);
         }
         logRequest("POST", "/api/make", 0, performance.now() - start, "BAD_REQUEST");
         return c.json({ code: "BAD_REQUEST" }, 400);
@@ -526,7 +748,13 @@ export function createServerApp(options: ServerOptions = {}): Hono {
         });
         form = await synthetic.formData();
       } catch {
-        logRequest("POST", "/api/make", 0, performance.now() - start, "INVALID_MULTIPART");
+        logRequest(
+          "POST",
+          "/api/make",
+          0,
+          performance.now() - start,
+          "INVALID_MULTIPART",
+        );
         return c.json({ code: "INVALID_MULTIPART" }, 400);
       }
 
@@ -536,13 +764,25 @@ export function createServerApp(options: ServerOptions = {}): Hono {
         return c.json({ code: "MISSING_AUDIO" }, 400);
       }
       if (audioField.size > MAX_AUDIO_BYTES) {
-        logRequest("POST", "/api/make", 0, performance.now() - start, "AUDIO_TOO_LARGE");
+        logRequest(
+          "POST",
+          "/api/make",
+          0,
+          performance.now() - start,
+          "AUDIO_TOO_LARGE",
+        );
         return c.json({ code: "AUDIO_TOO_LARGE" }, 413);
       }
 
       const baseMime = normalizeMime(audioField.type);
       if (!ALLOWED_AUDIO_MIMES.has(baseMime)) {
-        logRequest("POST", "/api/make", 0, performance.now() - start, "INVALID_AUDIO_TYPE");
+        logRequest(
+          "POST",
+          "/api/make",
+          0,
+          performance.now() - start,
+          "INVALID_AUDIO_TYPE",
+        );
         return c.json({ code: "INVALID_AUDIO_TYPE" }, 400);
       }
 
@@ -553,15 +793,29 @@ export function createServerApp(options: ServerOptions = {}): Hono {
           : baseMime === "video/mp4"
             ? "audio/mp4"
             : baseMime;
-      if ("name" in audioField && typeof audioField.name === "string" && audioField.name) {
+      if (
+        "name" in audioField &&
+        typeof audioField.name === "string" &&
+        audioField.name
+      ) {
         audioFilename = audioField.name;
       }
 
       const durField = form.get("durationSec");
       if (typeof durField === "string" && durField.trim() !== "") {
         const parsedDur = Number(durField);
-        if (!Number.isFinite(parsedDur) || parsedDur <= 0 || parsedDur > MAX_AUDIO_SECONDS + 1) {
-          logRequest("POST", "/api/make", 0, performance.now() - start, "AUDIO_TOO_LONG");
+        if (
+          !Number.isFinite(parsedDur) ||
+          parsedDur <= 0 ||
+          parsedDur > MAX_AUDIO_SECONDS + 1
+        ) {
+          logRequest(
+            "POST",
+            "/api/make",
+            0,
+            performance.now() - start,
+            "AUDIO_TOO_LONG",
+          );
           return c.json({ code: "AUDIO_TOO_LONG" }, 400);
         }
         statedSec = parsedDur;
@@ -569,7 +823,6 @@ export function createServerApp(options: ServerOptions = {}): Hono {
 
       // Check WAV exact header duration when applicable
       if (baseMime.includes("wav")) {
-        // Re-check raw WAV byteRate/dataSize to reject > 30.5s WAV files
         if (audioBytes.byteLength >= 44) {
           const view = new DataView(
             audioBytes.buffer,
@@ -587,7 +840,13 @@ export function createServerApp(options: ServerOptions = {}): Hono {
             const byteRate = view.getUint32(28, true);
             const dataSize = Math.max(0, audioBytes.byteLength - 44);
             if (byteRate > 0 && dataSize / byteRate > MAX_AUDIO_SECONDS + 0.5) {
-              logRequest("POST", "/api/make", 0, performance.now() - start, "AUDIO_TOO_LONG");
+              logRequest(
+                "POST",
+                "/api/make",
+                0,
+                performance.now() - start,
+                "AUDIO_TOO_LONG",
+              );
               return c.json({ code: "AUDIO_TOO_LONG" }, 400);
             }
           }
@@ -600,25 +859,61 @@ export function createServerApp(options: ServerOptions = {}): Hono {
         try {
           parsedPrevJson = JSON.parse(prevField);
         } catch {
-          logRequest("POST", "/api/make", 0, performance.now() - start, "INVALID_PREVIOUS");
+          logRequest(
+            "POST",
+            "/api/make",
+            0,
+            performance.now() - start,
+            "INVALID_PREVIOUS",
+          );
           return c.json({ code: "INVALID_PREVIOUS" }, 400);
         }
         const check = validatePrevious(parsedPrevJson);
         if (!check.ok) {
-          logRequest("POST", "/api/make", 0, performance.now() - start, "INVALID_PREVIOUS");
+          logRequest(
+            "POST",
+            "/api/make",
+            0,
+            performance.now() - start,
+            "INVALID_PREVIOUS",
+          );
           return c.json({ code: "INVALID_PREVIOUS" }, 400);
         }
         previous = check.value;
       }
-    } else if (contentType === "application/json") {
+    } else {
       mode = "text";
       let rawBody: Uint8Array;
       try {
-        rawBody = await readBodyLimited(c.req.raw, MAX_JSON_MAKE_BYTES);
+        rawBody = await bodyGate.readLimited(
+          c.req.raw,
+          visitorId,
+          MAX_JSON_MAKE_BYTES,
+        );
       } catch (err) {
         if (err instanceof BodyTooLargeError) {
-          logRequest("POST", "/api/make", 0, performance.now() - start, "BODY_TOO_LARGE");
+          logRequest(
+            "POST",
+            "/api/make",
+            0,
+            performance.now() - start,
+            "BODY_TOO_LARGE",
+          );
           return c.json({ code: "BODY_TOO_LARGE" }, 413);
+        }
+        if (err instanceof BodyTimeoutError) {
+          logRequest(
+            "POST",
+            "/api/make",
+            0,
+            performance.now() - start,
+            "UPLOAD_TIMEOUT",
+          );
+          return c.json({ code: "UPLOAD_TIMEOUT" }, 408);
+        }
+        if (err instanceof TooManyUploadsError) {
+          logRequest("POST", "/api/make", 0, performance.now() - start, "RATE_LIMIT");
+          return c.json({ code: "RATE_LIMIT" }, 429);
         }
         logRequest("POST", "/api/make", 0, performance.now() - start, "BAD_REQUEST");
         return c.json({ code: "BAD_REQUEST" }, 400);
@@ -655,29 +950,53 @@ export function createServerApp(options: ServerOptions = {}): Hono {
       }
       const prevCheck = validatePrevious(body.previous);
       if (!prevCheck.ok) {
-        logRequest("POST", "/api/make", 0, performance.now() - start, "INVALID_PREVIOUS");
+        logRequest(
+          "POST",
+          "/api/make",
+          0,
+          performance.now() - start,
+          "INVALID_PREVIOUS",
+        );
         return c.json({ code: "INVALID_PREVIOUS" }, 400);
       }
       previous = prevCheck.value;
-    } else {
-      logRequest("POST", "/api/make", 0, performance.now() - start, "UNSUPPORTED_MEDIA_TYPE");
-      return c.json({ code: "UNSUPPORTED_MEDIA_TYPE" }, 415);
     }
 
-    // Reserve worst-case cost before making any Sarvam calls
-    const visitorId = limits.visitorIdFromRequest(
-      c.req.raw,
-      getSocketRemoteAddress(c),
-    );
+    // Check store capacity and reserve daily app slot + worst-case spend AFTER body is checked
+    let hasSpace: boolean;
+    try {
+      hasSpace = await storage.canSaveApp(0);
+    } catch {
+      logRequest("POST", "/api/make", 0, performance.now() - start, "STORE_UNAVAILABLE");
+      return c.json({ code: "STORE_UNAVAILABLE" }, 503);
+    }
+    if (!hasSpace) {
+      logRequest("POST", "/api/make", 0, performance.now() - start, "STORAGE_FULL");
+      return c.json({ code: "STORAGE_FULL" }, 503);
+    }
+
+    const appSlot = await limits.reserveAppSlot(visitorId);
+    if (!appSlot.ok) {
+      logRequest("POST", "/api/make", 0, performance.now() - start, appSlot.code);
+      return c.json(
+        { code: appSlot.code },
+        appSlot.code === "STORE_UNAVAILABLE" ? 503 : 429,
+      );
+    }
+
     const worstCaseInr =
       mode === "audio" ? WORST_CASE_AUDIO_MAKE_INR : WORST_CASE_TEXT_MAKE_INR;
-    const reserved = await limits.reserve(visitorId, worstCaseInr);
+    const reserved = await limits.reserveSpend(visitorId, worstCaseInr);
     if (!reserved.ok) {
+      await appSlot.release();
       logRequest("POST", "/api/make", 0, performance.now() - start, reserved.code);
-      return c.json({ code: reserved.code }, 429);
+      return c.json(
+        { code: reserved.code },
+        reserved.code === "STORE_UNAVAILABLE" ? 503 : 429,
+      );
     }
 
-    const publicOrigin = resolveReachableOrigin(c.req.raw, options.publicUrl);
+    const publicOrigin = resolveReachableOrigin(c.req.raw, options.publicUrl, env);
     const encoder = new TextEncoder();
 
     const stream = new ReadableStream<Uint8Array>({
@@ -693,6 +1012,7 @@ export function createServerApp(options: ServerOptions = {}): Hono {
         let checkMs = 0;
         let callsMade = 0;
         let transcriptWords = 0;
+        let savedApp = false;
 
         try {
           let transcript = inputText;
@@ -777,18 +1097,34 @@ export function createServerApp(options: ServerOptions = {}): Hono {
             return;
           }
 
-          // Enforce "never more than one question" on follow-up turns
-          const reply: Reply = effectivePrevious
+          // Enforce "never more than one question" on follow-up turns, and redact personal identifiers before saving
+          const rawReply: Reply = effectivePrevious
             ? { ...chatRes.reply, question: null }
             : chatRes.reply;
+          const reply = redactReply(rawReply);
 
           let id: string | null = null;
           let url: string | null = null;
 
           if (reply.outcome === "app" && reply.app) {
-            id = await storage.generateAppId();
-            await storage.saveApp(id, reply.app);
-            url = `/a/${id}`;
+            try {
+              id = await storage.generateAppId();
+              await storage.saveApp(id, reply.app);
+              url = `/a/${id}`;
+              savedApp = true;
+            } catch (err) {
+              if (err instanceof StorageFullError) {
+                outcomeCode = "STORAGE_FULL";
+                emit({ type: "error", code: "STORAGE_FULL" });
+                return;
+              }
+              if (err instanceof StorageUnavailableError) {
+                outcomeCode = "STORE_UNAVAILABLE";
+                emit({ type: "error", code: "STORE_UNAVAILABLE" });
+                return;
+              }
+              throw err;
+            }
           }
 
           const speakLang =
@@ -803,7 +1139,8 @@ export function createServerApp(options: ServerOptions = {}): Hono {
           ) {
             sayTokens.question = {
               token: signSayToken(reply.question, speakLang, {
-                key: options.signingKey,
+                key: effectiveSigningKey,
+                cacheable: isFixedOwnSpeech(reply.question),
               }),
               lang: speakLang,
             };
@@ -815,7 +1152,8 @@ export function createServerApp(options: ServerOptions = {}): Hono {
           ) {
             sayTokens.notice = {
               token: signSayToken(reply.notice, speakLang, {
-                key: options.signingKey,
+                key: effectiveSigningKey,
+                cacheable: isFixedOwnSpeech(reply.notice),
               }),
               lang: speakLang,
             };
@@ -834,6 +1172,9 @@ export function createServerApp(options: ServerOptions = {}): Hono {
           outcomeCode = "SERVER_ERROR";
           emit({ type: "error", code: "SERVER_ERROR" });
         } finally {
+          if (!savedApp) {
+            await appSlot.release();
+          }
           // A failed call may still be billed, so keep the full reservation
           const failed = ![
             "app",
@@ -844,7 +1185,9 @@ export function createServerApp(options: ServerOptions = {}): Hono {
             "HEARD_LITTLE",
           ].includes(outcomeCode);
           await reserved.reservation.settle(
-            failed ? Math.max(totalCostInr, reserved.reservation.reservedInr) : totalCostInr,
+            failed
+              ? Math.max(totalCostInr, reserved.reservation.reservedInr)
+              : totalCostInr,
           );
           logRequest(
             "POST",
@@ -872,21 +1215,23 @@ export function createServerApp(options: ServerOptions = {}): Hono {
       status: 200,
       headers: {
         "Content-Type": "application/x-ndjson; charset=utf-8",
-        "Cache-Control": "no-store, no-cache, must-revalidate",
+        "Cache-Control": "no-store, no-cache, must-revalidate, no-transform",
         Pragma: "no-cache",
+        "X-Accel-Buffering": "no",
       },
     });
   });
 
-  // Per-app web manifest and icon for Add to Home Screen
   app.post(
     "/api/use",
     createUseHandler({
       lookupApp,
       limits,
+      bodyGate,
       sarvamClient,
-      signingKey: options.signingKey,
+      signingKey: effectiveSigningKey,
       getRemoteAddress: getSocketRemoteAddress,
+      assertHostedReady,
       logUse: (costInr, durationMs, outcome, meta) => {
         const entry: RequestLogEntry = {
           time: new Date().toISOString(),
@@ -905,9 +1250,18 @@ export function createServerApp(options: ServerOptions = {}): Hono {
     }),
   );
 
+  // Per-app web manifest and icon for Add to Home Screen
   app.get("/a/:id/manifest.webmanifest", async (c) => {
     const id = c.req.param("id");
-    const spec = await lookupApp(id);
+    let spec: AppSpec | null;
+    try {
+      spec = await lookupApp(id);
+    } catch (err) {
+      if (err instanceof StorageUnavailableError) {
+        return c.json({ code: "STORE_UNAVAILABLE" }, 503);
+      }
+      return c.json({ code: "SERVER_ERROR" }, 500);
+    }
     if (!spec) {
       return c.json({ code: "NOT_FOUND" }, 404);
     }
@@ -919,7 +1273,15 @@ export function createServerApp(options: ServerOptions = {}): Hono {
 
   app.get("/a/:id/icon.svg", async (c) => {
     const id = c.req.param("id");
-    const spec = await lookupApp(id);
+    let spec: AppSpec | null;
+    try {
+      spec = await lookupApp(id);
+    } catch (err) {
+      if (err instanceof StorageUnavailableError) {
+        return c.json({ code: "STORE_UNAVAILABLE" }, 503);
+      }
+      return c.json({ code: "SERVER_ERROR" }, 500);
+    }
     if (!spec) {
       return c.json({ code: "NOT_FOUND" }, 404);
     }
@@ -929,7 +1291,7 @@ export function createServerApp(options: ServerOptions = {}): Hono {
     return c.body(svg);
   });
 
-  // Static files & SPA fallback when `dist/` exists (used by `npm start`)
+  // Static files & SPA fallback when `dist/` exists (used by `npm start` and Vercel `/a/*`)
   app.get("*", async (c) => {
     const reqPath = c.req.path;
     if (reqPath.startsWith("/api/")) {
@@ -971,7 +1333,12 @@ export function createServerApp(options: ServerOptions = {}): Hono {
     const appMatch = /^\/a\/([A-Za-z0-9_-]{10})\/?$/.exec(reqPath);
     if (appMatch) {
       const id = appMatch[1]!;
-      const spec = await lookupApp(id);
+      let spec: AppSpec | null = null;
+      try {
+        spec = await lookupApp(id);
+      } catch {
+        spec = null;
+      }
       if (spec) {
         const theme = pickTheme(spec.icon, spec.name, spec.kind);
         const safeName = escapeHtmlAttr(spec.name);
@@ -1003,13 +1370,12 @@ export function createServerApp(options: ServerOptions = {}): Hono {
   return app;
 }
 
-export const app = createServerApp();
-
 const isMain =
   process.argv[1] !== undefined &&
   fileURLToPath(import.meta.url) === resolve(process.argv[1]);
 
 if (isMain) {
+  const app = createServerApp();
   const port = Number(process.env.PORT ?? 3001);
   const host = process.env.HOST ?? "0.0.0.0";
   serve(

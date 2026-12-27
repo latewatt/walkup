@@ -1155,11 +1155,23 @@ export function AppView({ spec, appId, demoBridgeRef }: AppViewProps) {
       setHeardText("");
 
       if (!res.ok) {
-        if (res.code === "RATE_LIMIT") showToast(strings.voiceBusy);
-        else if (res.code === "VISITOR_CAP" || res.code === "GLOBAL_CAP")
+        if (
+          res.code === "RATE_LIMIT" ||
+          res.code === "STORE_UNAVAILABLE" ||
+          res.code === "UPLOAD_TIMEOUT"
+        ) {
+          showToast(strings.voiceBusy);
+        } else if (
+          res.code === "VISITOR_CAP" ||
+          res.code === "GLOBAL_CAP" ||
+          res.code === "STORAGE_FULL"
+        ) {
           showToast(strings.voiceLimitReached);
-        else if (res.code === "NETWORK_ERROR") showToast(strings.voiceOffline);
-        else showToast(strings.didNotCatch);
+        } else if (res.code === "NETWORK_ERROR") {
+          showToast(strings.voiceOffline);
+        } else {
+          showToast(strings.didNotCatch);
+        }
         return;
       }
 

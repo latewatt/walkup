@@ -218,6 +218,10 @@ export function ShareSheet({
             </button>
           </div>
 
+          <p class="wm-share-note" data-testid="share-public-note">
+            {copy.sharePublicNote}
+          </p>
+
           {isPhone && (
             <div class="wm-install-card">
               <div class="wm-install-title">{copy.addHomeTitle}</div>
