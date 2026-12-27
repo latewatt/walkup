@@ -1,3 +1,4 @@
+import type { JSX } from "preact";
 import { useEffect, useMemo, useState } from "preact/hooks";
 import type { AppSpec } from "../../spec";
 import type {
@@ -37,6 +38,7 @@ interface ListViewProps {
   onDelete: (record: AppRecord) => void;
   onSaveSetting: (settingId: string, value: SettingValue) => Promise<boolean>;
   onEditSetting: (setting: SpecSetting) => void;
+  micSlot?: JSX.Element;
 }
 
 const PAGE_SIZE = 60;
@@ -81,6 +83,7 @@ export function ListView({
   onDelete,
   onSaveSetting,
   onEditSetting,
+  micSlot,
 }: ListViewProps) {
   const strings = getStrings(spec.lang);
   const [sheetOpen, setSheetOpen] = useState(false);
@@ -350,10 +353,13 @@ export function ListView({
       </main>
 
       <div class="wu-dock">
-        <button type="button" class="wu-main-btn" onClick={openAdd}>
-          <UiIcon name="plus" size={24} />
-          <span>{spec.action.label}</span>
-        </button>
+        <div class="wu-dock-row">
+          <button type="button" class="wu-main-btn" onClick={openAdd}>
+            <UiIcon name="plus" size={24} />
+            <span>{spec.action.label}</span>
+          </button>
+          {micSlot}
+        </div>
       </div>
 
       {sheetOpen && (

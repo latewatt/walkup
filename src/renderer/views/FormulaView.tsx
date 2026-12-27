@@ -1,3 +1,4 @@
+import type { JSX } from "preact";
 import { useMemo, useState } from "preact/hooks";
 import type { AppSpec } from "../../spec";
 import type {
@@ -34,6 +35,7 @@ interface FormulaViewProps {
   onDelete: (record: AppRecord) => void;
   onSaveSetting: (settingId: string, value: SettingValue) => Promise<boolean>;
   onEditSetting: (setting: SpecSetting) => void;
+  micSlot?: JSX.Element;
 }
 
 function buildInitialFormulaDraft(spec: AppSpec, now: Date): Record<string, string | boolean> {
@@ -86,6 +88,7 @@ export function FormulaView({
   onDelete,
   onSaveSetting,
   onEditSetting,
+  micSlot,
 }: FormulaViewProps) {
   const strings = getStrings(spec.lang);
   const now = new Date();
@@ -363,7 +366,7 @@ export function FormulaView({
         customMain={heroResultBlock}
       />
 
-      <main class="wu-body wu-body--compact">
+      <main class="wu-body">
         <section class="wu-formula-card">
           {typedFields.map((f) => renderTypedField(f))}
 
@@ -372,18 +375,6 @@ export function FormulaView({
               {missingHint}
             </div>
           )}
-
-          <div class="wu-formula-actions">
-            <button
-              type="button"
-              class="wu-secondary-action-btn"
-              disabled={saving}
-              onClick={() => void handleKeep()}
-            >
-              <UiIcon name="check" size={20} />
-              <span>{strings.keepThis}</span>
-            </button>
-          </div>
         </section>
 
         {records.length > 0 && (
@@ -440,6 +431,21 @@ export function FormulaView({
           </section>
         )}
       </main>
+
+      <div class="wu-dock">
+        <div class="wu-dock-row">
+          <button
+            type="button"
+            class="wu-main-btn"
+            disabled={saving}
+            onClick={() => void handleKeep()}
+          >
+            <UiIcon name="check" size={24} />
+            <span>{strings.keepThis}</span>
+          </button>
+          {micSlot}
+        </div>
+      </div>
     </>
   );
 }

@@ -1821,6 +1821,321 @@ body {
   flex-shrink: 0;
 }
 
+/* ==================== APP MIC BUTTON & VOICE OVERLAYS ==================== */
+
+.wu-mic-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 64px;
+  border: 2px solid var(--app-primary);
+  border-radius: 16px;
+  background: var(--wu-surface);
+  color: var(--app-primary-dark);
+  font-size: 19px;
+  font-weight: 800;
+  flex-shrink: 0;
+  overflow: visible;
+  transition: transform 110ms var(--wu-ease), background-color 110ms var(--wu-ease), color 110ms var(--wu-ease);
+}
+
+.wu-mic-btn--compact {
+  width: 64px;
+  padding: 0;
+}
+
+.wu-mic-btn--wide {
+  flex: 1;
+  width: 100%;
+  padding: 12px 18px;
+}
+
+.wu-mic-btn:active {
+  transform: scale(0.96);
+  background: var(--app-primary-tint);
+}
+
+.wu-mic-btn--listening {
+  background: var(--wu-danger);
+  border-color: var(--wu-danger);
+  color: #ffffff;
+}
+
+.wu-mic-btn--listening:active {
+  background: #8c1621;
+}
+
+.wu-mic-btn--busy {
+  opacity: 0.85;
+}
+
+.wu-mic-inner {
+  position: relative;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.wu-mic-pulse {
+  position: absolute;
+  inset: -6px;
+  border-radius: 20px;
+  background: rgba(179, 30, 44, 0.22);
+  pointer-events: none;
+  z-index: 1;
+  transition: transform 80ms linear;
+}
+
+.wu-mic-stop-sq {
+  display: block;
+  width: 20px;
+  height: 20px;
+  border-radius: 4px;
+  background: #ffffff;
+}
+
+.wu-mic-count {
+  font-size: 24px;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.wu-mic-spinner {
+  display: inline-block;
+  width: 24px;
+  height: 24px;
+  border: 3px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 999px;
+  animation: wu-spin 680ms linear infinite;
+}
+
+@keyframes wu-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.wu-voice-pill-wrap {
+  position: fixed;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: calc(92px + env(safe-area-inset-bottom, 0px));
+  width: calc(100% - 28px);
+  max-width: 452px;
+  z-index: 65;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.wu-voice-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 100%;
+  padding: 10px 16px;
+  border-radius: 999px;
+  background: #1d1c1a;
+  color: #ffffff;
+  font-size: 16px;
+  font-weight: 700;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.2);
+}
+
+.wu-voice-pill-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wu-voice-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  background: #f5b942;
+  flex-shrink: 0;
+}
+
+.wu-voice-dot--live {
+  background: #ff4d5a;
+  animation: wu-dot-pulse 900ms ease-in-out infinite;
+}
+
+@keyframes wu-dot-pulse {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.8);
+  }
+}
+
+.wu-voice-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 55;
+  background: rgba(21, 20, 18, 0.56);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 12px;
+}
+
+.wu-voice-card {
+  width: 100%;
+  max-width: 456px;
+  background: var(--wu-surface);
+  color: var(--wu-ink);
+  border-radius: 22px;
+  padding: 18px 18px calc(18px + env(safe-area-inset-bottom, 0px));
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.24);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  animation: wu-sheet-in 180ms var(--wu-ease);
+}
+
+.wu-voice-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.wu-voice-card-kicker {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--wu-ink-2);
+  overflow-wrap: anywhere;
+}
+
+.wu-voice-top-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.wu-voice-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border: 1.5px solid var(--wu-border);
+  border-radius: 12px;
+  background: var(--wu-bg);
+  color: var(--wu-ink);
+}
+
+.wu-voice-icon-btn--active {
+  border-color: var(--app-primary);
+  background: var(--app-primary-tint);
+  color: var(--app-primary-dark);
+}
+
+.wu-voice-headline-block {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.wu-voice-big-amount {
+  font-size: 52px;
+  font-weight: 800;
+  line-height: 1.1;
+  letter-spacing: -0.025em;
+  color: var(--wu-ink);
+  overflow-wrap: anywhere;
+}
+
+.wu-voice-big-amount.wu-hero-value--sm {
+  font-size: 40px;
+}
+
+.wu-voice-big-amount.wu-hero-value--xs {
+  font-size: 32px;
+}
+
+.wu-voice-details {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: var(--wu-bg);
+  border: 1px solid var(--wu-border);
+}
+
+.wu-voice-detail-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.wu-voice-detail-label {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--wu-ink-2);
+}
+
+.wu-voice-detail-val {
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--wu-ink);
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+.wu-voice-uncertain {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: var(--wu-warn-bg);
+  border: 1.5px solid #e6b880;
+}
+
+.wu-voice-uncertain-row {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.wu-voice-uncertain-q {
+  font-size: 22px;
+  font-weight: 800;
+  color: var(--wu-warn);
+}
+
+.wu-voice-answer-detail {
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: var(--wu-bg);
+  border: 1px solid var(--wu-border);
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--wu-ink-2);
+  overflow-wrap: anywhere;
+}
+
+.wu-voice-hint {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--wu-ink-2);
+  text-align: center;
+}
+
 /* ==================== HOVER (POINTER FINE ONLY) ==================== */
 
 @media (hover: hover) and (pointer: fine) {

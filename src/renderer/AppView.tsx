@@ -2,6 +2,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks"
 import type { JSX } from "preact";
 import type { AppSpec } from "../spec";
 import type {
+  PendingEntryPayload,
+  UseAction,
+  UseEntry,
+} from "../use-types";
+import type {
   AppMeta,
   AppRecord,
   CalculatorLineItem,
@@ -10,7 +15,34 @@ import type {
   SpecSetting,
   TimerPersistedState,
 } from "./types";
-import { formatTimeHHMM, isRtlLang, localDateKey, normalizeLang } from "./format";
+import {
+  answerLookup,
+  calculateBill,
+  computeTimerDisplay,
+  dueList,
+  matchKnownName,
+} from "../logic";
+import {
+  useAppWithAudio,
+} from "../lib/api";
+import {
+  playSpokenAudio,
+  shouldRejectSilentClip,
+  speakLocallyIfAvailable,
+  stopSpokenAudio,
+  unlockAudioSession,
+  VoiceRecorder,
+  type RecordedClip,
+} from "../lib/audio";
+import {
+  formatClock,
+  formatIndianNumber,
+  formatTimeHHMM,
+  fromPaise,
+  isRtlLang,
+  localDateKey,
+  normalizeLang,
+} from "./format";
 import {
   createRecordId,
   deleteRecord,
@@ -29,8 +61,17 @@ import {
   withComputed,
 } from "./totals";
 import type { EntrySheetResult } from "./components/EntrySheet";
+import { AppMicButton, type AppMicState } from "./components/AppMicButton";
 import { SettingEditorSheet } from "./components/SettingsBar";
 import { UndoToast } from "./components/UndoToast";
+import {
+  VoiceAnswerOverlay,
+  VoiceConfirmOverlay,
+  VoiceStatusPill,
+  type VoiceAnswerState,
+  type VoicePendingState,
+} from "./components/VoiceOverlays";
+import { formatLookupAnswerForScreen } from "./voiceFormat";
 import { ListView } from "./views/ListView";
 import { BalanceView } from "./views/BalanceView";
 import { CalculatorView } from "./views/CalculatorView";
@@ -53,6 +94,65 @@ interface ToastState {
   onUndo?: () => void;
 }
 
+interface UndoActionRecord {
+  undo: () => Promise<void>;
+}
+
+/**
+ * Collects at most 40 unique names (each <= 30 chars) already present in the app
+ * for cross-script / fuzzy name matching. Never includes amounts or full records.
+ */
+function collectAppNames(
+  spec: AppSpec,
+  records: readonly AppRecord[],
+  effSettings: Record<string, SettingValue>,
+): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+
+  const pushName = (raw: unknown) => {
+    if (out.length >= 40) return;
+    if (typeof raw !== "string") return;
+    const trimmed = raw.trim();
+    if (!trimmed || trimmed.length > 30) return;
+    const key = trimmed.toLocaleLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      out.push(trimmed);
+    }
+  };
+
+  for (const s of spec.settings) {
+    if (s.type === "names" && Array.isArray(effSettings[s.id])) {
+      for (const n of effSettings[s.id] as string[]) {
+        pushName(n);
+      }
+    }
+  }
+
+  const nameFieldIds = new Set<string>();
+  for (let i = 0; i < spec.fields.length; i += 1) {
+    const f = spec.fields[i]!;
+    if (
+      f.type === "person" ||
+      f.from !== undefined ||
+      spec.group?.by === f.id ||
+      ((spec.kind === "jobs" || spec.kind === "cycle") && i === 0)
+    ) {
+      nameFieldIds.add(f.id);
+    }
+  }
+
+  for (const r of records) {
+    for (const fid of nameFieldIds) {
+      pushName(r.values[fid]);
+      if (out.length >= 40) return out;
+    }
+  }
+
+  return out;
+}
+
 export function AppView({ spec, appId }: AppViewProps) {
   const strings = getStrings(spec.lang);
   const theme = useMemo(
@@ -69,10 +169,32 @@ export function AppView({ spec, appId }: AppViewProps) {
   const [toast, setToast] = useState<ToastState | null>(null);
   const toastTimerRef = useRef<number | null>(null);
 
+  // Voice-use state
+  const [micState, setMicState] = useState<AppMicState>("idle");
+  const [micLevel, setMicLevel] = useState(0);
+  const [micCountdown, setMicCountdown] = useState<number | null>(null);
+  const [heardText, setHeardText] = useState("");
+  const [speaking, setSpeaking] = useState(false);
+  const [pendingVoice, setPendingVoice] = useState<VoicePendingState | null>(null);
+  const [voiceAnswer, setVoiceAnswer] = useState<VoiceAnswerState | null>(null);
+
+  const recorderRef = useRef<VoiceRecorder | null>(null);
+  const lastUndoRef = useRef<UndoActionRecord | null>(null);
+
   const effSettings = useMemo(
     () => effectiveSettings(spec, { settings: meta.settings ?? {} }),
     [spec, meta.settings],
   );
+
+  // Keep latest state in refs for async voice callbacks
+  const recordsRef = useRef(records);
+  recordsRef.current = records;
+  const metaRef = useRef(meta);
+  metaRef.current = meta;
+  const effSettingsRef = useRef(effSettings);
+  effSettingsRef.current = effSettings;
+  const pendingVoiceRef = useRef(pendingVoice);
+  pendingVoiceRef.current = pendingVoice;
 
   const showToast = useCallback((message: string, onUndo?: () => void) => {
     if (toastTimerRef.current !== null) {
@@ -106,6 +228,8 @@ export function AppView({ spec, appId }: AppViewProps) {
       if (toastTimerRef.current !== null) {
         window.clearTimeout(toastTimerRef.current);
       }
+      recorderRef.current?.cancel();
+      stopSpokenAudio();
     };
   }, []);
 
@@ -157,8 +281,8 @@ export function AppView({ spec, appId }: AppViewProps) {
     [appId, showToast, strings.saveFailed],
   );
 
-  const handleAdd = useCallback(
-    async (result: EntrySheetResult): Promise<boolean> => {
+  const createAndSaveEntry = useCallback(
+    async (result: EntrySheetResult): Promise<AppRecord | null> => {
       const now = new Date();
       const filled: Record<string, FieldValue> = { ...result.values };
       for (const f of spec.fields) {
@@ -175,7 +299,7 @@ export function AppView({ spec, appId }: AppViewProps) {
           filled[f.id] = localDateKey(now);
         }
       }
-      const computed = withComputed(spec, filled, effSettings);
+      const computed = withComputed(spec, filled, effSettingsRef.current);
       const rec: AppRecord = {
         id: createRecordId(),
         created: now.getTime(),
@@ -183,9 +307,24 @@ export function AppView({ spec, appId }: AppViewProps) {
         ...(result.direction ? { direction: result.direction } : {}),
         ...(spec.kind === "jobs" ? { done: false } : {}),
       };
-      return upsertLocal(rec, true);
+      const ok = await upsertLocal(rec, true);
+      if (!ok) return null;
+      lastUndoRef.current = {
+        undo: async () => {
+          await removeLocal(rec.id);
+        },
+      };
+      return rec;
     },
-    [spec, effSettings, upsertLocal],
+    [spec, upsertLocal, removeLocal],
+  );
+
+  const handleAdd = useCallback(
+    async (result: EntrySheetResult): Promise<boolean> => {
+      const rec = await createAndSaveEntry(result);
+      return rec !== null;
+    },
+    [createAndSaveEntry],
   );
 
   const handleUpdate = useCallback(
@@ -226,9 +365,13 @@ export function AppView({ spec, appId }: AppViewProps) {
       };
       void upsertLocal(next, false).then((ok) => {
         if (!ok) return;
+        const undoFn = async () => {
+          await upsertLocal(prev, false);
+        };
+        lastUndoRef.current = { undo: undoFn };
         showToast(done ? strings.markedDone : strings.reopenedJob, () => {
           setToast(null);
-          void upsertLocal(prev, false);
+          void undoFn();
         });
       });
     },
@@ -240,7 +383,7 @@ export function AppView({ spec, appId }: AppViewProps) {
       const prev = { ...record, values: { ...record.values } };
       const nextState = markDone(
         spec,
-        { records, settings: effSettings },
+        { records: recordsRef.current, settings: effSettingsRef.current },
         record.id,
         new Date(),
       );
@@ -248,13 +391,17 @@ export function AppView({ spec, appId }: AppViewProps) {
       if (!updated) return;
       void upsertLocal(updated, false).then((ok) => {
         if (!ok) return;
+        const undoFn = async () => {
+          await upsertLocal(prev, false);
+        };
+        lastUndoRef.current = { undo: undoFn };
         showToast(strings.markedDone, () => {
           setToast(null);
-          void upsertLocal(prev, false);
+          void undoFn();
         });
       });
     },
-    [spec, records, effSettings, upsertLocal, showToast, strings.markedDone],
+    [spec, upsertLocal, showToast, strings.markedDone],
   );
 
   const handleSaveCalculation = useCallback(
@@ -262,73 +409,84 @@ export function AppView({ spec, appId }: AppViewProps) {
       const rec: AppRecord = {
         id: createRecordId(),
         created: Date.now(),
-        values: withComputed(spec, values, effSettings),
+        values: withComputed(spec, values, effSettingsRef.current),
       };
       const ok = await upsertLocal(rec, true);
       if (ok) {
+        const undoFn = async () => {
+          await removeLocal(rec.id);
+        };
+        lastUndoRef.current = { undo: undoFn };
         showToast(strings.saved, () => {
           setToast(null);
-          void removeLocal(rec.id);
+          void undoFn();
         });
       }
       return ok;
     },
-    [spec, effSettings, upsertLocal, showToast, strings.saved, removeLocal],
+    [spec, upsertLocal, showToast, strings.saved, removeLocal],
   );
 
   const handleSetTurnToday = useCallback(
     (personName: string) => {
-      const prevTurn = meta.turn;
+      const prevTurn = metaRef.current.turn;
       const nextState = setTurnToday(
         spec,
-        { records, settings: effSettings, turn: meta.turn },
+        {
+          records: recordsRef.current,
+          settings: effSettingsRef.current,
+          turn: prevTurn,
+        },
         personName,
         new Date(),
       );
       if (!nextState.turn) return;
       setMeta((m) => ({ ...m, turn: nextState.turn }));
+      const undoFn = async () => {
+        setMeta((m) => ({ ...m, turn: prevTurn }));
+        await saveMeta(appId, { turn: prevTurn });
+      };
+      lastUndoRef.current = { undo: undoFn };
       void saveMeta(appId, { turn: nextState.turn })
         .then(() => {
           showToast(formatTurnTodayToast(personName, spec.lang), () => {
             setToast(null);
-            setMeta((m) => ({ ...m, turn: prevTurn }));
-            void saveMeta(appId, { turn: prevTurn });
+            void undoFn();
           });
         })
         .catch(() => showToast(strings.saveFailed));
     },
-    [appId, spec, records, effSettings, meta.turn, showToast, strings.saveFailed],
+    [appId, spec, showToast, strings.saveFailed],
   );
 
   const handleAdvanceTurn = useCallback(() => {
-    const prevTurn = meta.turn;
+    const prevTurn = metaRef.current.turn;
     const nextState = markDone(
       spec,
-      { records, settings: effSettings, turn: meta.turn },
+      {
+        records: recordsRef.current,
+        settings: effSettingsRef.current,
+        turn: prevTurn,
+      },
       true,
       new Date(),
     );
     if (!nextState.turn) return;
     setMeta((m) => ({ ...m, turn: nextState.turn }));
+    const undoFn = async () => {
+      setMeta((m) => ({ ...m, turn: prevTurn }));
+      await saveMeta(appId, { turn: prevTurn });
+    };
+    lastUndoRef.current = { undo: undoFn };
     void saveMeta(appId, { turn: nextState.turn })
       .then(() => {
         showToast(strings.markedDone, () => {
           setToast(null);
-          setMeta((m) => ({ ...m, turn: prevTurn }));
-          void saveMeta(appId, { turn: prevTurn });
+          void undoFn();
         });
       })
       .catch(() => showToast(strings.saveFailed));
-  }, [
-    appId,
-    spec,
-    records,
-    effSettings,
-    meta.turn,
-    showToast,
-    strings.markedDone,
-    strings.saveFailed,
-  ]);
+  }, [appId, spec, showToast, strings.markedDone, strings.saveFailed]);
 
   const handleSaveRatePrice = useCallback(
     async (rateId: string, price: number): Promise<boolean> => {
@@ -357,9 +515,13 @@ export function AppView({ spec, appId }: AppViewProps) {
       };
       const ok = await upsertLocal(rec, true);
       if (ok) {
+        const undoFn = async () => {
+          await removeLocal(rec.id);
+        };
+        lastUndoRef.current = { undo: undoFn };
         showToast(strings.billSaved, () => {
           setToast(null);
-          void removeLocal(rec.id);
+          void undoFn();
         });
       }
       return ok;
@@ -381,9 +543,14 @@ export function AppView({ spec, appId }: AppViewProps) {
         values,
         counterItemId: item.id,
       };
+      lastUndoRef.current = {
+        undo: async () => {
+          await removeLocal(rec.id);
+        },
+      };
       void upsertLocal(rec, false);
     },
-    [upsertLocal],
+    [upsertLocal, removeLocal],
   );
 
   const handleUndoCounter = useCallback(
@@ -397,13 +564,597 @@ export function AppView({ spec, appId }: AppViewProps) {
 
   const handlePersistTimer = useCallback(
     (next: TimerPersistedState) => {
-      // The timer must run even if the phone refuses to save it.
       setMeta((prev) => ({ ...prev, timer: next }));
       void saveMeta(appId, { timer: next }).catch(() =>
         showToast(strings.saveFailed),
       );
     },
     [appId, showToast, strings.saveFailed],
+  );
+
+  // ==================== VOICE COMMIT & ACTION HANDLERS ====================
+
+  const commitPendingEntries = useCallback(
+    async (entries: UseEntry[]) => {
+      stopSpokenAudio();
+      if (entries.length === 0) return;
+
+      if (spec.kind === "calculator" && spec.calculator) {
+        const quantities: Record<string, number> = {};
+        const extraValues: Record<string, FieldValue> = {};
+        for (const e of entries) {
+          if (e.item) {
+            quantities[e.item] = (quantities[e.item] ?? 0) + (e.times ?? 1);
+          }
+          for (const [k, v] of Object.entries(e.values)) {
+            extraValues[k] = v;
+          }
+        }
+        const bill = calculateBill(
+          spec.calculator.rates,
+          quantities,
+          metaRef.current.ratePrices ?? {},
+        );
+        const items: CalculatorLineItem[] = bill.lines
+          .filter((l) => l.price !== null)
+          .map((l) => ({
+            rateId: l.rateId,
+            label: l.label,
+            unit: l.unit,
+            quantity: l.quantity,
+            price: l.price!,
+            amountPaise: l.amountPaise,
+          }));
+        const ok = await handleSaveBill(
+          {
+            ...extraValues,
+            amount: fromPaise(bill.totalPaise),
+            quantity: bill.totalQuantity,
+          },
+          items,
+        );
+        if (ok) setPendingVoice(null);
+        return;
+      }
+
+      if (spec.kind === "formula") {
+        const ok = await handleSaveCalculation(entries[0]!.values);
+        if (ok) setPendingVoice(null);
+        return;
+      }
+
+      const createdIds: string[] = [];
+      for (const e of entries) {
+        const rec = await createAndSaveEntry({
+          values: e.values,
+          direction: e.direction,
+        });
+        if (rec) createdIds.push(rec.id);
+      }
+
+      if (createdIds.length > 0) {
+        setPendingVoice(null);
+        const undoBatch = async () => {
+          for (const id of createdIds) {
+            await removeLocal(id);
+          }
+        };
+        lastUndoRef.current = { undo: undoBatch };
+        showToast(strings.saved, () => {
+          setToast(null);
+          void undoBatch();
+        });
+      }
+    },
+    [
+      spec,
+      handleSaveBill,
+      handleSaveCalculation,
+      createAndSaveEntry,
+      removeLocal,
+      showToast,
+      strings.saved,
+    ],
+  );
+
+  const performVoiceUndo = useCallback(async () => {
+    stopSpokenAudio();
+    if (pendingVoiceRef.current) {
+      setPendingVoice(null);
+      showToast(strings.tappedUndo);
+      return;
+    }
+    if (lastUndoRef.current) {
+      const fn = lastUndoRef.current.undo;
+      lastUndoRef.current = null;
+      await fn();
+      showToast(strings.tappedUndo);
+      return;
+    }
+    const latest = recordsRef.current[0];
+    if (latest) {
+      const ok = await removeLocal(latest.id);
+      if (ok) showToast(strings.tappedUndo);
+      return;
+    }
+    showToast(strings.nothingToUndo);
+  }, [removeLocal, showToast, strings.tappedUndo, strings.nothingToUndo]);
+
+  const handleVoiceAction = useCallback(
+    async (
+      action: UseAction,
+      say?: { text: string; lang: string; token: string },
+      heard?: string,
+    ) => {
+      if (action.do === "unclear") {
+        showToast(
+          action.reason === "amount_unclear"
+            ? strings.sayAmountAgain
+            : strings.didNotCatch,
+        );
+        return;
+      }
+
+      if (action.do === "undo") {
+        await performVoiceUndo();
+        return;
+      }
+
+      if (action.do === "no") {
+        stopSpokenAudio();
+        if (pendingVoiceRef.current) {
+          setPendingVoice(null);
+        } else if (voiceAnswer) {
+          setVoiceAnswer(null);
+        }
+        return;
+      }
+
+      if (action.do === "yes") {
+        if (pendingVoiceRef.current) {
+          await commitPendingEntries(pendingVoiceRef.current.entries);
+          return;
+        }
+        if (spec.kind === "timer" && spec.timer) {
+          const cur = metaRef.current.timer;
+          const nowMs = Date.now();
+          const firstPreset = spec.timer.presets[0];
+          const durMs =
+            cur?.durationMs && cur.durationMs > 0
+              ? cur.durationMs
+              : (firstPreset?.seconds ?? 60) * 1000;
+          handlePersistTimer({
+            mode: spec.timer.mode,
+            status: "running",
+            presetIndex: cur?.presetIndex ?? (firstPreset ? 0 : null),
+            presetLabel: cur?.presetLabel ?? firstPreset?.label ?? null,
+            durationMs: durMs,
+            endAtMs: spec.timer.mode === "up" ? null : nowMs + durMs,
+            pausedRemainingMs: null,
+            startedAtMs: spec.timer.mode === "up" ? nowMs : null,
+            accumulatedMs: cur?.accumulatedMs ?? 0,
+          });
+        }
+        return;
+      }
+
+      if (action.do === "fix") {
+        const cur = pendingVoiceRef.current;
+        if (!cur || cur.entries.length === 0) {
+          showToast(strings.didNotCatch);
+          return;
+        }
+        const prevFirst = cur.entries[0]!;
+        const nextUncertain = { ...(prevFirst.uncertain ?? {}) };
+        for (const k of Object.keys(action.values)) {
+          delete nextUncertain[k];
+        }
+        if (action.uncertain) {
+          Object.assign(nextUncertain, action.uncertain);
+        }
+        const updatedFirst: UseEntry = {
+          values: { ...prevFirst.values, ...action.values },
+          direction: action.direction ?? prevFirst.direction,
+          item: action.item ?? prevFirst.item,
+          times: action.times ?? prevFirst.times,
+          ...(Object.keys(nextUncertain).length > 0
+            ? { uncertain: nextUncertain }
+            : {}),
+        };
+        const nextPending: VoicePendingState = {
+          entries: [updatedFirst, ...cur.entries.slice(1)],
+          say,
+          heard,
+        };
+        setPendingVoice(nextPending);
+        if (say) {
+          void playSpokenAudio(say.text, say.lang, say.token, setSpeaking);
+        }
+        return;
+      }
+
+      if (action.do === "add") {
+        setVoiceAnswer(null);
+
+        // Counters add at once and offer undo
+        if (spec.kind === "counter" && spec.counter) {
+          const createdIds: string[] = [];
+          const summaryParts: string[] = [];
+          const nowTs = Date.now();
+          for (let idx = 0; idx < action.entries.length; idx += 1) {
+            const e = action.entries[idx]!;
+            const item =
+              spec.counter.items.find((it) => it.id === e.item) ??
+              spec.counter.items[0];
+            if (!item) continue;
+            const times = Math.max(1, Math.min(100, Math.round(e.times ?? 1)));
+            const addedCount = item.step * times;
+            const values: Record<string, FieldValue> = { count: addedCount };
+            if (item.price !== null) {
+              values.amount = Math.round(addedCount * item.price * 100) / 100;
+            }
+            const rec: AppRecord = {
+              id: createRecordId(),
+              created: nowTs + idx,
+              values,
+              counterItemId: item.id,
+            };
+            const ok = await upsertLocal(rec, false);
+            if (ok) {
+              createdIds.push(rec.id);
+              summaryParts.push(
+                `+${formatIndianNumber(addedCount, { maxDecimals: 0 })} ${item.label}`,
+              );
+            }
+          }
+          if (createdIds.length > 0) {
+            const undoBatch = async () => {
+              for (const id of createdIds) {
+                await removeLocal(id);
+              }
+            };
+            lastUndoRef.current = { undo: undoBatch };
+            showToast(summaryParts.join(", ") || strings.added, () => {
+              setToast(null);
+              void undoBatch();
+            });
+          }
+          return;
+        }
+
+        // Timer preset voice start
+        if (spec.kind === "timer" && spec.timer) {
+          const presetName = action.entries[0]?.item;
+          const idx = presetName
+            ? spec.timer.presets.findIndex(
+                (p) =>
+                  p.label.toLocaleLowerCase() === presetName.toLocaleLowerCase(),
+              )
+            : 0;
+          const preset = spec.timer.presets[idx >= 0 ? idx : 0];
+          const nowMs = Date.now();
+          const durMs = (preset?.seconds ?? 60) * 1000;
+          handlePersistTimer({
+            mode: spec.timer.mode,
+            status: "running",
+            presetIndex: preset ? (idx >= 0 ? idx : 0) : null,
+            presetLabel: preset?.label ?? null,
+            durationMs: durMs,
+            endAtMs: spec.timer.mode === "up" ? null : nowMs + durMs,
+            pausedRemainingMs: null,
+            startedAtMs: spec.timer.mode === "up" ? nowMs : null,
+            accumulatedMs: 0,
+          });
+          showToast(preset ? preset.label : strings.running);
+          return;
+        }
+
+        // All other apps: show big confirmation card (amount first) + Bulbul readback
+        setPendingVoice({
+          entries: action.entries,
+          say,
+          heard,
+        });
+        if (say) {
+          void playSpokenAudio(say.text, say.lang, say.token, setSpeaking);
+        }
+        return;
+      }
+
+      if (action.do === "done") {
+        setPendingVoice(null);
+        setVoiceAnswer(null);
+
+        if (spec.kind === "turns" && spec.turns) {
+          const eff = effSettingsRef.current;
+          const rawPeople = eff[spec.turns.people];
+          const people = Array.isArray(rawPeople) ? rawPeople : [];
+          if (action.name && people.length > 0) {
+            const match = matchKnownName(action.name, people);
+            if (match.status !== "none") {
+              if (spec.turns.advance === "done") {
+                handleAdvanceTurn();
+              } else {
+                handleSetTurnToday(match.name);
+              }
+              return;
+            }
+          }
+          handleAdvanceTurn();
+          return;
+        }
+
+        if (spec.kind === "cycle" && spec.cycle) {
+          const items = dueList(
+            spec,
+            { records: recordsRef.current, settings: effSettingsRef.current },
+            new Date(),
+          );
+          if (action.name) {
+            const m = matchKnownName(
+              action.name,
+              items.map((i) => i.label),
+            );
+            const target =
+              m.status !== "none"
+                ? items.find((i) => i.label === m.name)
+                : null;
+            if (target) {
+              handleMarkCycleDone(target.record);
+              return;
+            }
+            showToast(strings.noMatchFound);
+            return;
+          }
+          const firstDue = items.find((i) => i.dueNow) ?? items[0];
+          if (firstDue) {
+            handleMarkCycleDone(firstDue.record);
+          } else {
+            showToast(strings.allCaughtUp);
+          }
+          return;
+        }
+
+        if (spec.kind === "jobs" && spec.jobs) {
+          const open = recordsRef.current.filter((r) => !r.done);
+          const nameField =
+            spec.fields.find((f) => f.type === "person") ?? spec.fields[0];
+          if (action.name && nameField) {
+            const names = open
+              .map((r) => String(r.values[nameField.id] ?? "").trim())
+              .filter(Boolean);
+            const m = matchKnownName(action.name, names);
+            const target =
+              m.status !== "none"
+                ? open.find(
+                    (r) => String(r.values[nameField.id] ?? "").trim() === m.name,
+                  )
+                : null;
+            if (target) {
+              handleToggleJobDone(target, true);
+              return;
+            }
+            showToast(strings.noMatchFound);
+            return;
+          }
+          if (open.length === 1) {
+            handleToggleJobDone(open[0]!, true);
+          } else {
+            showToast(strings.noMatchFound);
+          }
+          return;
+        }
+
+        if (spec.kind === "timer" && spec.timer) {
+          const cur = metaRef.current.timer;
+          if (cur) {
+            handlePersistTimer({
+              ...cur,
+              status: "idle",
+              endAtMs: null,
+              pausedRemainingMs: null,
+              startedAtMs: null,
+            });
+            showToast(strings.stopTimer);
+          }
+          return;
+        }
+      }
+
+      if (action.do === "ask") {
+        setPendingVoice(null);
+        if (spec.kind === "timer" && spec.timer) {
+          const cur = metaRef.current.timer;
+          const clock = cur
+            ? formatClock(
+                Math.ceil(computeTimerDisplay(cur, Date.now()).displayMs / 1000),
+              )
+            : "00:00";
+          const spoken = `${spec.name}: ${clock}`;
+          const wasSpoken = speakLocallyIfAvailable(spoken, spec.lang);
+          setVoiceAnswer({
+            headline: clock,
+            label: spec.name,
+            spokenText: spoken,
+            wasSpoken,
+          });
+          return;
+        }
+
+        const ans = answerLookup(
+          spec,
+          {
+            records: recordsRef.current,
+            settings: effSettingsRef.current,
+            turn: metaRef.current.turn,
+            timer: metaRef.current.timer,
+          },
+          action.lookup,
+          new Date(),
+        );
+        const formatted = formatLookupAnswerForScreen(
+          spec,
+          ans,
+          action.uncertainName,
+        );
+        const wasSpoken = formatted.spokenText
+          ? speakLocallyIfAvailable(formatted.spokenText, spec.lang)
+          : false;
+        setVoiceAnswer({
+          ...formatted,
+          wasSpoken,
+        });
+      }
+    },
+    [
+      spec,
+      voiceAnswer,
+      commitPendingEntries,
+      performVoiceUndo,
+      upsertLocal,
+      removeLocal,
+      handlePersistTimer,
+      handleAdvanceTurn,
+      handleSetTurnToday,
+      handleMarkCycleDone,
+      handleToggleJobDone,
+      showToast,
+      strings,
+    ],
+  );
+
+  const submitVoiceClip = useCallback(
+    async (clip: RecordedClip) => {
+      setMicLevel(0);
+      setMicCountdown(null);
+
+      if (shouldRejectSilentClip(clip)) {
+        setMicState("idle");
+        showToast(strings.voiceTooShort);
+        return;
+      }
+
+      setMicState("thinking");
+      setHeardText("");
+
+      const names = collectAppNames(
+        spec,
+        recordsRef.current,
+        effSettingsRef.current,
+      );
+      const curPending = pendingVoiceRef.current?.entries[0];
+      const pendingPayload: PendingEntryPayload | null = curPending
+        ? {
+            values: curPending.values,
+            ...(curPending.direction ? { direction: curPending.direction } : {}),
+            ...(curPending.item ? { item: curPending.item } : {}),
+            ...(curPending.times !== undefined ? { times: curPending.times } : {}),
+          }
+        : null;
+
+      const res = await useAppWithAudio({
+        blob: clip.blob,
+        mime: clip.mime,
+        durationSec: clip.durationSec,
+        appId,
+        names,
+        pending: pendingPayload,
+        today: localDateKey(new Date()),
+        callbacks: {
+          onHeard: (t) => setHeardText(t),
+        },
+      });
+
+      setMicState("idle");
+      setHeardText("");
+
+      if (!res.ok) {
+        if (res.code === "RATE_LIMIT") showToast(strings.voiceBusy);
+        else if (res.code === "VISITOR_CAP" || res.code === "GLOBAL_CAP")
+          showToast(strings.voiceLimitReached);
+        else if (res.code === "NETWORK_ERROR") showToast(strings.voiceOffline);
+        else showToast(strings.didNotCatch);
+        return;
+      }
+
+      await handleVoiceAction(res.action, res.say, res.transcript);
+    },
+    [appId, spec, handleVoiceAction, showToast, strings],
+  );
+
+  const startVoiceRecording = useCallback(async () => {
+    stopSpokenAudio();
+    setMicState("asking_permission");
+    setMicLevel(0);
+    setMicCountdown(null);
+
+    if (!recorderRef.current) {
+      recorderRef.current = new VoiceRecorder();
+    }
+
+    const started = await recorderRef.current.start({
+      onLevel: (lvl) => setMicLevel(lvl),
+      onCountdown: (sec) => setMicCountdown(sec),
+      onAutoStop: (clip) => {
+        void submitVoiceClip(clip);
+      },
+    });
+
+    if (!started.ok) {
+      setMicState("idle");
+      if (started.error === "permission_denied") {
+        showToast(strings.micBlocked);
+      } else if (started.error === "no_microphone") {
+        showToast(strings.noMic);
+      } else {
+        showToast(strings.didNotCatch);
+      }
+      return;
+    }
+
+    setMicState("listening");
+  }, [submitVoiceClip, showToast, strings]);
+
+  const stopVoiceRecording = useCallback(async () => {
+    const rec = recorderRef.current;
+    if (!rec || !rec.isRecording) {
+      setMicState("idle");
+      return;
+    }
+    const clip = await rec.stop();
+    if (!clip) {
+      setMicState("idle");
+      return;
+    }
+    await submitVoiceClip(clip);
+  }, [submitVoiceClip]);
+
+  const compactMicSlot = (
+    <AppMicButton
+      state={micState}
+      level={micLevel}
+      countdown={micCountdown}
+      label={strings.speak}
+      listeningLabel={strings.listening}
+      variant="compact"
+      onStart={() => void startVoiceRecording()}
+      onStop={() => void stopVoiceRecording()}
+      onUnlockAudio={unlockAudioSession}
+    />
+  );
+
+  const wideMicSlot = (
+    <AppMicButton
+      state={micState}
+      level={micLevel}
+      countdown={micCountdown}
+      label={strings.speak}
+      listeningLabel={strings.listening}
+      variant="wide"
+      onStart={() => void startVoiceRecording()}
+      onStop={() => void stopVoiceRecording()}
+      onUnlockAudio={unlockAudioSession}
+    />
   );
 
   const shellStyle: JSX.CSSProperties = {
@@ -427,6 +1178,7 @@ export function AppView({ spec, appId }: AppViewProps) {
           onDelete={handleDelete}
           onSaveSetting={handleSaveSetting}
           onEditSetting={setEditingSetting}
+          micSlot={compactMicSlot}
         />
       )}
 
@@ -441,6 +1193,7 @@ export function AppView({ spec, appId }: AppViewProps) {
           onDelete={handleDelete}
           onSaveSetting={handleSaveSetting}
           onEditSetting={setEditingSetting}
+          micSlot={compactMicSlot}
         />
       )}
 
@@ -455,6 +1208,7 @@ export function AppView({ spec, appId }: AppViewProps) {
           onDeleteRecord={handleDelete}
           onSaveSetting={handleSaveSetting}
           onEditSetting={setEditingSetting}
+          micSlot={compactMicSlot}
         />
       )}
 
@@ -470,6 +1224,7 @@ export function AppView({ spec, appId }: AppViewProps) {
           onToggleDone={handleToggleJobDone}
           onSaveSetting={handleSaveSetting}
           onEditSetting={setEditingSetting}
+          micSlot={compactMicSlot}
         />
       )}
 
@@ -482,6 +1237,7 @@ export function AppView({ spec, appId }: AppViewProps) {
           onUndoRecord={handleUndoCounter}
           onSaveSetting={handleSaveSetting}
           onEditSetting={setEditingSetting}
+          micSlot={wideMicSlot}
         />
       )}
 
@@ -490,6 +1246,7 @@ export function AppView({ spec, appId }: AppViewProps) {
           spec={spec}
           savedState={meta.timer}
           onPersistState={handlePersistTimer}
+          micSlot={compactMicSlot}
         />
       )}
 
@@ -502,6 +1259,7 @@ export function AppView({ spec, appId }: AppViewProps) {
           onDelete={handleDelete}
           onSaveSetting={handleSaveSetting}
           onEditSetting={setEditingSetting}
+          micSlot={compactMicSlot}
         />
       )}
 
@@ -515,6 +1273,8 @@ export function AppView({ spec, appId }: AppViewProps) {
           onAdvanceTurn={handleAdvanceTurn}
           onSaveSetting={handleSaveSetting}
           onEditSetting={setEditingSetting}
+          micSlot={compactMicSlot}
+          wideMicSlot={wideMicSlot}
         />
       )}
 
@@ -530,6 +1290,7 @@ export function AppView({ spec, appId }: AppViewProps) {
           onMarkCycleDone={handleMarkCycleDone}
           onSaveSetting={handleSaveSetting}
           onEditSetting={setEditingSetting}
+          micSlot={compactMicSlot}
         />
       )}
 
@@ -540,6 +1301,76 @@ export function AppView({ spec, appId }: AppViewProps) {
           currentValue={effSettings[editingSetting.id] ?? null}
           onSave={(val) => handleSaveSetting(editingSetting.id, val)}
           onClose={() => setEditingSetting(null)}
+        />
+      )}
+
+      {pendingVoice && (
+        <VoiceConfirmOverlay
+          spec={spec}
+          pending={pendingVoice}
+          effSettings={effSettings}
+          ratePrices={meta.ratePrices ?? {}}
+          speaking={speaking}
+          micSlot={compactMicSlot}
+          onResolveUncertain={(fieldId, chosenName) => {
+            setPendingVoice((cur) => {
+              if (!cur || cur.entries.length === 0) return cur;
+              const first = cur.entries[0]!;
+              const nextUncertain = { ...(first.uncertain ?? {}) };
+              delete nextUncertain[fieldId];
+              const updated: UseEntry = {
+                ...first,
+                values: { ...first.values, [fieldId]: chosenName },
+                ...(Object.keys(nextUncertain).length > 0
+                  ? { uncertain: nextUncertain }
+                  : { uncertain: undefined }),
+              };
+              return { ...cur, entries: [updated, ...cur.entries.slice(1)] };
+            });
+          }}
+          onReplay={() => {
+            if (pendingVoice.say) {
+              void playSpokenAudio(
+                pendingVoice.say.text,
+                pendingVoice.say.lang,
+                pendingVoice.say.token,
+                setSpeaking,
+              );
+            }
+          }}
+          onConfirm={() => void commitPendingEntries(pendingVoice.entries)}
+          onCancel={() => {
+            stopSpokenAudio();
+            setPendingVoice(null);
+          }}
+        />
+      )}
+
+      {voiceAnswer && (
+        <VoiceAnswerOverlay
+          spec={spec}
+          answer={voiceAnswer}
+          micSlot={compactMicSlot}
+          onReplayLocal={
+            voiceAnswer.spokenText
+              ? () => {
+                  speakLocallyIfAvailable(voiceAnswer.spokenText!, spec.lang);
+                }
+              : undefined
+          }
+          onClose={() => {
+            stopSpokenAudio();
+            setVoiceAnswer(null);
+          }}
+        />
+      )}
+
+      {micState !== "idle" && (
+        <VoiceStatusPill
+          state={micState}
+          listeningLabel={strings.listening}
+          workingLabel={strings.working}
+          heardText={heardText}
         />
       )}
 

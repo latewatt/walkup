@@ -1,0 +1,59 @@
+export type LookupWhat =
+  | "total"
+  | "person"
+  | "group"
+  | "turn"
+  | "due"
+  | "since";
+
+export interface UseLookup {
+  what: LookupWhat;
+  ref?: string;
+  name?: string;
+  period?: "today" | "week" | "month" | "all";
+}
+
+export interface UncertainName {
+  candidate: string;
+  spoken: string;
+  alternatives?: string[];
+}
+
+export interface UseEntry {
+  values: Record<string, string | number | boolean>;
+  direction?: "gave" | "got";
+  item?: string;
+  times?: number;
+  /** Populated when a spoken name matched an existing name with uncertainty ("Ramesh?") */
+  uncertain?: Record<string, UncertainName>;
+}
+
+export type UseAction =
+  | { do: "add"; entries: UseEntry[] }
+  | { do: "ask"; lookup: UseLookup; uncertainName?: UncertainName }
+  | { do: "done"; name?: string; uncertainName?: UncertainName }
+  | { do: "undo" }
+  | { do: "yes" }
+  | { do: "no" }
+  | {
+      do: "fix";
+      values: Record<string, string | number | boolean>;
+      direction?: "gave" | "got";
+      item?: string;
+      times?: number;
+      uncertain?: Record<string, UncertainName>;
+    }
+  | { do: "unclear"; reason?: string };
+
+export interface UseSayToken {
+  text: string;
+  lang: string;
+  token: string;
+}
+
+export interface PendingEntryPayload {
+  values: Record<string, string | number | boolean>;
+  direction?: "gave" | "got";
+  item?: string;
+  times?: number;
+}

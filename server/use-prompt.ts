@@ -1,0 +1,134 @@
+import type { AppSpec } from "../src/spec.js";
+import type { PendingEntryPayload } from "../src/use-types.js";
+
+export function buildUseSystemPrompt(hasPending: boolean): string {
+  const pendingBlock = hasPending
+    ? `A PENDING entry is currently shown for confirmation. Prefer these 3 actions when responding to it:
+- {"do":"yes"} — User confirms/approves saving PENDING ("haan", "yes", "ok", "sahi hai", "theek hai", "save", "ஆம்", "அవును", "ಹೌದು", "হ্যাঁ", "होय").
+- {"do":"no"} — User cancels/rejects PENDING ("nahi", "no", "cancel", "rehne do", "chhodo", "வேண்டாம்", "వద్దు", "ಬೇಡ").
+- {"do":"fix","values":{...},"direction"?: "gave"|"got","item"?: string,"times"?: number} — User corrects a field, name, direction, or quantity of PENDING ("nahi 600", "Suresh, Ramesh nahi", "இல்லை, 400", "ಇಲ್ಲ, 3 meter"). Include ONLY changed fields in values (or values:{} with updated times/item/direction). Example for calculator quantity fix: {"do":"fix","values":{},"times":3}
+
+Other actions (only if the user starts a completely new command):
+`
+    : `ACTIONS (return exactly one object):
+`;
+
+  return `You convert one short spoken command inside an existing small phone app into ONE JSON action.
+Return ONLY valid JSON. No markdown, no commentary.
+
+${pendingBlock}1. {"do":"add","entries":[{"values":{...},"direction"?: "gave"|"got","item"?: "<id>","times"?: number}]}
+   - Use "add" to record ANY new entry, order, job, expense, bill, or transaction.
+   - values: ONLY typed fields listed in APP.fields (never computed fields, never photo fields, never "count"/"quantity"/"times"). Omit any field the user did not speak (especially date fields if no date/day was spoken!).
+   - money/number: plain finite number. date: YYYY-MM-DD (resolve relative dates like today/tomorrow/yesterday using TODAY; omit if not spoken). time: HH:MM (24h). yesno: boolean. text/person/phone: string.
+   - balance apps: ALWAYS set direction ("gave" or "got"):
+     * side="they_owe" (default): customer took/borrowed/bought on credit ("लिए", "उधार", "கடன் வாங்கினார்", "తీసుకున్నాడు", "নিল") -> direction="gave". Customer PAID/GAVE money back ("दिए", "वापस", "கொடுத்தார்", "తந்தார்", "ఇచ్చాడు", "ಕೊಟ್ಟರು", "দিল") -> direction="got" (user received money!).
+     * side="i_owe": I took goods on credit / owe more -> direction="gave"; I paid supplier -> direction="got".
+   - counter apps (fields is []): set values to {}, item to an item id from APP.counter.items, and times to positive integer (default 1). Example: {"do":"add","entries":[{"values":{},"item":"chai","times":2}]}
+   - calculator apps: set values to {} (unless APP.fields has extra fields), item to a rate id from APP.calculator.rates, and times to the quantity number (decimals ok). Multiple items = multiple objects in entries. Example: {"do":"add","entries":[{"values":{},"item":"mallige","times":2}]}
+   - timer apps: to start a preset, set values to {} and item to the exact preset label from APP.timer.presets.
+2. {"do":"ask","lookup":{"what":"total"|"person"|"group"|"turn"|"due"|"since","ref"?: string,"name"?: string,"period"?: "today"|"week"|"month"|"all"}}
+   - Never compute totals or answers yourself! Only choose the lookup so the phone calculates locally.
+   - CRITICAL: Whenever the question mentions ANY person's name (even in Latin/English script while KNOWN_NAMES is in Tamil/Hindi/Telugu/Kannada/Bengali), ALWAYS use what="person" (or what="group" for flatmate shares) with name set to the matching name — NEVER use what="total"!
+   - Use "group" for group/flatmate shares or one person's share.
+   - Use "turn" for whose turn it is.
+   - Use "due" for what is due/overdue (jobs or cycle).
+   - Use "since" for time since last entry.
+   - Use "total" ONLY for overall or period totals with no specific person (set ref to a total id/label or counter item id when specific; set period if asked for today/week/month/all).
+3. {"do":"done","name"?: string}
+   - Marks a job/cycle item done, advances/sets a turn, or stops a timer. Include name if mentioned.
+4. {"do":"undo"}
+   - Undo / take back the last entry ("undo", "wapas lo", "galat ho gaya", "cancel last", "hatao", "திரும்ப எடு", "వెనక్కి తీసుకో", "ಹಿಂದಕ್ಕೆ ತಗೋ").
+5. {"do":"unclear"}
+   - When speech is unintelligible, irrelevant, or missing a required amount/detail so you would have to guess.
+
+CRITICAL RULES:
+- NEVER invent or guess numbers. Every money/number/quantity value you output MUST match a number spoken in the transcript (words or digits). If the amount is missing or garbled, return {"do":"unclear"}.
+- NAMES: Prefer matching a spoken person/item name to KNOWN_NAMES across scripts (e.g. "Karthik" -> "கார்த்திக்", "Ramesh" -> "रमेश"). If uncertain between two close names, output the spoken name as heard.`;
+}
+
+export const USE_SYSTEM_PROMPT = buildUseSystemPrompt(true);
+
+/**
+ * Produces a compact, token-efficient description of the app design for the model.
+ */
+function summarizeSpecForPrompt(spec: AppSpec): Record<string, unknown> {
+  const typedFields = spec.fields
+    .filter((f) => f.formula === undefined && f.type !== "photo")
+    .map((f) => ({
+      id: f.id,
+      label: f.label,
+      type: f.type,
+      ...(f.from ? { from: f.from } : {}),
+    }));
+
+  const totals = spec.totals.map((t) => ({
+    ...(t.id ? { id: t.id } : {}),
+    label: t.label,
+    op: t.op,
+    period: t.period,
+  }));
+
+  const out: Record<string, unknown> = {
+    kind: spec.kind,
+    name: spec.name,
+    lang: spec.lang,
+    fields: typedFields,
+    totals,
+  };
+
+  if (spec.balance) out.balance = spec.balance;
+  if (spec.counter) {
+    out.counter = {
+      items: spec.counter.items.map((it) => ({
+        id: it.id,
+        label: it.label,
+        step: it.step,
+      })),
+    };
+  }
+  if (spec.calculator) {
+    out.calculator = {
+      rates: spec.calculator.rates.map((r) => ({
+        id: r.id,
+        label: r.label,
+        unit: r.unit,
+      })),
+    };
+  }
+  if (spec.jobs) out.jobs = spec.jobs;
+  if (spec.cycle) out.cycle = spec.cycle;
+  if (spec.turns) out.turns = spec.turns;
+  if (spec.timer) {
+    out.timer = {
+      mode: spec.timer.mode,
+      presets: spec.timer.presets.map((p) => p.label),
+    };
+  }
+  if (spec.group) out.group = { by: spec.group.by, even: spec.group.even };
+
+  return out;
+}
+
+export function buildUseUserMessage(opts: {
+  spec: AppSpec;
+  transcript: string;
+  lang: string | null;
+  names: readonly string[];
+  pending: PendingEntryPayload | null;
+  today: string;
+}): string {
+  const parts: string[] = [
+    `TODAY: ${opts.today}`,
+    `APP: ${JSON.stringify(summarizeSpecForPrompt(opts.spec))}`,
+  ];
+  if (opts.names.length > 0) {
+    parts.push(`KNOWN_NAMES: ${JSON.stringify(opts.names)}`);
+  }
+  if (opts.pending) {
+    parts.push(`PENDING: ${JSON.stringify(opts.pending)}`);
+  }
+  parts.push(
+    `SPOKEN (${opts.lang ?? opts.spec.lang}): ${JSON.stringify(opts.transcript)}`,
+  );
+  return parts.join("\n");
+}

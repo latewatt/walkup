@@ -1,3 +1,4 @@
+import type { JSX } from "preact";
 import { useMemo, useState } from "preact/hooks";
 import type { AppSpec } from "../../spec";
 import type { AppRecord, SettingValue, SpecSetting } from "../types";
@@ -32,6 +33,7 @@ interface BalanceViewProps {
   onDelete: (record: AppRecord) => void;
   onSaveSetting: (settingId: string, value: SettingValue) => Promise<boolean>;
   onEditSetting: (setting: SpecSetting) => void;
+  micSlot?: JSX.Element;
 }
 
 export function BalanceView({
@@ -44,6 +46,7 @@ export function BalanceView({
   onDelete,
   onSaveSetting,
   onEditSetting,
+  micSlot,
 }: BalanceViewProps) {
   const strings = getStrings(spec.lang);
   const balanceBlock = spec.balance!;
@@ -241,6 +244,7 @@ export function BalanceView({
             >
               <span>{balanceBlock.got}</span>
             </button>
+            {micSlot}
           </div>
         </div>
 
@@ -379,6 +383,7 @@ export function BalanceView({
           >
             <span>{balanceBlock.got}</span>
           </button>
+          {micSlot}
         </div>
       </div>
 

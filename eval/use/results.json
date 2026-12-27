@@ -1,0 +1,754 @@
+{
+  "total": 30,
+  "passed": 30,
+  "medianMs": 301,
+  "spendInr": {
+    "tts": 0,
+    "stt": 0.4616,
+    "chat": 0.4214,
+    "total": 0.883
+  },
+  "rows": [
+    {
+      "id": "u01",
+      "lang": "hi-IN",
+      "category": "add_amount_name",
+      "appKey": "balance_hi",
+      "kind": "balance",
+      "pass": true,
+      "reason": "ok",
+      "expectedDo": "add",
+      "gotDo": "add",
+      "sttMs": 238,
+      "chatMs": 265,
+      "totalMs": 503,
+      "costInr": 0.026913,
+      "attempts": 1,
+      "transcript": "रमेश ने ₹500 लिए।",
+      "action": {
+        "do": "add",
+        "entries": [
+          {
+            "values": {
+              "customer": "रमेश",
+              "amount": 500
+            },
+            "direction": "gave"
+          }
+        ]
+      }
+    },
+    {
+      "id": "u02",
+      "lang": "hi-IN",
+      "category": "add_counter",
+      "appKey": "counter.hi",
+      "kind": "counter",
+      "pass": true,
+      "reason": "ok",
+      "expectedDo": "add",
+      "gotDo": "add",
+      "sttMs": 102,
+      "chatMs": 163,
+      "totalMs": 265,
+      "costInr": 0.0196,
+      "attempts": 1,
+      "transcript": "2 चाय जोड़ो।",
+      "action": {
+        "do": "add",
+        "entries": [
+          {
+            "values": {},
+            "item": "chai",
+            "times": 2
+          }
+        ]
+      }
+    },
+    {
+      "id": "u03",
+      "lang": "hi-IN",
+      "category": "add_calculator",
+      "appKey": "calculator-ironing.hi",
+      "kind": "calculator",
+      "pass": true,
+      "reason": "ok",
+      "expectedDo": "add",
+      "gotDo": "add",
+      "sttMs": 161,
+      "chatMs": 221,
+      "totalMs": 382,
+      "costInr": 0.032115,
+      "attempts": 1,
+      "transcript": "2 shirt और 1 saree का bill बनाओ।",
+      "action": {
+        "do": "add",
+        "entries": [
+          {
+            "values": {},
+            "item": "shirt",
+            "times": 2
+          },
+          {
+            "values": {},
+            "item": "saree",
+            "times": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "u04",
+      "lang": "hi-IN",
+      "category": "fix_amount",
+      "appKey": "balance_hi",
+      "kind": "balance",
+      "pass": true,
+      "reason": "ok",
+      "expectedDo": "fix",
+      "gotDo": "fix",
+      "sttMs": 111,
+      "chatMs": 275,
+      "totalMs": 386,
+      "costInr": 0.028012,
+      "attempts": 1,
+      "transcript": "नहीं, ₹600।",
+      "action": {
+        "do": "fix",
+        "values": {
+          "amount": 600
+        },
+        "direction": "gave",
+        "item": "सामान"
+      }
+    },
+    {
+      "id": "u05",
+      "lang": "hi-IN",
+      "category": "ask_total",
+      "appKey": "list.hi",
+      "kind": "list",
+      "pass": true,
+      "reason": "ok",
+      "expectedDo": "ask",
+      "gotDo": "ask",
+      "sttMs": 134,
+      "chatMs": 193,
+      "totalMs": 327,
+      "costInr": 0.029187,
+      "attempts": 1,
+      "transcript": "आज की कुल कमाई कितनी हुई?",
+      "action": {
+        "do": "ask",
+        "lookup": {
+          "what": "total",
+          "ref": "आज की कमाई",
+          "period": "today"
+        }
+      }
+    },
+    {
+      "id": "u06",
+      "lang": "en-IN",
+      "category": "add_amount_name",
+      "appKey": "list-flatmates.en",
+      "kind": "list",
+      "pass": true,
+      "reason": "ok",
+      "expectedDo": "add",
+      "gotDo": "add",
+      "sttMs": 134,
+      "chatMs": 413,
+      "totalMs": 547,
+      "costInr": 0.050352,
+      "attempts": 2,
+      "transcript": "Asha paid four hundred and fifty rupees for vegetables.",
+      "action": {
+        "do": "add",
+        "entries": [
+          {
+            "values": {
+              "who": "Asha",
+              "amount": 450,
+              "item": "vegetables"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "u07",
+      "lang": "en-IN",
+      "category": "ask_group",
+      "appKey": "list-flatmates.en",
+      "kind": "list",
+      "pass": true,
+      "reason": "ok",
+      "expectedDo": "ask",
+      "gotDo": "ask",
+      "sttMs": 236,
+      "chatMs": 127,
+      "totalMs": 363,
+      "costInr": 0.026468,
+      "attempts": 1,
+      "transcript": "How much does Asha get back?",
+      "action": {
+        "do": "ask",
+        "lookup": {
+          "what": "person",
+          "name": "Asha"
+        }
+      }
+    },
+    {
+      "id": "u08",
+      "lang": "en-IN",
+      "category": "ask_turn",
+      "appKey": "turns-kitchen.en",
+      "kind": "turns",
+      "pass": true,
+      "reason": "ok",
+      "expectedDo": "ask",
+      "gotDo": "ask",
+      "sttMs": 121,
+      "chatMs": 129,
+      "totalMs": 250,
+      "costInr": 0.02122,
+      "attempts": 1,
+      "transcript": "Whose turn is it today?",
+      "action": {
+        "do": "ask",
+        "lookup": {
+          "what": "turn"
+        }
+      }
+    },
+    {
+      "id": "u09",
+      "lang": "en-IN",
+      "category": "done_cycle",
+      "appKey": "cycle-plants.en",
+      "kind": "cycle",
+      "pass": true,
+      "reason": "ok",
+      "expectedDo": "done",
+      "gotDo": "done",
+      "sttMs": 101,
+      "chatMs": 119,
+      "totalMs": 220,
+      "costInr": 0.023092,
+      "attempts": 1,
+      "transcript": "I watered Tulsi.",
+      "action": {
+        "do": "done",
+        "name": "Tulsi"
+      }
+    },
+    {
+      "id": "u10",
+      "lang": "en-IN",
+      "category": "add_formula",
+      "appKey": "formula-split.en",
+      "kind": "formula",
+      "pass": true,
+      "reason": "ok",
+      "expectedDo": "add",
+      "gotDo": "add",
+      "sttMs": 292,
+      "chatMs": 252,
+      "totalMs": 544,
+      "costInr": 0.048277,
+      "attempts": 2,
+      "transcript": "Split a one thousand two hundred rupees bill.",
+      "action": {
+        "do": "add",
+        "entries": [
+          {
+            "values": {
+              "bill": 1200
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "u11",
+      "lang": "ta-IN",
+      "category": "add_amount_name",
+      "appKey": "balance.ta",
+      "kind": "balance",
+      "pass": true,
+      "reason": "ok",
+      "expectedDo": "add",
+      "gotDo": "add",
+      "sttMs": 122,
+      "chatMs": 147,
+      "totalMs": 269,
+      "costInr": 0.031622,
+      "attempts": 1,
+      "transcript": "Karthik ₹250 கொடுத்தார்.",
+      "action": {
+        "do": "add",
+        "entries": [
+          {
+            "values": {
+              "customer": "கார்த்திக்",
+              "amount": 250
+            },
+            "direction": "got"
+          }
+        ]
+      }
+    },
+    {
+      "id": "u12",
+      "lang": "ta-IN",
+      "category": "ask_person",
+      "appKey": "balance.ta",
+      "kind": "balance",
+      "pass": true,
+      "reason": "ok",
+      "expectedDo": "ask",
+      "gotDo": "ask",
+      "sttMs": 125,
+      "chatMs": 126,
+      "totalMs": 251,
+      "costInr": 0.024833,
+      "attempts": 1,
+      "transcript": "Karthik எவ்வளவு பாக்கி?",
+      "action": {
+        "do": "ask",
+        "lookup": {
+          "what": "person",
+          "name": "கார்த்திக்"
+        }
+      }
+    },
+    {
+      "id": "u13",
+      "lang": "ta-IN",
+      "category": "confirm_yes",
+      "appKey": "balance.ta",
+      "kind": "balance",
+      "pass": true,
+      "reason": "ok",
+      "expectedDo": "yes",
+      "gotDo": "yes",
+      "sttMs": 102,
+      "chatMs": 110,
+      "totalMs": 212,
+      "costInr": 0.025767,
+      "attempts": 1,
+      "transcript": "ஆம், Sami.",
+      "action": {
+        "do": "yes"
+      }
+    },
+    {
+      "id": "u14",
+      "lang": "ta-IN",
+      "category": "undo",
+      "appKey": "balance.ta",
+      "kind": "balance",
+      "pass": true,
+      "reason": "ok",
+      "expectedDo": "undo",
+      "gotDo": "undo",
+      "sttMs": 101,
+      "chatMs": 108,
+      "totalMs": 209,
+      "costInr": 0.024503,
+      "attempts": 1,
+      "transcript": "கடைசி பதிவை திரும்ப எடு.",
+      "action": {
+        "do": "undo"
+      }
+    },
+    {
+      "id": "u15",
+      "lang": "ta-IN",
+      "category": "fix_amount",
+      "appKey": "balance.ta",
+      "kind": "balance",
+      "pass": true,
+      "reason": "ok",
+      "expectedDo": "fix",
+      "gotDo": "fix",
+      "sttMs": 135,
+      "chatMs": 116,
+      "totalMs": 251,
+      "costInr": 0.029373,
+      "attempts": 1,
+      "transcript": "இல்லை, ₹400.",
+      "action": {
+        "do": "fix",
+        "values": {
+          "amount": 400
+        },
+        "direction": "gave"
+      }
+    },
+    {
+      "id": "u16",
+      "lang": "te-IN",
+      "category": "add_job",
+      "appKey": "jobs.te",
+      "kind": "jobs",
+      "pass": true,
+      "reason": "ok",
+      "expectedDo": "add",
+      "gotDo": "add",
+      "sttMs": 173,
+      "chatMs": 335,
+      "totalMs": 508,
+      "costInr": 0.058117,
+      "attempts": 2,
+      "transcript": "పద్మ blouse కుట్టాలి. ₹350 బాకీ.",
+      "action": {
+        "do": "add",
+        "entries": [
+          {
+            "values": {
+              "customer": "పద్మ",
+              "cloth": "blouse",
+              "balance_due": 350
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "u17",
+      "lang": "te-IN",
+      "category": "done_job",
+      "appKey": "jobs.te",
+      "kind": "jobs",
+      "pass": true,
+      "reason": "ok",
+      "expectedDo": "done",
+      "gotDo": "done",
+      "sttMs": 120,
+      "chatMs": 123,
+      "totalMs": 243,
+      "costInr": 0.029572,
+      "attempts": 1,
+      "transcript": "రాము order కుట్టడం అయింది.",
+      "action": {
+        "do": "done",
+        "name": "రాము"
+      }
+    },
+    {
+      "id": "u18",
+      "lang": "te-IN",
+      "category": "ask_due",
+      "appKey": "jobs.te",
+      "kind": "jobs",
+      "pass": true,
+      "reason": "ok",
+      "expectedDo": "ask",
+      "gotDo": "ask",
+      "sttMs": 184,
+      "chatMs": 113,
+      "totalMs": 297,
+      "costInr": 0.030903,
+      "attempts": 1,
+      "transcript": "ఈరోజు ఏ order-లు ఇవ్వాలి?",
+      "action": {
+        "do": "ask",
+        "lookup": {
+          "what": "due"
+        }
+      }
+    },
+    {
+      "id": "u19",
+      "lang": "te-IN",
+      "category": "ask_total",
+      "appKey": "jobs.te",
+      "kind": "jobs",
+      "pass": true,
+      "reason": "ok",
+      "expectedDo": "ask",
+      "gotDo": "ask",
+      "sttMs": 115,
+      "chatMs": 120,
+      "totalMs": 235,
+      "costInr": 0.031737,
+      "attempts": 1,
+      "transcript": "మొత్తం రావాల్సిన బాకీ ఎంత?",
+      "action": {
+        "do": "ask",
+        "lookup": {
+          "what": "total",
+          "ref": "రావాల్సిన బాకీ"
+        }
+      }
+    },
+    {
+      "id": "u20",
+      "lang": "te-IN",
+      "category": "undo",
+      "appKey": "jobs.te",
+      "kind": "jobs",
+      "pass": true,
+      "reason": "ok",
+      "expectedDo": "undo",
+      "gotDo": "undo",
+      "sttMs": 116,
+      "chatMs": 101,
+      "totalMs": 217,
+      "costInr": 0.032633,
+      "attempts": 1,
+      "transcript": "చివరిది వెనక్కి తీసుకో.",
+      "action": {
+        "do": "undo"
+      }
+    },
+    {
+      "id": "u21",
+      "lang": "kn-IN",
+      "category": "add_calculator",
+      "appKey": "calculator.kn",
+      "kind": "calculator",
+      "pass": true,
+      "reason": "ok",
+      "expectedDo": "add",
+      "gotDo": "add",
+      "sttMs": 95,
+      "chatMs": 121,
+      "totalMs": 216,
+      "costInr": 0.024855,
+      "attempts": 1,
+      "transcript": "2 meter ಮಲ್ಲಿಗೆ.",
+      "action": {
+        "do": "add",
+        "entries": [
+          {
+            "values": {},
+            "item": "mallige",
+            "times": 2
+          }
+        ]
+      }
+    },
+    {
+      "id": "u22",
+      "lang": "kn-IN",
+      "category": "ask_total",
+      "appKey": "calculator.kn",
+      "kind": "calculator",
+      "pass": true,
+      "reason": "ok",
+      "expectedDo": "ask",
+      "gotDo": "ask",
+      "sttMs": 102,
+      "chatMs": 129,
+      "totalMs": 231,
+      "costInr": 0.025872,
+      "attempts": 1,
+      "transcript": "ಇಂದಿನ ಒಟ್ಟು ಮಾರಾಟ ಎಷ್ಟು?",
+      "action": {
+        "do": "ask",
+        "lookup": {
+          "what": "total",
+          "ref": "ಇಂದಿನ ಮಾರಾಟ",
+          "period": "today"
+        }
+      }
+    },
+    {
+      "id": "u23",
+      "lang": "kn-IN",
+      "category": "fix_quantity",
+      "appKey": "calculator.kn",
+      "kind": "calculator",
+      "pass": true,
+      "reason": "ok",
+      "expectedDo": "fix",
+      "gotDo": "fix",
+      "sttMs": 121,
+      "chatMs": 333,
+      "totalMs": 454,
+      "costInr": 0.02385,
+      "attempts": 1,
+      "transcript": "ಇಲ್ಲ, 3 meter.",
+      "action": {
+        "do": "fix",
+        "values": {},
+        "item": "sevanthige",
+        "times": 3
+      }
+    },
+    {
+      "id": "u24",
+      "lang": "kn-IN",
+      "category": "confirm_no",
+      "appKey": "calculator.kn",
+      "kind": "calculator",
+      "pass": true,
+      "reason": "ok",
+      "expectedDo": "no",
+      "gotDo": "no",
+      "sttMs": 102,
+      "chatMs": 123,
+      "totalMs": 225,
+      "costInr": 0.025273,
+      "attempts": 1,
+      "transcript": "ಬೇಡ, ರದ್ದು ಮಾಡು.",
+      "action": {
+        "do": "no"
+      }
+    },
+    {
+      "id": "u25",
+      "lang": "kn-IN",
+      "category": "undo",
+      "appKey": "calculator.kn",
+      "kind": "calculator",
+      "pass": true,
+      "reason": "ok",
+      "expectedDo": "undo",
+      "gotDo": "undo",
+      "sttMs": 118,
+      "chatMs": 187,
+      "totalMs": 305,
+      "costInr": 0.026082,
+      "attempts": 1,
+      "transcript": "ಕೊನೆಯ bill ಹಿಂದಕ್ಕೆ ತಗೋ.",
+      "action": {
+        "do": "undo"
+      }
+    },
+    {
+      "id": "u26",
+      "lang": "bn-IN",
+      "category": "add_amount_name",
+      "appKey": "balance_bn",
+      "kind": "balance",
+      "pass": true,
+      "reason": "ok",
+      "expectedDo": "add",
+      "gotDo": "add",
+      "sttMs": 111,
+      "chatMs": 312,
+      "totalMs": 423,
+      "costInr": 0.026793,
+      "attempts": 1,
+      "transcript": "রমেশ ₹500 বাকি নিয়েছে।",
+      "action": {
+        "do": "add",
+        "entries": [
+          {
+            "values": {
+              "customer": "রমেশ",
+              "amount": 500
+            },
+            "direction": "gave"
+          }
+        ]
+      }
+    },
+    {
+      "id": "u27",
+      "lang": "bn-IN",
+      "category": "ask_person",
+      "appKey": "balance_bn",
+      "kind": "balance",
+      "pass": true,
+      "reason": "ok",
+      "expectedDo": "ask",
+      "gotDo": "ask",
+      "sttMs": 98,
+      "chatMs": 461,
+      "totalMs": 559,
+      "costInr": 0.025142,
+      "attempts": 1,
+      "transcript": "রমেশের কত টাকা বাকি আছে?",
+      "action": {
+        "do": "ask",
+        "lookup": {
+          "what": "person",
+          "name": "রমেশ"
+        },
+        "uncertainName": {
+          "candidate": "রমেশ",
+          "spoken": "রমেশের"
+        }
+      }
+    },
+    {
+      "id": "u28",
+      "lang": "bn-IN",
+      "category": "fix_name",
+      "appKey": "balance_bn",
+      "kind": "balance",
+      "pass": true,
+      "reason": "ok",
+      "expectedDo": "fix",
+      "gotDo": "fix",
+      "sttMs": 93,
+      "chatMs": 278,
+      "totalMs": 371,
+      "costInr": 0.029747,
+      "attempts": 1,
+      "transcript": "Ramesh, Naz, Suresh.",
+      "action": {
+        "do": "fix",
+        "values": {
+          "customer": "সুরেশ"
+        },
+        "item": "customer"
+      }
+    },
+    {
+      "id": "u29",
+      "lang": "bn-IN",
+      "category": "ask_since",
+      "appKey": "baby_bn",
+      "kind": "list",
+      "pass": true,
+      "reason": "ok",
+      "expectedDo": "ask",
+      "gotDo": "ask",
+      "sttMs": 113,
+      "chatMs": 200,
+      "totalMs": 313,
+      "costInr": 0.02726,
+      "attempts": 1,
+      "transcript": "শেষ খাওয়ানো কতক্ষণ আগে হয়েছিল?",
+      "action": {
+        "do": "ask",
+        "lookup": {
+          "what": "since"
+        }
+      }
+    },
+    {
+      "id": "u30",
+      "lang": "bn-IN",
+      "category": "timer_start",
+      "appKey": "timer_bn",
+      "kind": "timer",
+      "pass": true,
+      "reason": "ok",
+      "expectedDo": "add",
+      "gotDo": "add",
+      "sttMs": 108,
+      "chatMs": 234,
+      "totalMs": 342,
+      "costInr": 0.023853,
+      "attempts": 1,
+      "transcript": "5 minute-એ timer ચાલુ કરો.",
+      "action": {
+        "do": "add",
+        "entries": [
+          {
+            "values": {},
+            "item": "৫ মিনিট"
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -642,8 +642,65 @@ const blobUrlCache = new Map<string, string>();
 let activeAbort: AbortController | null = null;
 let activeBufferSource: AudioBufferSourceNode | null = null;
 
+export function stopLocalSpeech(): void {
+  if (typeof window !== "undefined" && "speechSynthesis" in window) {
+    try {
+      window.speechSynthesis.cancel();
+    } catch {
+      // Ignore
+    }
+  }
+}
+
+/**
+ * Speaks an answer using the device's own `speechSynthesis` ONLY when a voice
+ * exists for `lang`. Returns true if spoken, false if only shown.
+ * Records never leave the phone.
+ */
+export function speakLocallyIfAvailable(text: string, lang: string): boolean {
+  if (typeof window === "undefined" || !("speechSynthesis" in window)) {
+    return false;
+  }
+  const cleanText = text.trim();
+  if (!cleanText) return false;
+
+  try {
+    const synth = window.speechSynthesis;
+    const voices = synth.getVoices();
+    if (!voices || voices.length === 0) return false;
+
+    const targetLower = lang.toLowerCase();
+    const targetPrefix = targetLower.split("-")[0] ?? "";
+    const altPrefix = targetPrefix === "od" ? "or" : targetPrefix;
+
+    const exact = voices.find((v) => v.lang.toLowerCase() === targetLower);
+    const byPrefix = voices.find((v) => {
+      const vl = v.lang.toLowerCase();
+      return (
+        vl === targetPrefix ||
+        vl.startsWith(`${targetPrefix}-`) ||
+        vl.startsWith(`${targetPrefix}_`) ||
+        vl === altPrefix ||
+        vl.startsWith(`${altPrefix}-`)
+      );
+    });
+    const chosen = exact ?? byPrefix;
+    if (!chosen) return false;
+
+    synth.cancel();
+    const utt = new SpeechSynthesisUtterance(cleanText);
+    utt.voice = chosen;
+    utt.lang = chosen.lang;
+    synth.speak(utt);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function stopSpokenAudio(): void {
   stopTimerAlarm();
+  stopLocalSpeech();
   let stoppedActive = false;
 
   if (activeAbort) {

@@ -1,3 +1,4 @@
+import type { JSX } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { AppSpec } from "../../spec";
 import type { TimerPersistedState } from "../types";
@@ -28,6 +29,7 @@ interface TimerViewProps {
   spec: AppSpec;
   savedState?: TimerPersistedState;
   onPersistState: (next: TimerPersistedState) => void;
+  micSlot?: JSX.Element;
 }
 
 function makeDefaultTimerState(spec: AppSpec): TimerPersistedState {
@@ -50,6 +52,7 @@ export function TimerView({
   spec,
   savedState,
   onPersistState,
+  micSlot,
 }: TimerViewProps) {
   const strings = getStrings(spec.lang);
   const timerSpec = spec.timer!;
@@ -438,6 +441,7 @@ export function TimerView({
             )}
             <span>{primaryLabel}</span>
           </button>
+          {micSlot}
         </div>
       </div>
     </>
