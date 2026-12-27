@@ -1,11 +1,28 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { AppSpec } from "../../spec";
 import type { TimerPersistedState } from "../types";
-import { playTimerAlarm, stopTimerAlarm, unlockAudio, vibrate } from "../audio";
+import {
+  playRepeatChime,
+  playTimerAlarm,
+  stopTimerAlarm,
+  unlockAudio,
+  vibrate,
+} from "../audio";
 import { formatClock } from "../format";
 import { AppIcon, UiIcon } from "../icons";
 import { getStrings } from "../strings";
 import { computeTimerDisplay } from "../totals";
+
+interface WakeLockSentinelLike {
+  released?: boolean;
+  release: () => Promise<void>;
+}
+
+interface NavigatorWithWakeLock {
+  wakeLock?: {
+    request: (type: "screen") => Promise<WakeLockSentinelLike>;
+  };
+}
 
 interface TimerViewProps {
   spec: AppSpec;
@@ -36,13 +53,19 @@ export function TimerView({
 }: TimerViewProps) {
   const strings = getStrings(spec.lang);
   const timerSpec = spec.timer!;
+  const isRepeat = timerSpec.mode === "repeat";
+  const isCountdown = timerSpec.mode === "down" || isRepeat;
+
   const [state, setState] = useState<TimerPersistedState>(() =>
     savedState && savedState.mode === timerSpec.mode
       ? savedState
       : makeDefaultTimerState(spec),
   );
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [ringFlash, setRingFlash] = useState(false);
   const alarmTriggeredRef = useRef(false);
+  const ringFlashTimerRef = useRef<number | null>(null);
+  const wakeLockRef = useRef<WakeLockSentinelLike | null>(null);
 
   // Sync if savedState loads asynchronously from IndexedDB
   useEffect(() => {
@@ -56,6 +79,55 @@ export function TimerView({
     onPersistState(next);
   };
 
+  // Screen Wake Lock while timer is running (released when paused/stopped/unmounted)
+  useEffect(() => {
+    const nav =
+      typeof navigator !== "undefined"
+        ? (navigator as unknown as NavigatorWithWakeLock)
+        : null;
+
+    const releaseLock = () => {
+      const current = wakeLockRef.current;
+      wakeLockRef.current = null;
+      if (current && !current.released) {
+        void current.release().catch(() => {});
+      }
+    };
+
+    if (state.status !== "running" || !nav?.wakeLock) {
+      releaseLock();
+      return;
+    }
+
+    let cancelled = false;
+    const acquireLock = async () => {
+      if (cancelled || document.visibilityState !== "visible") return;
+      try {
+        const sentinel = await nav.wakeLock!.request("screen");
+        if (cancelled) {
+          void sentinel.release().catch(() => {});
+        } else {
+          wakeLockRef.current = sentinel;
+        }
+      } catch {
+        // Wake Lock not permitted or low battery; timer continues normally
+      }
+    };
+
+    void acquireLock();
+    const onVisible = () => {
+      if (document.visibilityState === "visible") {
+        void acquireLock();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      cancelled = true;
+      document.removeEventListener("visibilitychange", onVisible);
+      releaseLock();
+    };
+  }, [state.status]);
+
   // Accurate tick via wall-clock timestamps & visibilitychange after sleep
   useEffect(() => {
     if (state.status !== "running") return;
@@ -63,6 +135,7 @@ export function TimerView({
     const tick = () => {
       const currentNow = Date.now();
       setNowMs(currentNow);
+
       if (
         state.mode === "down" &&
         state.endAtMs !== null &&
@@ -77,6 +150,32 @@ export function TimerView({
           status: "finished",
           endAtMs: null,
           pausedRemainingMs: 0,
+        });
+        return;
+      }
+
+      if (
+        state.mode === "repeat" &&
+        state.endAtMs !== null &&
+        state.durationMs > 0 &&
+        currentNow >= state.endAtMs
+      ) {
+        playRepeatChime();
+        setRingFlash(true);
+        if (ringFlashTimerRef.current !== null) {
+          window.clearTimeout(ringFlashTimerRef.current);
+        }
+        ringFlashTimerRef.current = window.setTimeout(() => {
+          setRingFlash(false);
+        }, 3600);
+
+        let nextEnd = state.endAtMs + state.durationMs;
+        while (nextEnd <= currentNow) {
+          nextEnd += state.durationMs;
+        }
+        updateState({
+          ...state,
+          endAtMs: nextEnd,
         });
       }
     };
@@ -94,14 +193,19 @@ export function TimerView({
   }, [state]);
 
   useEffect(() => {
-    return () => stopTimerAlarm();
+    return () => {
+      stopTimerAlarm();
+      if (ringFlashTimerRef.current !== null) {
+        window.clearTimeout(ringFlashTimerRef.current);
+      }
+    };
   }, []);
 
   const { displayMs, isFinished } = computeTimerDisplay(state, nowMs);
-  const displaySeconds =
-    state.mode === "down"
-      ? Math.ceil(displayMs / 1000)
-      : Math.floor(displayMs / 1000);
+  const finishedNow = state.mode === "down" && isFinished;
+  const displaySeconds = isCountdown
+    ? Math.ceil(displayMs / 1000)
+    : Math.floor(displayMs / 1000);
 
   const selectPreset = (index: number) => {
     const preset = timerSpec.presets[index];
@@ -109,6 +213,7 @@ export function TimerView({
     unlockAudio();
     stopTimerAlarm();
     alarmTriggeredRef.current = false;
+    setRingFlash(false);
     vibrate(15);
     const now = Date.now();
     setNowMs(now);
@@ -119,7 +224,7 @@ export function TimerView({
       presetIndex: index,
       presetLabel: preset.label,
       durationMs,
-      endAtMs: timerSpec.mode === "down" ? now + durationMs : null,
+      endAtMs: isCountdown ? now + durationMs : null,
       pausedRemainingMs: null,
       startedAtMs: timerSpec.mode === "up" ? now : null,
       accumulatedMs: 0,
@@ -132,7 +237,7 @@ export function TimerView({
     const now = Date.now();
     setNowMs(now);
 
-    if (isFinished) {
+    if (finishedNow) {
       stopTimerAlarm();
       alarmTriggeredRef.current = false;
       updateState({
@@ -146,6 +251,17 @@ export function TimerView({
 
     if (state.status === "running") {
       stopTimerAlarm();
+      setRingFlash(false);
+      if (isRepeat) {
+        // Repeat timer has a big Stop button that stops and resets cleanly
+        updateState({
+          ...state,
+          status: "idle",
+          endAtMs: null,
+          pausedRemainingMs: null,
+        });
+        return;
+      }
       if (state.mode === "down") {
         const remaining =
           state.endAtMs !== null ? Math.max(0, state.endAtMs - now) : 0;
@@ -171,7 +287,8 @@ export function TimerView({
 
     // Idle or paused -> start / resume
     alarmTriggeredRef.current = false;
-    if (state.mode === "down") {
+    setRingFlash(false);
+    if (isCountdown) {
       const ms =
         state.status === "paused" && state.pausedRemainingMs !== null
           ? state.pausedRemainingMs
@@ -197,6 +314,7 @@ export function TimerView({
   const handleReset = () => {
     stopTimerAlarm();
     alarmTriggeredRef.current = false;
+    setRingFlash(false);
     vibrate(12);
     updateState({
       ...state,
@@ -208,27 +326,34 @@ export function TimerView({
     });
   };
 
-  const statusText = isFinished
+  const statusText = finishedNow
     ? strings.finished
-    : state.status === "running"
-      ? strings.running
-      : state.status === "paused"
-        ? strings.paused
-        : strings.ready;
+    : ringFlash
+      ? strings.ringing
+      : state.status === "running"
+        ? strings.running
+        : state.status === "paused"
+          ? strings.paused
+          : strings.ready;
 
-  const primaryLabel = isFinished
+  const primaryLabel = finishedNow
     ? strings.stop
     : state.status === "running"
-      ? strings.pause
+      ? isRepeat
+        ? strings.stopTimer
+        : strings.pause
       : state.status === "paused"
         ? strings.resume
         : spec.action.label || strings.start;
 
-  const showReset = state.status === "running" || state.status === "paused";
+  const showReset =
+    !isRepeat && (state.status === "running" || state.status === "paused");
 
   return (
     <>
-      <header class={`wu-hero ${isFinished ? "wu-hero--finished" : ""}`}>
+      <header
+        class={`wu-hero ${finishedNow || ringFlash ? "wu-hero--finished" : ""}`}
+      >
         <div class="wu-topbar">
           <span class="wu-app-icon">
             <AppIcon name={spec.icon} size={24} />
@@ -236,7 +361,15 @@ export function TimerView({
           <h1 class="wu-app-name">{spec.name}</h1>
         </div>
 
-        <div class="wu-timer-clock">{formatClock(displaySeconds)}</div>
+        {isRepeat && (
+          <div class="wu-hero-label" style={{ marginTop: "10px" }}>
+            {strings.nextRingIn}
+          </div>
+        )}
+
+        <div class="wu-timer-clock" style={isRepeat ? { marginTop: "2px" } : undefined}>
+          {formatClock(displaySeconds)}
+        </div>
 
         <div class="wu-timer-status-row">
           <span class="wu-hero-tag">{statusText}</span>
@@ -264,7 +397,9 @@ export function TimerView({
           </div>
         )}
 
-        <p class="wu-timer-note">{strings.timerOpenNote}</p>
+        <p class="wu-timer-note">
+          {isRepeat ? strings.repeatTimerNote : strings.timerOpenNote}
+        </p>
       </main>
 
       <div class="wu-dock">
@@ -282,7 +417,7 @@ export function TimerView({
           <button
             type="button"
             class={`wu-main-btn ${
-              isFinished
+              finishedNow || (isRepeat && state.status === "running")
                 ? "wu-main-btn--danger"
                 : state.status === "running"
                   ? "wu-main-btn--secondary"
@@ -290,10 +425,14 @@ export function TimerView({
             }`}
             onClick={handlePrimaryToggle}
           >
-            {isFinished ? (
+            {finishedNow ? (
               <UiIcon name="check" size={24} />
             ) : state.status === "running" ? (
-              <UiIcon name="pause" size={24} />
+              isRepeat ? (
+                <UiIcon name="close" size={24} />
+              ) : (
+                <UiIcon name="pause" size={24} />
+              )
             ) : (
               <UiIcon name="play" size={24} />
             )}

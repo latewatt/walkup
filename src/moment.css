@@ -193,6 +193,34 @@
   overflow-wrap: anywhere;
 }
 
+.wm-offer-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  min-height: 60px;
+  margin-top: 4px;
+  padding: 14px 18px;
+  border: none;
+  border-radius: 16px;
+  background: var(--wm-accent);
+  color: #ffffff;
+  font: inherit;
+  font-size: 19px;
+  font-weight: 800;
+  line-height: 1.35;
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: transform 100ms var(--wm-ease), filter 100ms var(--wm-ease);
+}
+
+.wm-offer-btn:active {
+  transform: scale(0.98);
+  filter: brightness(0.94);
+}
+
 /* ==================== THE BIG MIC BUTTON ==================== */
 
 .wm-mic-block {
@@ -594,6 +622,113 @@
   animation: wm-piece-in 320ms cubic-bezier(0.22, 1, 0.36, 1) 420ms both;
 }
 
+/* Settling from DraftPreview into final AppView without a jump */
+.wm-reveal-wrap--settle .wu-hero,
+.wm-reveal-wrap--settle .wu-body,
+.wm-reveal-wrap--settle .wu-counter-stage,
+.wm-reveal-wrap--settle .wu-dock,
+.wm-reveal-wrap--settle .wu-counter-pad {
+  animation: wm-simple-fade 220ms ease-out 0ms both;
+}
+
+/* ==================== DRAFT ASSEMBLY PREVIEW ==================== */
+
+.wm-draft-utility {
+  justify-content: center;
+}
+
+.wm-draft-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: #ffffff;
+  border: 1.5px solid #e2dfd7;
+  font-size: 15px;
+  font-weight: 700;
+  color: #3d3a34;
+}
+
+.wm-spinner--tiny {
+  width: 18px;
+  height: 18px;
+  border-width: 2.5px;
+  border-color: rgba(21, 20, 18, 0.16);
+  border-top-color: var(--app-primary, #a63a14);
+}
+
+.wm-draft-shell {
+  min-height: 0;
+  flex: 1;
+  pointer-events: none;
+}
+
+.wm-draft-hero {
+  animation: wm-simple-fade 240ms ease-out both;
+}
+
+.wm-draft-step {
+  animation: wm-piece-in 300ms cubic-bezier(0.22, 1, 0.36, 1) calc(var(--step, 0) * 75ms) both;
+}
+
+.wm-draft-number-bar {
+  width: 140px;
+  height: 36px;
+  margin-top: 6px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.24);
+}
+
+.wm-draft-pieces {
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.wm-draft-piece {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 60px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: #ffffff;
+  border: 1.5px solid #e2dfd7;
+}
+
+.wm-draft-piece-label {
+  font-size: 18px;
+  font-weight: 700;
+  color: #151412;
+  overflow-wrap: anywhere;
+}
+
+.wm-draft-piece-tag {
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--app-primary-tint, #fcf0eb);
+  color: var(--app-primary-dark, #7d2a0d);
+  font-size: 15px;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.wm-draft-piece-bar {
+  width: 72px;
+  height: 14px;
+  border-radius: 999px;
+  background: #edeae3;
+  flex-shrink: 0;
+}
+
+.wm-draft-btn {
+  opacity: 0.72;
+}
+
 /* ==================== SHARE / QR SHEET ==================== */
 
 .wm-modal-backdrop {
@@ -901,6 +1036,15 @@
   }
 }
 
+@keyframes wm-simple-fade {
+  0% {
+    opacity: 0.2;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
 @keyframes wm-spin {
   to {
     transform: rotate(360deg);
@@ -922,5 +1066,15 @@
   .wm-reveal-wrap .wu-counter-pad {
     animation-duration: 0.001ms !important;
     animation-delay: 0ms !important;
+  }
+
+  .wm-draft-hero,
+  .wm-draft-step,
+  .wm-reveal-wrap--settle .wu-hero,
+  .wm-reveal-wrap--settle .wu-body,
+  .wm-reveal-wrap--settle .wu-counter-stage,
+  .wm-reveal-wrap--settle .wu-dock,
+  .wm-reveal-wrap--settle .wu-counter-pad {
+    animation: wm-simple-fade 160ms ease-out 0ms both !important;
   }
 }

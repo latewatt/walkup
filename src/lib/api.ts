@@ -26,25 +26,46 @@ export interface MakeReplyEvent {
 
 export type MakeResult =
   | ({ ok: true } & MakeReplyEvent)
-  | { ok: false; code: string; status?: number };
+  | {
+      ok: false;
+      code: string;
+      status?: number;
+      transcript?: string;
+      lang?: string | null;
+    };
 
 export interface MakeCallbacks {
   onHeard?: (transcript: string, lang: string | null) => void;
+  onDraft?: (app: AppSpec) => void;
 }
 
-async function consumeMakeResponse(
+export async function consumeMakeResponse(
   res: Response,
   callbacks?: MakeCallbacks,
 ): Promise<MakeResult> {
   if (!res.ok) {
     let code = "SERVER_ERROR";
+    let transcript: string | undefined;
+    let lang: string | null = null;
     try {
-      const json = (await res.json()) as { code?: string };
+      const json = (await res.json()) as {
+        code?: string;
+        transcript?: string;
+        lang?: string;
+      };
       if (typeof json.code === "string") code = json.code;
+      if (typeof json.transcript === "string") transcript = json.transcript;
+      if (typeof json.lang === "string") lang = json.lang;
     } catch {
       // Ignore non-JSON error body
     }
-    return { ok: false, code, status: res.status };
+    return {
+      ok: false,
+      code,
+      status: res.status,
+      ...(transcript !== undefined ? { transcript } : {}),
+      ...(lang !== null ? { lang } : {}),
+    };
   }
 
   if (!res.body) {
@@ -71,6 +92,11 @@ async function consumeMakeResponse(
         typeof parsed.transcript === "string" ? parsed.transcript : "";
       const lang = typeof parsed.lang === "string" ? parsed.lang : null;
       callbacks?.onHeard?.(transcript, lang);
+    } else if (parsed.type === "draft") {
+      const checked = parseSpec(parsed.app);
+      if (checked.ok) {
+        callbacks?.onDraft?.(checked.value);
+      }
     } else if (parsed.type === "reply") {
       const checked = parseReply(parsed.reply);
       if (!checked.ok) {
@@ -92,7 +118,15 @@ async function consumeMakeResponse(
     } else if (parsed.type === "error") {
       const code =
         typeof parsed.code === "string" ? parsed.code : "SERVER_ERROR";
-      finalResult = { ok: false, code };
+      const transcript =
+        typeof parsed.transcript === "string" ? parsed.transcript : undefined;
+      const lang = typeof parsed.lang === "string" ? parsed.lang : null;
+      finalResult = {
+        ok: false,
+        code,
+        ...(transcript !== undefined ? { transcript } : {}),
+        ...(lang !== null ? { lang } : {}),
+      };
     }
   };
 

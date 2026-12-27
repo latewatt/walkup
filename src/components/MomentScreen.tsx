@@ -11,8 +11,8 @@ import {
   type SayTokens,
 } from "../lib/api";
 import {
-  MIN_RECORD_MS,
   playSpokenAudio,
+  shouldRejectSilentClip,
   stopSpokenAudio,
   unlockAudioSession,
   VoiceRecorder,
@@ -26,6 +26,7 @@ import {
 } from "../lib/i18n";
 import { applyAppleTouchIconPng } from "../lib/appIconPng";
 import { saveCachedSpec } from "../lib/specCache";
+import { DraftPreview } from "./DraftPreview";
 import { MicButton, type MicVisualState } from "./MicButton";
 import { ShareSheet } from "./ShareSheet";
 
@@ -62,6 +63,12 @@ interface ReadyAppState {
   notice: string | null;
   noticeToken?: { token: string; lang: string };
   publicOrigin: string | null;
+  settledFromDraft: boolean;
+}
+
+interface CannotOfferState {
+  offer: string;
+  lang: string;
 }
 
 export function MomentScreen({
@@ -78,6 +85,8 @@ export function MomentScreen({
   const [statusMessage, setStatusMessage] = useState<string | null>(initialBanner);
   const [statusTone, setStatusTone] = useState<"info" | "warn">("info");
   const [statusToken, setStatusToken] = useState<{ token: string; lang: string } | null>(null);
+  const [cannotOffer, setCannotOffer] = useState<CannotOfferState | null>(null);
+  const [draftPreviewApp, setDraftPreviewApp] = useState<AppSpec | null>(null);
   const [typingOpen, setTypingOpen] = useState(false);
   const [typedText, setTypedText] = useState("");
   const [speaking, setSpeaking] = useState(false);
@@ -90,6 +99,7 @@ export function MomentScreen({
   const recorderRef = useRef<VoiceRecorder | null>(null);
   const exampleTimerRef = useRef<number | null>(null);
   const lastTranscriptRef = useRef<string>("");
+  const hadDraftRef = useRef<boolean>(false);
   const effectiveOriginRef = useRef<string | null>(publicOrigin);
   effectiveOriginRef.current = publicOrigin;
 
@@ -135,6 +145,10 @@ export function MomentScreen({
       noticeToken?: { token: string; lang: string },
       originOverride?: string | null,
     ) => {
+      const settledFromDraft = hadDraftRef.current;
+      hadDraftRef.current = false;
+      setDraftPreviewApp(null);
+      setCannotOffer(null);
       saveCachedSpec(id, spec);
       setUiLang(spec.lang);
       setQuestionState(null);
@@ -147,6 +161,7 @@ export function MomentScreen({
         notice,
         noticeToken,
         publicOrigin: originOverride ?? effectiveOriginRef.current,
+        settledFromDraft,
       });
       setPhase("ready");
       void applyAppleTouchIconPng(spec);
@@ -161,18 +176,50 @@ export function MomentScreen({
     (res: MakeResult, isFollowUp: boolean, fallbackTranscript: string) => {
       if (!res.ok) {
         stopSpokenAudio();
+        hadDraftRef.current = false;
+        setDraftPreviewApp(null);
+        setCannotOffer(null);
+        const errLang = res.lang ?? uiLang;
+        if (res.lang) setUiLang(res.lang);
+        // On HEARD_NOTHING / HEARD_LITTLE (and other errors), stay on the question step if answering one
         setPhase(isFollowUp && questionState ? "question" : "idle");
-        setStatusMessage(messageForErrorCode(res.code, uiLang));
+        setStatusMessage(
+          messageForErrorCode(res.code, errLang, res.transcript),
+        );
         setStatusTone("warn");
         setStatusToken(null);
         return;
       }
 
       const reply: Reply = res.reply;
-      const detectedLang = reply.app?.lang ?? uiLang;
+      const detectedLang = reply.app?.lang ?? res.sayTokens?.notice?.lang ?? uiLang;
       if (reply.app?.lang) setUiLang(reply.app.lang);
+      else if (res.sayTokens?.notice?.lang) setUiLang(res.sayTokens.notice.lang);
+
+      if (reply.outcome === "cannot") {
+        hadDraftRef.current = false;
+        setDraftPreviewApp(null);
+        setQuestionState(null);
+        setPhase("idle");
+        setHeardText("");
+        const msg = reply.notice || getMomentCopy(detectedLang).errGeneric;
+        setStatusMessage(msg);
+        setStatusTone("info");
+        const token = res.sayTokens?.notice ?? null;
+        setStatusToken(token);
+        setCannotOffer(
+          reply.offer ? { offer: reply.offer, lang: detectedLang } : null,
+        );
+        if (token) {
+          speakIfSigned(msg, token);
+        }
+        return;
+      }
 
       if (reply.outcome === "refuse" || reply.outcome === "unclear") {
+        hadDraftRef.current = false;
+        setDraftPreviewApp(null);
+        setCannotOffer(null);
         setQuestionState(null);
         setPhase("idle");
         setHeardText("");
@@ -197,6 +244,9 @@ export function MomentScreen({
 
         // Never more than one question: only ask on turn 1
         if (!isFollowUp && reply.question) {
+          hadDraftRef.current = false;
+          setDraftPreviewApp(null);
+          setCannotOffer(null);
           const qState: QuestionState = {
             question: reply.question,
             draftApp: reply.app,
@@ -234,11 +284,12 @@ export function MomentScreen({
 
   const submitClip = useCallback(
     async (clip: RecordedClip) => {
-      if (clip.durationSec * 1000 < MIN_RECORD_MS || clip.blob.size < 200) {
+      if (shouldRejectSilentClip(clip)) {
         setPhase(questionState ? "question" : "idle");
-        setStatusMessage(copy.tooShort);
+        setStatusMessage(copy.heardNothing);
         setStatusTone("warn");
         setStatusToken(null);
+        setCannotOffer(null);
         return;
       }
 
@@ -250,6 +301,9 @@ export function MomentScreen({
           }
         : null;
 
+      hadDraftRef.current = false;
+      setDraftPreviewApp(null);
+      setCannotOffer(null);
       setPhase("thinking");
       setStatusMessage(null);
       setStatusToken(null);
@@ -270,18 +324,25 @@ export function MomentScreen({
               }
             }
           },
+          onDraft: (app) => {
+            hadDraftRef.current = true;
+            setUiLang(app.lang);
+            setDraftPreviewApp(app);
+            setPhase("building");
+          },
         },
       );
 
       handleMakeResult(res, Boolean(previous), lastTranscriptRef.current);
     },
-    [copy.tooShort, handleMakeResult, questionState],
+    [copy.heardNothing, handleMakeResult, questionState],
   );
 
   const startRecording = useCallback(async () => {
     stopSpokenAudio();
     setStatusMessage(null);
     setStatusToken(null);
+    setCannotOffer(null);
     setCountdown(null);
     setLevel(0);
     setPhase("asking_permission");
@@ -333,14 +394,52 @@ export function MomentScreen({
     await submitClip(clip);
   }, [questionState, submitClip]);
 
+  const sendTextRequest = useCallback(
+    async (
+      rawText: string,
+      langHint: string | null,
+      previous: PreviousPayload | null,
+    ) => {
+      const text = rawText.trim();
+      if (!text) return;
+
+      if (!previous) {
+        lastTranscriptRef.current = text;
+      }
+
+      hadDraftRef.current = false;
+      setDraftPreviewApp(null);
+      setCannotOffer(null);
+      setTypingOpen(false);
+      setTypedText("");
+      setHeardText(text);
+      setStatusMessage(null);
+      setStatusToken(null);
+      setPhase("thinking");
+
+      const res = await makeFromText(text, langHint, previous, {
+        onHeard: (transcript, lang) => {
+          if (lang) setUiLang(lang);
+          if (transcript.trim()) setHeardText(transcript.trim());
+        },
+        onDraft: (app) => {
+          hadDraftRef.current = true;
+          setUiLang(app.lang);
+          setDraftPreviewApp(app);
+          setPhase("building");
+        },
+      });
+
+      handleMakeResult(res, Boolean(previous), text);
+    },
+    [handleMakeResult],
+  );
+
   const submitTyped = useCallback(
     async (ev?: JSX.TargetedEvent<HTMLFormElement>) => {
       ev?.preventDefault();
       unlockAudioSession();
       stopSpokenAudio();
-
-      const text = typedText.trim();
-      if (!text) return;
 
       const previous: PreviousPayload | null = questionState
         ? {
@@ -350,33 +449,23 @@ export function MomentScreen({
           }
         : null;
 
-      if (!previous) {
-        lastTranscriptRef.current = text;
-      }
-
-      setTypingOpen(false);
-      setTypedText("");
-      setHeardText(text);
-      setStatusMessage(null);
-      setStatusToken(null);
-      setPhase("thinking");
-
-      const res = await makeFromText(
-        text,
+      await sendTextRequest(
+        typedText,
         previous ? previous.app.lang : null,
         previous,
-        {
-          onHeard: (transcript, lang) => {
-            if (lang) setUiLang(lang);
-            if (transcript.trim()) setHeardText(transcript.trim());
-          },
-        },
       );
-
-      handleMakeResult(res, Boolean(previous), text);
     },
-    [handleMakeResult, questionState, typedText],
+    [questionState, sendTextRequest, typedText],
   );
+
+  const handleOfferClick = useCallback(() => {
+    if (!cannotOffer) return;
+    unlockAudioSession();
+    stopSpokenAudio();
+    const { offer, lang } = cannotOffer;
+    setQuestionState(null);
+    void sendTextRequest(offer, lang, null);
+  }, [cannotOffer, sendTextRequest]);
 
   const handleSkipQuestion = useCallback(() => {
     if (!questionState) return;
@@ -399,18 +488,21 @@ export function MomentScreen({
         window.clearTimeout(exampleTimerRef.current);
       }
 
+      hadDraftRef.current = true;
       setUiLang(example.spec.lang);
       setStatusMessage(null);
       setStatusToken(null);
+      setCannotOffer(null);
       setTypingOpen(false);
       setQuestionState(null);
       setHeardText(example.requestLine);
+      setDraftPreviewApp(example.spec);
       setPhase("building");
 
       const reduced =
         typeof window !== "undefined" &&
         window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-      const delayMs = reduced ? 60 : 520;
+      const delayMs = reduced ? 80 : 620;
 
       exampleTimerRef.current = window.setTimeout(() => {
         openBuiltApp(example.id, example.spec, null);
@@ -427,6 +519,9 @@ export function MomentScreen({
       window.clearTimeout(exampleTimerRef.current);
       exampleTimerRef.current = null;
     }
+    hadDraftRef.current = false;
+    setDraftPreviewApp(null);
+    setCannotOffer(null);
     setReadyApp(null);
     setQuestionState(null);
     setHeardText("");
@@ -437,6 +532,11 @@ export function MomentScreen({
     setShareOpen(false);
     setPhase("idle");
   }, []);
+
+  // ==================== BUILDING: DRAFT ASSEMBLY PREVIEW ====================
+  if (phase === "building" && draftPreviewApp) {
+    return <DraftPreview spec={draftPreviewApp} />;
+  }
 
   // ==================== READY: BUILT APP VIEW ====================
   if (phase === "ready" && readyApp) {
@@ -523,7 +623,14 @@ export function MomentScreen({
           </div>
         )}
 
-        <div key={revealKey} class="wm-reveal-wrap">
+        <div
+          key={revealKey}
+          class={
+            readyApp.settledFromDraft
+              ? "wm-reveal-wrap wm-reveal-wrap--settle"
+              : "wm-reveal-wrap"
+          }
+        >
           <AppView spec={readyApp.spec} appId={readyApp.id} />
         </div>
 
@@ -653,6 +760,17 @@ export function MomentScreen({
                 onClick={() => speakIfSigned(statusMessage, statusToken)}
               >
                 {speaking ? copy.speaking : copy.listenAgain}
+              </button>
+            )}
+            {cannotOffer && (
+              <button
+                type="button"
+                class="wm-offer-btn"
+                data-testid="cannot-offer-btn"
+                onClick={handleOfferClick}
+              >
+                <span>{cannotOffer.offer}</span>
+                <UiIcon name="chevronRight" size={22} />
               </button>
             )}
           </div>

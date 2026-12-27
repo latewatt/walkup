@@ -1,4 +1,5 @@
 import type { AppSpec } from "../spec";
+import { formatIndianNumber } from "./format";
 
 export type UiLang =
   | "en"
@@ -73,7 +74,47 @@ export type StringKey =
   | "total"
   | "call"
   | "noHistory"
-  | "optional";
+  | "optional"
+  | "keepThis"
+  | "saved"
+  | "todaysTurn"
+  | "comingUp"
+  | "next"
+  | "tapNameForTurn"
+  | "allCaughtUp"
+  | "cycleDueToday"
+  | "emptyCycle"
+  | "later"
+  | "goalReached"
+  | "left"
+  | "equalShare"
+  | "getsBack"
+  | "owesAmount"
+  | "theyOweMe"
+  | "iOweThem"
+  | "emptyBalanceIOwe"
+  | "nextRingIn"
+  | "ringing"
+  | "stopTimer"
+  | "repeatTimerNote"
+  | "noEntriesYet"
+  | "noUpcomingDate"
+  | "cannotCompute"
+  | "setValueFirst"
+  | "addName"
+  | "enterName"
+  | "needTwoNames"
+  | "duplicateName"
+  | "enterPositiveNumber"
+  | "fillMissing"
+  | "needed"
+  | "day"
+  | "days"
+  | "hourShort"
+  | "minShort"
+  | "people"
+  | "settings"
+  | "updated";
 
 export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
   en: {
@@ -110,7 +151,7 @@ export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
     reopenedJob: "Moved back to open",
     tappedUndo: "Undone",
     requiredField: "Please fill this in",
-    enterValidNumber: "Enter a valid amount",
+    enterValidNumber: "Enter a valid number",
     addPhoto: "Add photo",
     changePhoto: "Change photo",
     removePhoto: "Remove photo",
@@ -137,6 +178,46 @@ export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
     call: "Call",
     noHistory: "No entries yet.",
     optional: "Optional",
+    keepThis: "Keep this",
+    saved: "Saved",
+    todaysTurn: "Today's turn",
+    comingUp: "Coming up",
+    next: "Next",
+    tapNameForTurn: "Tap a name to set today's turn",
+    allCaughtUp: "Nothing due today. All caught up.",
+    cycleDueToday: "Due today",
+    emptyCycle: "Nothing added yet. Tap below to add your first item.",
+    later: "Later",
+    goalReached: "Goal reached",
+    left: "left",
+    equalShare: "Equal share",
+    getsBack: "Gets back",
+    owesAmount: "Owes",
+    theyOweMe: "They owe me",
+    iOweThem: "I owe them",
+    emptyBalanceIOwe: "No balances yet. Tap below to record what you owe.",
+    nextRingIn: "Next ring in",
+    ringing: "Ringing",
+    stopTimer: "Stop",
+    repeatTimerNote: "Cannot ring when the app is closed.",
+    noEntriesYet: "No entries yet",
+    noUpcomingDate: "No upcoming date",
+    cannotCompute: "Cannot divide by zero",
+    setValueFirst: "Set value above",
+    addName: "Add",
+    enterName: "Type a name",
+    needTwoNames: "Add at least 2 names",
+    duplicateName: "Already in the list",
+    enterPositiveNumber: "Enter a number above 0",
+    fillMissing: "Please enter",
+    needed: "Needed",
+    day: "day",
+    days: "days",
+    hourShort: "h",
+    minShort: "min",
+    people: "people",
+    settings: "Settings",
+    updated: "Updated",
   },
   hi: {
     save: "सेव करें",
@@ -172,7 +253,7 @@ export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
     reopenedJob: "फिर से चालू किया",
     tappedUndo: "वापस ले लिया",
     requiredField: "यह भरना ज़रूरी है",
-    enterValidNumber: "सही रकम लिखें",
+    enterValidNumber: "सही संख्या लिखें",
     addPhoto: "फ़ोटो जोड़ें",
     changePhoto: "फ़ोटो बदलें",
     removePhoto: "फ़ोटो हटाएं",
@@ -199,6 +280,46 @@ export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
     call: "फ़ोन करें",
     noHistory: "अभी कोई एंट्री नहीं है।",
     optional: "ज़रूरी नहीं",
+    keepThis: "इसे सहेजें",
+    saved: "सेव हो गया",
+    todaysTurn: "आज की बारी",
+    comingUp: "आगे की बारी",
+    next: "अगला",
+    tapNameForTurn: "आज की बारी बदलने के लिए नाम दबाएँ",
+    allCaughtUp: "आज कुछ बाकी नहीं है। सब पूरा है।",
+    cycleDueToday: "आज करना है",
+    emptyCycle: "अभी कुछ जोड़ा नहीं है। शुरू करने के लिए नीचे दबाएँ।",
+    later: "आगे के दिन",
+    goalReached: "लक्ष्य पूरा हुआ",
+    left: "बाकी",
+    equalShare: "बराबर हिस्सा",
+    getsBack: "वापस मिलेंगे",
+    owesAmount: "देने हैं",
+    theyOweMe: "उन्हें मुझे देने हैं",
+    iOweThem: "मुझे उन्हें देने हैं",
+    emptyBalanceIOwe: "अभी कोई हिसाब नहीं है। नीचे दबाकर लिखें क्या देना है।",
+    nextRingIn: "अगली घंटी में",
+    ringing: "घंटी बज रही है",
+    stopTimer: "बंद करें",
+    repeatTimerNote: "ऐप बंद होने पर घंटी नहीं बज सकती।",
+    noEntriesYet: "अभी कोई एंट्री नहीं",
+    noUpcomingDate: "आगे कोई तारीख़ नहीं",
+    cannotCompute: "शून्य से भाग नहीं होगा",
+    setValueFirst: "ऊपर मान लिखें",
+    addName: "जोड़ें",
+    enterName: "नाम लिखें",
+    needTwoNames: "कम से कम 2 नाम जोड़ें",
+    duplicateName: "यह नाम पहले से है",
+    enterPositiveNumber: "0 से बड़ा नंबर लिखें",
+    fillMissing: "कृपया लिखें",
+    needed: "ज़रूरी",
+    day: "दिन",
+    days: "दिन",
+    hourShort: "घंटे",
+    minShort: "मिनट",
+    people: "लोग",
+    settings: "सेटिंग",
+    updated: "बदल गया",
   },
   kn: {
     save: "ಉಳಿಸಿ",
@@ -234,7 +355,7 @@ export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
     reopenedJob: "ಮತ್ತೆ ಬಾಕಿಗೆ ಸೇರಿಸಲಾಗಿದೆ",
     tappedUndo: "ಹಿಂದಕ್ಕೆ ಪಡೆಯಲಾಗಿದೆ",
     requiredField: "ಇದನ್ನು ತುಂಬಿ",
-    enterValidNumber: "ಸರಿಯಾದ ಮೊತ್ತ ಹಾಕಿ",
+    enterValidNumber: "ಸರಿಯಾದ ಸಂಖ್ಯೆ ಹಾಕಿ",
     addPhoto: "ಫೋಟೋ ಸೇರಿಸಿ",
     changePhoto: "ಫೋಟೋ ಬದಲಿಸಿ",
     removePhoto: "ಫೋಟೋ ತೆಗೆಯಿರಿ",
@@ -261,6 +382,46 @@ export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
     call: "ಕರೆ ಮಾಡಿ",
     noHistory: "ಇನ್ನೂ ದಾಖಲೆ ಇಲ್ಲ.",
     optional: "ಐಚ್ಛಿಕ",
+    keepThis: "ಇದನ್ನು ಉಳಿಸಿ",
+    saved: "ಉಳಿಸಲಾಗಿದೆ",
+    todaysTurn: "ಇಂದಿನ ಸರದಿ",
+    comingUp: "ಮುಂದಿನ ಸರದಿ",
+    next: "ಮುಂದೆ",
+    tapNameForTurn: "ಇಂದಿನ ಸರದಿ ಬದಲಿಸಲು ಹೆಸರು ಒತ್ತಿ",
+    allCaughtUp: "ಇಂದು ಏನೂ ಬಾಕಿ ಇಲ್ಲ. ಎಲ್ಲವೂ ಮುಗಿದಿದೆ.",
+    cycleDueToday: "ಇಂದು ಮಾಡಬೇಕು",
+    emptyCycle: "ಇನ್ನೂ ಏನೂ ಸೇರಿಸಿಲ್ಲ. ಸೇರಿಸಲು ಕೆಳಗೆ ಒತ್ತಿ.",
+    later: "ಮುಂದೆ",
+    goalReached: "ಗುರಿ ತಲುಪಿದೆ",
+    left: "ಬಾಕಿ",
+    equalShare: "ಸಮ ಪಾಲು",
+    getsBack: "ವಾಪಸ್ ಬರಬೇಕು",
+    owesAmount: "ಕೊಡಬೇಕು",
+    theyOweMe: "ಅವರು ನನಗೆ ಕೊಡಬೇಕು",
+    iOweThem: "ನಾನು ಅವರಿಗೆ ಕೊಡಬೇಕು",
+    emptyBalanceIOwe: "ಇನ್ನೂ ಯಾವ ಲೆಕ್ಕವೂ ಇಲ್ಲ. ಕೊಡಬೇಕಾದ್ದನ್ನು ಬರೆಯಲು ಕೆಳಗೆ ಒತ್ತಿ.",
+    nextRingIn: "ಮುಂದಿನ ಗಂಟೆ",
+    ringing: "ಗಂಟೆ ಬಾರಿಸುತ್ತಿದೆ",
+    stopTimer: "ನಿಲ್ಲಿಸಿ",
+    repeatTimerNote: "ಆ್ಯಪ್ ಮುಚ್ಚಿದಾಗ ಗಂಟೆ ಬಾರಿಸುವುದಿಲ್ಲ.",
+    noEntriesYet: "ಇನ್ನೂ ದಾಖಲೆ ಇಲ್ಲ",
+    noUpcomingDate: "ಮುಂದಿನ ದಿನಾಂಕ ಇಲ್ಲ",
+    cannotCompute: "ಸೊನ್ನೆಯಿಂದ ಭಾಗಿಸಲು ಆಗುವುದಿಲ್ಲ",
+    setValueFirst: "ಮೇಲೆ ಬೆಲೆ ಹಾಕಿ",
+    addName: "ಸೇರಿಸಿ",
+    enterName: "ಹೆಸರು ಬರೆಯಿರಿ",
+    needTwoNames: "ಕನಿಷ್ಠ 2 ಹೆಸರು ಸೇರಿಸಿ",
+    duplicateName: "ಈ ಹೆಸರು ಈಗಾಗಲೇ ಇದೆ",
+    enterPositiveNumber: "0 ಕ್ಕಿಂತ ದೊಡ್ಡ ಸಂಖ್ಯೆ ಹಾಕಿ",
+    fillMissing: "ದಯವಿಟ್ಟು ತುಂಬಿ",
+    needed: "ಬೇಕು",
+    day: "ದಿನ",
+    days: "ದಿನ",
+    hourShort: "ಗಂಟೆ",
+    minShort: "ನಿಮಿಷ",
+    people: "ಜನ",
+    settings: "ಸೆಟ್ಟಿಂಗ್",
+    updated: "ಬದಲಿಸಲಾಗಿದೆ",
   },
   ta: {
     save: "சேமி",
@@ -296,7 +457,7 @@ export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
     reopenedJob: "மீண்டும் திறக்கப்பட்டது",
     tappedUndo: "திரும்ப எடுக்கப்பட்டது",
     requiredField: "இதை நிரப்பவும்",
-    enterValidNumber: "சரியான தொகை போடவும்",
+    enterValidNumber: "சரியான எண் போடவும்",
     addPhoto: "போட்டோ சேர்",
     changePhoto: "போட்டோ மாற்று",
     removePhoto: "போட்டோ நீக்கு",
@@ -323,6 +484,46 @@ export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
     call: "போன் செய்",
     noHistory: "இன்னும் பதிவு இல்லை.",
     optional: "கட்டாயமில்லை",
+    keepThis: "இதை சேமி",
+    saved: "சேமிக்கப்பட்டது",
+    todaysTurn: "இன்றைய முறை",
+    comingUp: "அடுத்து",
+    next: "அடுத்து",
+    tapNameForTurn: "இன்றைய முறையை மாற்ற பெயரை தட்டவும்",
+    allCaughtUp: "இன்று எதுவும் பாக்கி இல்லை. எல்லாம் முடிந்தது.",
+    cycleDueToday: "இன்று செய்யணும்",
+    emptyCycle: "இன்னும் எதுவும் சேர்க்கவில்லை. சேர்க்க கீழே தட்டவும்.",
+    later: "பிறகு",
+    goalReached: "இலக்கு முடிந்தது",
+    left: "மீதம்",
+    equalShare: "சம பங்கு",
+    getsBack: "திரும்ப கிடைக்கும்",
+    owesAmount: "கொடுக்கணும்",
+    theyOweMe: "அவர்கள் எனக்கு தரணும்",
+    iOweThem: "நான் அவர்களுக்கு தரணும்",
+    emptyBalanceIOwe: "இன்னும் கணக்கு இல்லை. தர வேண்டியதை எழுத கீழே தட்டவும்.",
+    nextRingIn: "அடுத்த மணி",
+    ringing: "மணி அடிக்கிறது",
+    stopTimer: "நிறுத்து",
+    repeatTimerNote: "ஆப் மூடியிருந்தால் மணி அடிக்காது.",
+    noEntriesYet: "இன்னும் பதிவு இல்லை",
+    noUpcomingDate: "வரும் தேதி இல்லை",
+    cannotCompute: "பூஜ்ஜியத்தால் பிரிக்க முடியாது",
+    setValueFirst: "மேலே மதிப்பு போடவும்",
+    addName: "சேர்",
+    enterName: "பெயர் எழுது",
+    needTwoNames: "குறைந்தது 2 பெயர்கள் சேர்",
+    duplicateName: "இந்த பெயர் ஏற்கனவே உள்ளது",
+    enterPositiveNumber: "0 விட பெரிய எண் போடவும்",
+    fillMissing: "இதை எழுதுங்கள்",
+    needed: "தேவை",
+    day: "நாள்",
+    days: "நாட்கள்",
+    hourShort: "மணி",
+    minShort: "நிமிடம்",
+    people: "பேர்",
+    settings: "அமைப்பு",
+    updated: "மாற்றப்பட்டது",
   },
   te: {
     save: "సేవ్ చేయి",
@@ -358,7 +559,7 @@ export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
     reopenedJob: "మళ్ళీ బాకీలో వేయబడింది",
     tappedUndo: "వెనక్కి తీసుకోబడింది",
     requiredField: "ఇది తప్పకుండా రాయాలి",
-    enterValidNumber: "సరైన మొత్తం వేయండి",
+    enterValidNumber: "సరైన సంఖ్య వేయండి",
     addPhoto: "ఫోటో జతచేయి",
     changePhoto: "ఫోటో మార్చు",
     removePhoto: "ఫోటో తీసేయి",
@@ -385,6 +586,46 @@ export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
     call: "ఫోన్ చేయి",
     noHistory: "ఇంకా నమోదులు లేవు.",
     optional: "తప్పనిసరి కాదు",
+    keepThis: "దీన్ని ఉంచు",
+    saved: "సేవ్ అయింది",
+    todaysTurn: "ఈరోజు వంతు",
+    comingUp: "తర్వాత",
+    next: "తర్వాత",
+    tapNameForTurn: "ఈరోజు వంతు మార్చడానికి పేరు నొక్కండి",
+    allCaughtUp: "ఈరోజు ఏమీ బాకీ లేదు. అన్నీ అయిపోయాయి.",
+    cycleDueToday: "ఈరోజు చేయాలి",
+    emptyCycle: "ఇంకా ఏమీ చేర్చలేదు. చేర్చడానికి కింద నొక్కండి.",
+    later: "తర్వాత",
+    goalReached: "లక్ష్యం పూర్తయింది",
+    left: "మిగిలింది",
+    equalShare: "సమాన వాటా",
+    getsBack: "తిరిగి రావాలి",
+    owesAmount: "ఇవ్వాలి",
+    theyOweMe: "వాళ్ళు నాకు ఇవ్వాలి",
+    iOweThem: "నేను వాళ్ళకు ఇవ్వాలి",
+    emptyBalanceIOwe: "ఇంకా లెక్క లేదు. ఇవ్వాల్సింది రాయడానికి కింద నొక్కండి.",
+    nextRingIn: "తర్వాతి గంట",
+    ringing: "గంట మోగుతోంది",
+    stopTimer: "ఆపు",
+    repeatTimerNote: "యాప్ మూసి ఉంటే గంట మోగదు.",
+    noEntriesYet: "ఇంకా నమోదులు లేవు",
+    noUpcomingDate: "రాబోయే తేదీ లేదు",
+    cannotCompute: "సున్నాతో భాగించలేము",
+    setValueFirst: "పైన విలువ వేయండి",
+    addName: "చేర్చు",
+    enterName: "పేరు రాయండి",
+    needTwoNames: "కనీసం 2 పేర్లు చేర్చండి",
+    duplicateName: "ఈ పేరు ఇప్పటికే ఉంది",
+    enterPositiveNumber: "0 కంటే ఎక్కువ సంఖ్య వేయండి",
+    fillMissing: "దయచేసి రాయండి",
+    needed: "అవసరం",
+    day: "రోజు",
+    days: "రోజులు",
+    hourShort: "గం",
+    minShort: "ని",
+    people: "మంది",
+    settings: "సెట్టింగ్",
+    updated: "మారింది",
   },
   bn: {
     save: "সেভ করুন",
@@ -420,7 +661,7 @@ export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
     reopenedJob: "আবার চালু করা হয়েছে",
     tappedUndo: "ফিরিয়ে আনা হয়েছে",
     requiredField: "এটা লিখতে হবে",
-    enterValidNumber: "সঠিক পরিমাণ লিখুন",
+    enterValidNumber: "সঠিক সংখ্যা লিখুন",
     addPhoto: "ফটো যোগ করুন",
     changePhoto: "ফটো বদলান",
     removePhoto: "ফটো সরান",
@@ -447,6 +688,46 @@ export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
     call: "ফোন করুন",
     noHistory: "এখনও কোনও হিসাব নেই।",
     optional: "জরুরি নয়",
+    keepThis: "এটা রাখুন",
+    saved: "সেভ হয়েছে",
+    todaysTurn: "আজকের পালা",
+    comingUp: "এরপর",
+    next: "পরের জন",
+    tapNameForTurn: "আজকের পালা বদলাতে নামে চাপুন",
+    allCaughtUp: "আজ কিছু বাকি নেই। সব কাজ শেষ।",
+    cycleDueToday: "আজ করতে হবে",
+    emptyCycle: "এখনও কিছু যোগ করা হয়নি। নিচে চেপে যোগ করুন।",
+    later: "পরে",
+    goalReached: "লক্ষ্য পূরণ হয়েছে",
+    left: "বাকি",
+    equalShare: "সমান ভাগ",
+    getsBack: "ফেরত পাবেন",
+    owesAmount: "দিতে হবে",
+    theyOweMe: "ওরা আমাকে দেবে",
+    iOweThem: "আমি ওদের দেব",
+    emptyBalanceIOwe: "এখনও কোনও হিসাব নেই। কী দিতে হবে লিখতে নিচে চাপুন।",
+    nextRingIn: "পরের ঘণ্টা",
+    ringing: "ঘণ্টা বাজছে",
+    stopTimer: "থামান",
+    repeatTimerNote: "অ্যাপ বন্ধ থাকলে ঘণ্টা বাজতে পারবে না।",
+    noEntriesYet: "এখনও কোনও হিসাব নেই",
+    noUpcomingDate: "সামনে কোনও তারিখ নেই",
+    cannotCompute: "শূন্য দিয়ে ভাগ হবে না",
+    setValueFirst: "উপরে মান লিখুন",
+    addName: "যোগ করুন",
+    enterName: "নাম লিখুন",
+    needTwoNames: "কমপক্ষে ২টি নাম দিন",
+    duplicateName: "এই নাম আগেই আছে",
+    enterPositiveNumber: "০ এর বড় সংখ্যা লিখুন",
+    fillMissing: "অনুগ্রহ করে লিখুন",
+    needed: "দরকার",
+    day: "দিন",
+    days: "দিন",
+    hourShort: "ঘণ্টা",
+    minShort: "মিনিট",
+    people: "জন",
+    settings: "সেটিং",
+    updated: "বদলানো হয়েছে",
   },
   mr: {
     save: "जतन करा",
@@ -482,7 +763,7 @@ export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
     reopenedJob: "पुन्हा बाकीमध्ये टाकले",
     tappedUndo: "मागे घेतले",
     requiredField: "हे भरणे गरजेचे आहे",
-    enterValidNumber: "योग्य रक्कम लिहा",
+    enterValidNumber: "योग्य संख्या लिहा",
     addPhoto: "फोटो जोडा",
     changePhoto: "फोटो बदला",
     removePhoto: "फोटो काढा",
@@ -509,6 +790,46 @@ export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
     call: "फोन करा",
     noHistory: "अजून कोणतीही नोंद नाही.",
     optional: "ऐच्छिक",
+    keepThis: "हे जतन करा",
+    saved: "जतन झाले",
+    todaysTurn: "आजची पाळी",
+    comingUp: "पुढे",
+    next: "पुढचे",
+    tapNameForTurn: "आजची पाळी बदलण्यासाठी नावावर दाबा",
+    allCaughtUp: "आज काही बाकी नाही. सगळे पूर्ण झाले.",
+    cycleDueToday: "आज करायचे",
+    emptyCycle: "अजून काही जोडलेले नाही. जोडण्यासाठी खाली दाबा.",
+    later: "नंतर",
+    goalReached: "ध्येय पूर्ण झाले",
+    left: "बाकी",
+    equalShare: "समान वाटा",
+    getsBack: "परत मिळतील",
+    owesAmount: "द्यायचे आहेत",
+    theyOweMe: "ते मला देणार",
+    iOweThem: "मी त्यांना देणार",
+    emptyBalanceIOwe: "अजून हिशोब नाही. काय द्यायचे आहे ते लिहिण्यासाठी खाली दाबा.",
+    nextRingIn: "पुढची घंटा",
+    ringing: "घंटा वाजत आहे",
+    stopTimer: "थांबवा",
+    repeatTimerNote: "ॲप बंद असताना घंटा वाजू शकत नाही.",
+    noEntriesYet: "अजून नोंद नाही",
+    noUpcomingDate: "पुढची तारीख नाही",
+    cannotCompute: "शून्याने भाग जाणार नाही",
+    setValueFirst: "वर किंमत लिहा",
+    addName: "जोडा",
+    enterName: "नाव लिहा",
+    needTwoNames: "किमान २ नावे जोडा",
+    duplicateName: "हे नाव आधीच आहे",
+    enterPositiveNumber: "० पेक्षा मोठी संख्या लिहा",
+    fillMissing: "कृपया लिहा",
+    needed: "गरजेचे",
+    day: "दिवस",
+    days: "दिवस",
+    hourShort: "तास",
+    minShort: "मिनिटे",
+    people: "जण",
+    settings: "सेटिंग",
+    updated: "बदलले",
   },
   gu: {
     save: "સેવ કરો",
@@ -544,7 +865,7 @@ export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
     reopenedJob: "ફરી બાકીમાં મૂક્યું",
     tappedUndo: "પાછું લીધું",
     requiredField: "આ ભરવું જરૂરી છે",
-    enterValidNumber: "સાચી રકમ લખો",
+    enterValidNumber: "સાચી સંખ્યા લખો",
     addPhoto: "ફોટો ઉમેરો",
     changePhoto: "ફોટો બદલો",
     removePhoto: "ફોટો હટાવો",
@@ -571,6 +892,46 @@ export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
     call: "ફોન કરો",
     noHistory: "હજી કોઈ નોંધ નથી.",
     optional: "જરૂરી નથી",
+    keepThis: "આ રાખો",
+    saved: "સેવ થયું",
+    todaysTurn: "આજનો વારો",
+    comingUp: "આગળ",
+    next: "આગળ",
+    tapNameForTurn: "આજનો વારો બદલવા નામ દબાવો",
+    allCaughtUp: "આજે કંઈ બાકી નથી. બધું પૂરું છે.",
+    cycleDueToday: "આજે કરવાનું",
+    emptyCycle: "હજી કંઈ ઉમેર્યું નથી. ઉમેરવા નીચે દબાવો.",
+    later: "પછી",
+    goalReached: "લક્ષ્ય પૂરું થયું",
+    left: "બાકી",
+    equalShare: "સરખો ભાગ",
+    getsBack: "પાછા મળશે",
+    owesAmount: "આપવાના",
+    theyOweMe: "એમણે મને આપવાના",
+    iOweThem: "મારે એમને આપવાના",
+    emptyBalanceIOwe: "હજી કોઈ હિસાબ નથી. શું આપવાનું છે તે લખવા નીચે દબાવો.",
+    nextRingIn: "આગળની ઘંટડી",
+    ringing: "ઘંટડી વાગે છે",
+    stopTimer: "બંધ કરો",
+    repeatTimerNote: "એપ બંધ હોય ત્યારે ઘંટડી નહીં વાગે.",
+    noEntriesYet: "હજી કોઈ નોંધ નથી",
+    noUpcomingDate: "આગળ કોઈ તારીખ નથી",
+    cannotCompute: "શૂન્યથી ભાગાકાર ન થાય",
+    setValueFirst: "ઉપર કિંમત લખો",
+    addName: "ઉમેરો",
+    enterName: "નામ લખો",
+    needTwoNames: "ઓછામાં ઓછાં ૨ નામ ઉમેરો",
+    duplicateName: "આ નામ પહેલેથી છે",
+    enterPositiveNumber: "૦ થી મોટી સંખ્યા લખો",
+    fillMissing: "કૃપા કરીને લખો",
+    needed: "જરૂરી",
+    day: "દિવસ",
+    days: "દિવસ",
+    hourShort: "કલાક",
+    minShort: "મિનિટ",
+    people: "લોકો",
+    settings: "સેટિંગ",
+    updated: "બદલાયું",
   },
   ml: {
     save: "സേവ് ചെയ്യുക",
@@ -606,7 +967,7 @@ export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
     reopenedJob: "വീണ്ടും ബാക്കിയിലേക്ക് മാറ്റി",
     tappedUndo: "തിരിച്ചെടുത്തു",
     requiredField: "ഇത് നിർബന്ധമാണ്",
-    enterValidNumber: "ശരിയായ തുക നൽകുക",
+    enterValidNumber: "ശരിയായ സംഖ്യ നൽകുക",
     addPhoto: "ഫോട്ടോ ചേർക്കുക",
     changePhoto: "ഫോട്ടോ മാറ്റുക",
     removePhoto: "ഫോട്ടോ നീക്കുക",
@@ -633,6 +994,46 @@ export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
     call: "വിളിക്കുക",
     noHistory: "ഇതുവരെ രേഖകൾ ഇല്ല.",
     optional: "നിർബന്ധമല്ല",
+    keepThis: "ഇത് സൂക്ഷിക്കുക",
+    saved: "സേവ് ചെയ്തു",
+    todaysTurn: "ഇന്നത്തെ ഊഴം",
+    comingUp: "അടുത്തത്",
+    next: "അടുത്തത്",
+    tapNameForTurn: "ഇന്നത്തെ ഊഴം മാറ്റാൻ പേര് തൊടുക",
+    allCaughtUp: "ഇന്ന് ഒന്നും ബാക്കിയില്ല. എല്ലാം കഴിഞ്ഞു.",
+    cycleDueToday: "ഇന്ന് ചെയ്യണം",
+    emptyCycle: "ഇതുവരെ ഒന്നും ചേർത്തിട്ടില്ല. ചേർക്കാൻ താഴെ അമർത്തുക.",
+    later: "പിന്നീട്",
+    goalReached: "ലക്ഷ്യം നേടി",
+    left: "ബാക്കി",
+    equalShare: "തുല്യ പങ്ക്",
+    getsBack: "തിരികെ കിട്ടും",
+    owesAmount: "കൊടുക്കണം",
+    theyOweMe: "അവർ എനിക്ക് തരണം",
+    iOweThem: "ഞാൻ അവർക്ക് കൊടുക്കണം",
+    emptyBalanceIOwe: "ഇതുവരെ കണക്ക് ഇല്ല. കൊടുക്കാനുള്ളത് എഴുതാൻ താഴെ അമർത്തുക.",
+    nextRingIn: "അടുത്ത മണി",
+    ringing: "മണി അടിക്കുന്നു",
+    stopTimer: "നിർത്തുക",
+    repeatTimerNote: "ആപ്പ് അടച്ചിരുന്നാൽ മണി അടിക്കില്ല.",
+    noEntriesYet: "ഇതുവരെ രേഖകൾ ഇല്ല",
+    noUpcomingDate: "വരാനുള്ള തീയതി ഇല്ല",
+    cannotCompute: "പൂജ്യം കൊണ്ട് ഹരിക്കാനാവില്ല",
+    setValueFirst: "മുകളിൽ വില നൽകുക",
+    addName: "ചേർക്കുക",
+    enterName: "പേര് എഴുതുക",
+    needTwoNames: "കുറഞ്ഞത് 2 പേരുകൾ ചേർക്കുക",
+    duplicateName: "ഈ പേര് നേരത്തെ ഉണ്ട്",
+    enterPositiveNumber: "0 ന് മുകളിലുള്ള സംഖ്യ നൽകുക",
+    fillMissing: "ദയവായി എഴുതുക",
+    needed: "ആവശ്യമാണ്",
+    day: "ദിവസം",
+    days: "ദിവസം",
+    hourShort: "മണി",
+    minShort: "മിനിറ്റ്",
+    people: "പേർ",
+    settings: "സെറ്റിംഗ്",
+    updated: "മാറ്റി",
   },
   pa: {
     save: "ਸੇਵ ਕਰੋ",
@@ -668,7 +1069,7 @@ export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
     reopenedJob: "ਮੁੜ ਬਾਕੀ ਵਿੱਚ ਪਾਇਆ",
     tappedUndo: "ਵਾਪਸ ਲੈ ਲਿਆ",
     requiredField: "ਇਹ ਭਰਨਾ ਜ਼ਰੂਰੀ ਹੈ",
-    enterValidNumber: "ਸਹੀ ਰਕਮ ਲਿਖੋ",
+    enterValidNumber: "ਸਹੀ ਗਿਣਤੀ ਲਿਖੋ",
     addPhoto: "ਫ਼ੋਟੋ ਜੋੜੋ",
     changePhoto: "ਫ਼ੋਟੋ ਬਦਲੋ",
     removePhoto: "ਫ਼ੋਟੋ ਹਟਾਓ",
@@ -695,6 +1096,46 @@ export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
     call: "ਫ਼ੋਨ ਕਰੋ",
     noHistory: "ਅਜੇ ਕੋਈ ਇੰਦਰਾਜ ਨਹੀਂ ਹੈ।",
     optional: "ਜ਼ਰੂਰੀ ਨਹੀਂ",
+    keepThis: "ਇਹ ਰੱਖੋ",
+    saved: "ਸੇਵ ਹੋ ਗਿਆ",
+    todaysTurn: "ਅੱਜ ਦੀ ਵਾਰੀ",
+    comingUp: "ਅੱਗੇ",
+    next: "ਅਗਲਾ",
+    tapNameForTurn: "ਅੱਜ ਦੀ ਵਾਰੀ ਬਦਲਣ ਲਈ ਨਾਂ ਦਬਾਓ",
+    allCaughtUp: "ਅੱਜ ਕੁਝ ਬਾਕੀ ਨਹੀਂ ਹੈ। ਸਭ ਪੂਰਾ ਹੈ।",
+    cycleDueToday: "ਅੱਜ ਕਰਨਾ ਹੈ",
+    emptyCycle: "ਅਜੇ ਕੁਝ ਨਹੀਂ ਜੋੜਿਆ। ਜੋੜਨ ਲਈ ਹੇਠਾਂ ਦਬਾਓ।",
+    later: "ਬਾਅਦ ਵਿੱਚ",
+    goalReached: "ਟੀਚਾ ਪੂਰਾ ਹੋਇਆ",
+    left: "ਬਾਕੀ",
+    equalShare: "ਬਰਾਬਰ ਹਿੱਸਾ",
+    getsBack: "ਵਾਪਸ ਮਿਲਣਗੇ",
+    owesAmount: "ਦੇਣੇ ਹਨ",
+    theyOweMe: "ਉਹਨਾਂ ਨੇ ਮੈਨੂੰ ਦੇਣੇ ਹਨ",
+    iOweThem: "ਮੈਂ ਉਹਨਾਂ ਨੂੰ ਦੇਣੇ ਹਨ",
+    emptyBalanceIOwe: "ਅਜੇ ਕੋਈ ਹਿਸਾਬ ਨਹੀਂ। ਜੋ ਦੇਣਾ ਹੈ ਲਿਖਣ ਲਈ ਹੇਠਾਂ ਦਬਾਓ।",
+    nextRingIn: "ਅਗਲੀ ਘੰਟੀ ਵਿੱਚ",
+    ringing: "ਘੰਟੀ ਵੱਜ ਰਹੀ ਹੈ",
+    stopTimer: "ਬੰਦ ਕਰੋ",
+    repeatTimerNote: "ਐਪ ਬੰਦ ਹੋਣ ਤੇ ਘੰਟੀ ਨਹੀਂ ਵੱਜ ਸਕਦੀ।",
+    noEntriesYet: "ਅਜੇ ਕੋਈ ਇੰਦਰਾਜ ਨਹੀਂ",
+    noUpcomingDate: "ਅੱਗੇ ਕੋਈ ਤਾਰੀਖ਼ ਨਹੀਂ",
+    cannotCompute: "ਸਿਫ਼ਰ ਨਾਲ ਭਾਗ ਨਹੀਂ ਹੋਵੇਗਾ",
+    setValueFirst: "ਉੱਪਰ ਮੁੱਲ ਲਿਖੋ",
+    addName: "ਜੋੜੋ",
+    enterName: "ਨਾਂ ਲਿਖੋ",
+    needTwoNames: "ਘੱਟੋ-ਘੱਟ 2 ਨਾਂ ਜੋੜੋ",
+    duplicateName: "ਇਹ ਨਾਂ ਪਹਿਲਾਂ ਤੋਂ ਹੈ",
+    enterPositiveNumber: "0 ਤੋਂ ਵੱਡਾ ਨੰਬਰ ਲਿਖੋ",
+    fillMissing: "ਕਿਰਪਾ ਕਰਕੇ ਲਿਖੋ",
+    needed: "ਜ਼ਰੂਰੀ",
+    day: "ਦਿਨ",
+    days: "ਦਿਨ",
+    hourShort: "ਘੰਟੇ",
+    minShort: "ਮਿੰਟ",
+    people: "ਲੋਕ",
+    settings: "ਸੈਟਿੰਗ",
+    updated: "ਬਦਲ ਗਿਆ",
   },
   od: {
     save: "ସେଭ୍ କରନ୍ତୁ",
@@ -730,7 +1171,7 @@ export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
     reopenedJob: "ପୁଣି ବାକିରେ ରଖାଗଲା",
     tappedUndo: "ଫେରାଇ ଅଣାଗଲା",
     requiredField: "ଏହା ଲେଖିବା ଜରୁରୀ",
-    enterValidNumber: "ସଠିକ୍ ଟଙ୍କା ଲେଖନ୍ତୁ",
+    enterValidNumber: "ସଠିକ୍ ସଂଖ୍ୟା ଲେଖନ୍ତୁ",
     addPhoto: "ଫଟୋ ଯୋଡ଼ନ୍ତୁ",
     changePhoto: "ଫଟୋ ବଦଳାନ୍ତୁ",
     removePhoto: "ଫଟୋ ହଟାନ୍ତୁ",
@@ -757,6 +1198,46 @@ export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
     call: "ଫୋନ୍ କରନ୍ତୁ",
     noHistory: "ଏପର୍ଯ୍ୟନ୍ତ କିଛି ହିସାବ ନାହିଁ।",
     optional: "ଜରୁରୀ ନୁହେଁ",
+    keepThis: "ଏହା ରଖନ୍ତୁ",
+    saved: "ସେଭ୍ ହେଲା",
+    todaysTurn: "ଆଜିର ପାଳି",
+    comingUp: "ଆଗକୁ",
+    next: "ପରବର୍ତ୍ତୀ",
+    tapNameForTurn: "ଆଜିର ପାଳି ବଦଳାଇବାକୁ ନାମରେ ଦବାନ୍ତୁ",
+    allCaughtUp: "ଆଜି କିଛି ବାକି ନାହିଁ। ସବୁ ସରିଗଲା।",
+    cycleDueToday: "ଆଜି କରିବାର ଅଛି",
+    emptyCycle: "ଏପର୍ଯ୍ୟନ୍ତ କିଛି ଯୋଡ଼ାଯାଇନାହିଁ। ଯୋଡ଼ିବାକୁ ତଳେ ଦବାନ୍ତୁ।",
+    later: "ପରେ",
+    goalReached: "ଲକ୍ଷ୍ୟ ପୂରଣ ହେଲା",
+    left: "ବାକି",
+    equalShare: "ସମାନ ଭାଗ",
+    getsBack: "ଫେରସ୍ତ ପାଇବେ",
+    owesAmount: "ଦେବାର ଅଛି",
+    theyOweMe: "ସେମାନେ ମୋତେ ଦେବେ",
+    iOweThem: "ମୁଁ ସେମାନଙ୍କୁ ଦେବି",
+    emptyBalanceIOwe: "ଏପର୍ଯ୍ୟନ୍ତ ହିସାବ ନାହିଁ। ଯାହା ଦେବାର ଅଛି ଲେଖିବାକୁ ତଳେ ଦବାନ୍ତୁ।",
+    nextRingIn: "ପରବର୍ତ୍ତୀ ଘଣ୍ଟି",
+    ringing: "ଘଣ୍ଟି ବାଜୁଛି",
+    stopTimer: "ବନ୍ଦ କରନ୍ତୁ",
+    repeatTimerNote: "ଆପ୍ ବନ୍ଦ ଥିଲେ ଘଣ୍ଟି ବାଜିପାରିବ ନାହିଁ।",
+    noEntriesYet: "ଏପର୍ଯ୍ୟନ୍ତ କିଛି ହିସାବ ନାହିଁ",
+    noUpcomingDate: "ଆଗକୁ କୌଣସି ତାରିଖ ନାହିଁ",
+    cannotCompute: "ଶୂନ୍ୟରେ ଭାଗ ହେବ ନାହିଁ",
+    setValueFirst: "ଉପରେ ମୂଲ୍ୟ ଲେଖନ୍ତୁ",
+    addName: "ଯୋଡ଼ନ୍ତୁ",
+    enterName: "ନାମ ଲେଖନ୍ତୁ",
+    needTwoNames: "ଅତି କମରେ ୨ଟି ନାମ ଦିଅନ୍ତୁ",
+    duplicateName: "ଏହି ନାମ ଆଗରୁ ଅଛି",
+    enterPositiveNumber: "୦ ରୁ ବଡ଼ ସଂଖ୍ୟା ଲେଖନ୍ତୁ",
+    fillMissing: "ଦୟାକରି ଲେଖନ୍ତୁ",
+    needed: "ଦରକାର",
+    day: "ଦିନ",
+    days: "ଦିନ",
+    hourShort: "ଘଣ୍ଟା",
+    minShort: "ମିନିଟ୍",
+    people: "ଜଣ",
+    settings: "ସେଟିଂ",
+    updated: "ବଦଳିଗଲା",
   },
 };
 
@@ -783,4 +1264,184 @@ export function resolveUiLang(lang: AppSpec["lang"] | string): UiLang {
 
 export function getStrings(lang: AppSpec["lang"] | string): Record<StringKey, string> {
   return STRINGS[resolveUiLang(lang)];
+}
+
+export function formatLocalizedDays(days: number, lang: AppSpec["lang"] | string): string {
+  const s = getStrings(lang);
+  const abs = Math.abs(days);
+  const num = formatIndianNumber(days, { maxDecimals: 0 });
+  return `${num} ${abs === 1 ? s.day : s.days}`;
+}
+
+export function formatLocalizedElapsed(
+  totalMinutes: number,
+  lang: AppSpec["lang"] | string,
+): string {
+  if (!Number.isFinite(totalMinutes)) return "-";
+  const s = getStrings(lang);
+  const neg = totalMinutes < 0;
+  const absMins = Math.floor(Math.abs(totalMinutes));
+  const hours = Math.floor(absMins / 60);
+  const mins = absMins % 60;
+  const sign = neg && absMins > 0 ? "-" : "";
+  if (hours > 0 && mins > 0) {
+    return `${sign}${hours} ${s.hourShort} ${mins} ${s.minShort}`;
+  }
+  if (hours > 0) return `${sign}${hours} ${s.hourShort}`;
+  return `${sign}${mins} ${s.minShort}`;
+}
+
+export function formatInDays(days: number, lang: AppSpec["lang"] | string): string {
+  const ui = resolveUiLang(lang);
+  const n = formatIndianNumber(days, { maxDecimals: 0 });
+  switch (ui) {
+    case "hi":
+      return `${n} दिन में`;
+    case "kn":
+      return `${n} ದಿನಗಳಲ್ಲಿ`;
+    case "ta":
+      return `${n} நாட்களில்`;
+    case "te":
+      return `${n} రోజుల్లో`;
+    case "bn":
+      return `${n} দিন পর`;
+    case "mr":
+      return `${n} दिवसांत`;
+    case "gu":
+      return `${n} દિવસમાં`;
+    case "ml":
+      return `${n} ദിവസത്തിൽ`;
+    case "pa":
+      return `${n} ਦਿਨਾਂ ਵਿੱਚ`;
+    case "od":
+      return `${n} ଦିନ ପରେ`;
+    default:
+      return `in ${n} ${days === 1 ? "day" : "days"}`;
+  }
+}
+
+export function formatOverdueDays(days: number, lang: AppSpec["lang"] | string): string {
+  const ui = resolveUiLang(lang);
+  const abs = Math.abs(days);
+  const n = formatIndianNumber(abs, { maxDecimals: 0 });
+  switch (ui) {
+    case "hi":
+      return `${n} दिन बाकी`;
+    case "kn":
+      return `${n} ದಿನ ತಡ`;
+    case "ta":
+      return `${n} நாள் தாமதம்`;
+    case "te":
+      return `${n} రోజులు ఆలస్యం`;
+    case "bn":
+      return `${n} দিন দেরি`;
+    case "mr":
+      return `${n} दिवस उशीर`;
+    case "gu":
+      return `${n} દિવસ મોડું`;
+    case "ml":
+      return `${n} ദിവസം വൈകി`;
+    case "pa":
+      return `${n} ਦਿਨ ਦੇਰੀ`;
+    case "od":
+      return `${n} ଦିନ ଡେରି`;
+    default:
+      return `${n} ${abs === 1 ? "day" : "days"} overdue`;
+  }
+}
+
+export function formatEveryDays(days: number, lang: AppSpec["lang"] | string): string {
+  const ui = resolveUiLang(lang);
+  const n = formatIndianNumber(days, { maxDecimals: 0 });
+  switch (ui) {
+    case "hi":
+      return `हर ${n} दिन`;
+    case "kn":
+      return `ಪ್ರತಿ ${n} ದಿನ`;
+    case "ta":
+      return `ஒவ்வொரு ${n} நாள்`;
+    case "te":
+      return `ప్రతి ${n} రోజులకు`;
+    case "bn":
+      return `প্রতি ${n} দিন`;
+    case "mr":
+      return `दर ${n} दिवसांनी`;
+    case "gu":
+      return `દર ${n} દિવસે`;
+    case "ml":
+      return `ഓരോ ${n} ദിവസവും`;
+    case "pa":
+      return `ਹਰ ${n} ਦਿਨ`;
+    case "od":
+      return `ପ୍ରତି ${n} ଦିନ`;
+    default:
+      return `Every ${n} ${days === 1 ? "day" : "days"}`;
+  }
+}
+
+export function formatTurnTodayToast(name: string, lang: AppSpec["lang"] | string): string {
+  const ui = resolveUiLang(lang);
+  switch (ui) {
+    case "hi":
+      return `आज ${name} की बारी है`;
+    case "kn":
+      return `ಇಂದು ${name} ಸರದಿ`;
+    case "ta":
+      return `இன்று ${name} முறை`;
+    case "te":
+      return `ఈరోజు ${name} వంతు`;
+    case "bn":
+      return `আজ ${name}-এর পালা`;
+    case "mr":
+      return `आज ${name} ची पाळी`;
+    case "gu":
+      return `આજે ${name} નો વારો`;
+    case "ml":
+      return `ഇന്ന് ${name} ഊഴം`;
+    case "pa":
+      return `ਅੱਜ ${name} ਦੀ ਵਾਰੀ ਹੈ`;
+    case "od":
+      return `ଆଜି ${name} ଙ୍କ ପାଳି`;
+    default:
+      return `It is ${name}'s turn today`;
+  }
+}
+
+export function formatInWeeks(weeks: number, lang: AppSpec["lang"] | string): string {
+  const ui = resolveUiLang(lang);
+  const n = formatIndianNumber(weeks, { maxDecimals: 0 });
+  switch (ui) {
+    case "hi":
+      return weeks === 1 ? "अगले हफ़्ते" : `${n} हफ़्ते में`;
+    case "kn":
+      return weeks === 1 ? "ಮುಂದಿನ ವಾರ" : `${n} ವಾರಗಳಲ್ಲಿ`;
+    case "ta":
+      return weeks === 1 ? "அடுத்த வாரம்" : `${n} வாரங்களில்`;
+    case "te":
+      return weeks === 1 ? "వచ్చే వారం" : `${n} వారాల్లో`;
+    case "bn":
+      return weeks === 1 ? "পরের সপ্তাহে" : `${n} সপ্তাহ পর`;
+    case "mr":
+      return weeks === 1 ? "पुढच्या आठवड्यात" : `${n} आठवड्यांत`;
+    case "gu":
+      return weeks === 1 ? "આવતા અઠવાડિયે" : `${n} અઠવાડિયામાં`;
+    case "ml":
+      return weeks === 1 ? "അടുത്ത ആഴ്ച" : `${n} ആഴ്ചയിൽ`;
+    case "pa":
+      return weeks === 1 ? "ਅਗਲੇ ਹਫ਼ਤੇ" : `${n} ਹਫ਼ਤਿਆਂ ਵਿੱਚ`;
+    case "od":
+      return weeks === 1 ? "ଆସନ୍ତା ସପ୍ତାହ" : `${n} ସପ୍ତାହ ପରେ`;
+    default:
+      return weeks === 1 ? "Next week" : `In ${n} weeks`;
+  }
+}
+
+export function formatPeopleCount(count: number, lang: AppSpec["lang"] | string): string {
+  const s = getStrings(lang);
+  return `${formatIndianNumber(count, { maxDecimals: 0 })} ${s.people}`;
+}
+
+export function formatLeftToGoal(amountText: string, lang: AppSpec["lang"] | string): string {
+  const s = getStrings(lang);
+  return `${amountText} ${s.left}`;
 }

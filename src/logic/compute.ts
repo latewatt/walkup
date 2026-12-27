@@ -354,6 +354,9 @@ export function canSave(
   values: Record<string, FieldValue>,
 ): boolean {
   if (spec.kind === "list") {
+    // Shares per person are wrong if an amount belongs to nobody.
+    const by = spec.group && spec.fields.find((f) => f.id === spec.group!.by);
+    if (by && !fieldHasValue(by, values)) return false;
     // Where the app shows "time since", the moment itself is the entry.
     if (spec.totals.some((t) => t.op === "since" && !spec.settings.some((s) => s.id === t.field))) {
       return true;

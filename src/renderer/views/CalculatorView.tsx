@@ -1,6 +1,12 @@
 import { useMemo, useRef, useState } from "preact/hooks";
 import type { AppSpec } from "../../spec";
-import type { AppRecord, CalculatorLineItem, FieldValue } from "../types";
+import type {
+  AppRecord,
+  CalculatorLineItem,
+  FieldValue,
+  SettingValue,
+  SpecSetting,
+} from "../types";
 import {
   formatMoney,
   formatMoneyPaise,
@@ -20,21 +26,27 @@ interface CalculatorViewProps {
   spec: AppSpec;
   records: AppRecord[];
   ratePrices: Record<string, number>;
+  effSettings: Record<string, SettingValue>;
   onSaveRatePrice: (rateId: string, price: number) => Promise<boolean>;
   onSaveBill: (
     values: Record<string, FieldValue>,
     billItems: CalculatorLineItem[],
   ) => Promise<boolean>;
   onDeleteRecord: (record: AppRecord) => void;
+  onSaveSetting: (settingId: string, value: SettingValue) => Promise<boolean>;
+  onEditSetting: (setting: SpecSetting) => void;
 }
 
 export function CalculatorView({
   spec,
   records,
   ratePrices,
+  effSettings,
   onSaveRatePrice,
   onSaveBill,
   onDeleteRecord,
+  onSaveSetting,
+  onEditSetting,
 }: CalculatorViewProps) {
   const strings = getStrings(spec.lang);
   const rates = spec.calculator!.rates;
@@ -70,7 +82,10 @@ export function CalculatorView({
     [rates, quantities, ratePrices],
   );
 
-  const totals = useMemo(() => computeTotals(spec, records, now), [spec, records]);
+  const totals = useMemo(
+    () => computeTotals(spec, records, now, effSettings),
+    [spec, records, effSettings],
+  );
 
   const getEffectivePrice = (rateId: string, specPrice: number | null): number | null => {
     if (Object.hasOwn(ratePrices, rateId)) {
@@ -208,7 +223,15 @@ export function CalculatorView({
 
   return (
     <>
-      <HeroHeader spec={spec} totals={totals} />
+      <HeroHeader
+        spec={spec}
+        totals={totals}
+        records={records}
+        effSettings={effSettings}
+        now={now}
+        onSaveSetting={onSaveSetting}
+        onEditSetting={onEditSetting}
+      />
 
       <main class="wu-body" style={{ paddingBottom: "152px" }}>
         <div class="wu-list" style={{ marginTop: "14px" }}>
@@ -445,6 +468,7 @@ export function CalculatorView({
           spec={spec}
           title={`${spec.action.label} · ${formatMoneyPaise(bill.totalPaise)}`}
           knownPeople={[]}
+          effSettings={effSettings}
           onSave={async (res: EntrySheetResult) => {
             const ok = await commitBill(res.values);
             if (ok) setExtraSheetOpen(false);
