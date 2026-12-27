@@ -492,9 +492,11 @@ export function ChangeAppHeroButton({ lang }: { lang: AppSpec["lang"] }) {
       class="wu-change-hero-btn"
       onClick={openChange}
       data-testid="change-app-btn"
+      aria-label={strings.changeApp}
+      title={strings.changeApp}
     >
-      <UiIcon name="edit" size={15} />
-      <span>{strings.changeApp}</span>
+      <UiIcon name="edit" size={18} />
+      <span class="wu-change-hero-word">{strings.changeApp}</span>
     </button>
   );
 }

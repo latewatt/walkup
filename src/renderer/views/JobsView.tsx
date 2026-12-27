@@ -12,7 +12,7 @@ import {
 } from "../format";
 import { AppIcon, UiIcon } from "../icons";
 import { getStrings } from "../strings";
-import { computeTotals, dueList, hasDueNowCountTotal, withComputed } from "../totals";
+import { computeTotals, dueList, hasDueNowTotal, withComputed } from "../totals";
 import { EntrySheet, type EntrySheetResult } from "../components/EntrySheet";
 import { HeroHeader } from "../components/HeroHeader";
 
@@ -64,7 +64,7 @@ export function JobsView({
 
   const totals = useMemo(() => {
     const base = computeTotals(spec, records, now, effSettings);
-    if (hasDueNowCountTotal(spec)) return base;
+    if (hasDueNowTotal(spec)) return base;
     const dueNowCount = dueList(
       spec,
       { records, settings: effSettings },
