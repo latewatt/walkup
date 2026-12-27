@@ -2444,7 +2444,7 @@ AppSpec keys ONLY:
 - "totals" (0..4, MUST be [] for "timer"): { "id"?: ascii_id, "label": 1..40 chars, "op": ${JSON.stringify(TOTAL_OPS)}, "plus"?: string[], "minus"?: string[], "period": ${JSON.stringify(PERIODS)}, "where"?: { "field": string, "is": boolean }, "formula"?: string, "field"?: string, "unit"?: "money"|"number"|"days"|"hours", "yearly"?: boolean }.
   - Never mix "money" and "number" in one sum. Never add money to number in a formula unless one side is a plain number literal.
 - Every kind below is INVALID without its own block, in exactly this shape:
-  - "calculator": { "rates": [{ "id": ascii_id, "label": "<item>", "unit": "<piece, kg, hour>", "price": number|null }] }. One rate per item with its stated price. The app itself asks how many of each and adds up the bill, so use fields: [] and no rate settings.
+  - "calculator": { "rates": [{ "id": ascii_id, "label": "<item>", "unit": "<piece, kg, hour, in their language>", "price": number|null }] }. One rate per item with its stated price. The app itself asks how many of each and adds up the bill, so use fields: [] and no rate settings.
   - "counter": { "items": [{ "id": ascii_id, "label": "<item>", "step": 1, "price": number|null }], "reset": "daily"|"never" }, with fields: [] always. A target goes in "settings" plus "goal".
   - "jobs": { "due": "<date field id>", "doneLabel": "<button text>" }
   - "balance": { "person": "<person field id>", "amount": "<the one money field id>", "gave": "<button text>", "got": "<button text>", "side": "they_owe"|"i_owe" }. Money only, never a number of things.

@@ -31,6 +31,28 @@ const AMOUNT: Record<string, string> = {
   "ur-IN": "رقم",
 };
 
+/** Everyday units the model tends to leave in English: piece, kg, metre, hour, litre. */
+const UNITS: Record<string, [string, string, string, string, string]> = {
+  "hi-IN": ["पीस", "किलो", "मीटर", "घंटा", "लीटर"],
+  "mr-IN": ["नग", "किलो", "मीटर", "तास", "लिटर"],
+  "bn-IN": ["পিস", "কেজি", "মিটার", "ঘণ্টা", "লিটার"],
+  "gu-IN": ["નંગ", "કિલો", "મીટર", "કલાક", "લિટર"],
+  "pa-IN": ["ਪੀਸ", "ਕਿਲੋ", "ਮੀਟਰ", "ਘੰਟਾ", "ਲੀਟਰ"],
+  "ta-IN": ["பீஸ்", "கிலோ", "மீட்டர்", "மணி நேரம்", "லிட்டர்"],
+  "te-IN": ["పీస్", "కిలో", "మీటర్", "గంట", "లీటర్"],
+  "kn-IN": ["ಪೀಸ್", "ಕಿಲೋ", "ಮೀಟರ್", "ಗಂಟೆ", "ಲೀಟರ್"],
+  "ml-IN": ["പീസ്", "കിലോ", "മീറ്റർ", "മണിക്കൂർ", "ലിറ്റർ"],
+  "od-IN": ["ପିସ୍", "କିଲୋ", "ମିଟର", "ଘଣ୍ଟା", "ଲିଟର"],
+  "ur-IN": ["پیس", "کلو", "میٹر", "گھنٹہ", "لیٹر"],
+};
+const UNIT_WORDS = [
+  /^(pc|pcs|pieces?)\.?$/i,
+  /^(kgs?|kilos?|kilograms?)\.?$/i,
+  /^(m|met(er|re)s?)\.?$/i,
+  /^(h|hrs?|hours?)\.?$/i,
+  /^(l|ltrs?|lit(er|re)s?)\.?$/i,
+];
+
 /** Cuts at the last full sentence that fits, or returns null when none does. */
 export function fitSentences(text: string, max: number): string | null {
   const clean = text.trim();
@@ -63,6 +85,34 @@ export function repairShape(app: Obj, isPerPersonLabel: (label: string) => boole
         ...moved.map((s) => ({ id: s.id, label: s.label, type: s.type === "text" && !perEntry.has(s.id) ? "text" : "person" })),
         ...app.fields,
       ];
+    }
+  }
+
+  if (isObj(app.calculator)) {
+    for (const rate of objects(app.calculator.rates)) {
+      const unit = typeof rate.unit === "string" ? rate.unit.trim() : "";
+      const at = UNIT_WORDS.findIndex((re) => re.test(unit));
+      const own = UNITS[String(app.lang)]?.[at];
+      if (own) rate.unit = own;
+    }
+  }
+
+  // Nobody gave a list of names, so don't make them fill one in before they can start.
+  // Turns and equal splits do need everyone's name.
+  if (Array.isArray(app.settings) && app.kind !== "turns") {
+    const needed = isObj(app.group) ? app.group.people : null;
+    const nestedGroups = objects(app.totals).some((t) => isObj(t.group) || t.op === "group");
+    if (!nestedGroups) {
+      const drop = objects(app.settings).filter(
+        (x) =>
+          x.type === "names" &&
+          (x.value == null || (Array.isArray(x.value) && x.value.length === 0)) &&
+          x.id !== needed,
+      );
+      app.settings = app.settings.filter((x) => !drop.includes(x as Obj));
+      for (const f of objects(app.fields)) {
+        if (drop.some((d) => d.id === f.from)) delete f.from;
+      }
     }
   }
 

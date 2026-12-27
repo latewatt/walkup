@@ -146,6 +146,30 @@ describe("shape repairs", () => {
     expect(findFreeCheckErrors(idle.value, "shirts").join()).toContain("changing it does nothing");
   });
 
+  it("writes everyday units in the person's language", () => {
+    const app = appOf({
+      kind: "calculator",
+      name: "बिल",
+      lang: "hi-IN",
+      action: { label: "बिल बनाएं" },
+      fields: [],
+      totals: [],
+      calculator: { rates: [{ id: "shirt", label: "शर्ट", unit: "piece", price: 10 }] },
+    });
+    expect(app.calculator!.rates[0]!.unit).toBe("पीस");
+  });
+
+  it("does not ask for a list of names nobody mentioned", () => {
+    const app = appOf({
+      kind: "list",
+      settings: [{ id: "people", label: "People", type: "names", value: null }],
+      fields: [{ ...person, from: "people" }, sold],
+      totals: [{ label: "Sold", op: "sum", plus: ["sold"], period: "all" }],
+    });
+    expect(app.settings).toEqual([]);
+    expect(app.fields[0]!.from).toBeUndefined();
+  });
+
   it("merges two money boxes into one amount with two buttons", () => {
     const app = appOf({
       kind: "balance",
