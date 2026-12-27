@@ -696,6 +696,8 @@ export function AppView({ spec, appId }: AppViewProps) {
       }
 
       if (action.do === "undo") {
+        // An answer worked out before the undo is no longer true
+        setVoiceAnswer(null);
         await performVoiceUndo();
         return;
       }
