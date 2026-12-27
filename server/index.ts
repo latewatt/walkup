@@ -59,6 +59,7 @@ import {
   type PreviousTurn,
 } from "./understand.js";
 import { createUseHandler } from "./use.js";
+import { createChangeHandler } from "./change.js";
 
 loadWalkupEnv();
 
@@ -1246,6 +1247,26 @@ export function createServerApp(options: ServerOptions = {}): Hono {
           : "";
         const line = `${entry.time} method=${entry.method} path=${entry.path} cost=${entry.costInr.toFixed(4)} duration_ms=${entry.durationMs}${extra} outcome=${entry.outcome}`;
         logger(line, entry);
+      },
+    }),
+  );
+
+  app.post(
+    "/api/change",
+    createChangeHandler({
+      lookupApp,
+      storage,
+      limits,
+      bodyGate,
+      sarvamClient,
+      getRemoteAddress: getSocketRemoteAddress,
+      resolvePublicOrigin: (req) =>
+        resolveReachableOrigin(req, options.publicUrl, env),
+      assertHostedReady,
+      logChange: (costInr, durationMs, outcome, calls) => {
+        logRequest("POST", "/api/change", costInr, durationMs, outcome, {
+          calls: calls ?? 0,
+        });
       },
     }),
   );

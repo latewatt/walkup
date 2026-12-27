@@ -1,0 +1,282 @@
+[
+  {
+    "id": "c01",
+    "lang": "hi-IN",
+    "category": "add",
+    "appKey": "list.hi",
+    "voice": true,
+    "text": "टोल का भी एक खाना जोड़ो",
+    "expected": {
+      "useDo": "change",
+      "check": "add_field_money",
+      "expectLoss": false
+    }
+  },
+  {
+    "id": "c02",
+    "lang": "en-IN",
+    "category": "change_number",
+    "appKey": "list-savings.en",
+    "voice": true,
+    "text": "Make the target 50000",
+    "expected": {
+      "useDo": "change",
+      "check": "setting_value",
+      "settingId": "target",
+      "value": 50000,
+      "expectLoss": false
+    }
+  },
+  {
+    "id": "c03",
+    "lang": "hi-IN",
+    "category": "rename",
+    "appKey": "counter.hi",
+    "voice": true,
+    "text": "चाय की जगह अदरक चाय नाम रखो",
+    "expected": {
+      "useDo": "change",
+      "check": "rename_counter_item",
+      "itemId": "chai",
+      "labelContains": "अदरक",
+      "expectLoss": false
+    }
+  },
+  {
+    "id": "c04",
+    "lang": "ta-IN",
+    "category": "loss_remove",
+    "appKey": "balance.ta",
+    "voice": true,
+    "text": "போன் நம்பர் பெட்டியை நீக்கு",
+    "expected": {
+      "useDo": "change",
+      "check": "remove_field",
+      "fieldId": "phone",
+      "expectLoss": true,
+      "expectedLossCount": 2
+    }
+  },
+  {
+    "id": "c05",
+    "lang": "en-IN",
+    "category": "add_turn_person",
+    "appKey": "turns-kitchen.en",
+    "voice": true,
+    "text": "Add Priya to the kitchen rotation",
+    "expected": {
+      "useDo": "change",
+      "check": "add_turn_person",
+      "settingId": "members",
+      "person": "Priya",
+      "expectLoss": false
+    }
+  },
+  {
+    "id": "c06",
+    "lang": "hi-IN",
+    "category": "change_price",
+    "appKey": "calculator-ironing.hi",
+    "voice": false,
+    "text": "शर्ट का दाम 15 रुपये कर दो",
+    "expected": {
+      "useDo": "change",
+      "check": "rate_price",
+      "rateId": "shirt",
+      "price": 15,
+      "expectLoss": false
+    }
+  },
+  {
+    "id": "c07",
+    "lang": "kn-IN",
+    "category": "change_price",
+    "appKey": "calculator.kn",
+    "voice": false,
+    "text": "ಸೇವಂತಿಗೆ ದರ 70 ರೂಪಾಯಿ ಹಾಕು",
+    "expected": {
+      "useDo": "change",
+      "check": "rate_price",
+      "rateId": "sevanthige",
+      "price": 70,
+      "expectLoss": false
+    }
+  },
+  {
+    "id": "c08",
+    "lang": "kn-IN",
+    "category": "add",
+    "appKey": "calculator.kn",
+    "voice": false,
+    "text": "ಕಾಕಡ ಹೂವು 40 ರೂಪಾಯಿ ಮೀಟರ್ ಸೇರಿಸು",
+    "expected": {
+      "useDo": "change",
+      "check": "add_rate",
+      "price": 40,
+      "expectLoss": false
+    }
+  },
+  {
+    "id": "c09",
+    "lang": "te-IN",
+    "category": "add",
+    "appKey": "jobs.te",
+    "voice": false,
+    "text": "అడ్వాన్స్ డబ్బు బాక్స్ కూడా చేర్చు",
+    "expected": {
+      "useDo": "change",
+      "check": "add_field_money",
+      "expectLoss": false
+    }
+  },
+  {
+    "id": "c10",
+    "lang": "te-IN",
+    "category": "remove",
+    "appKey": "jobs.te",
+    "voice": false,
+    "text": "ఫోన్ నంబర్ బాక్స్ తీసేయి",
+    "expected": {
+      "useDo": "change",
+      "check": "remove_field",
+      "fieldId": "phone",
+      "expectLoss": false
+    }
+  },
+  {
+    "id": "c11",
+    "lang": "bn-IN",
+    "category": "add",
+    "appKey": "list_bn",
+    "voice": false,
+    "text": "ডিজেলের ঘরও যোগ করো",
+    "expected": {
+      "useDo": "change",
+      "check": "add_field_money",
+      "expectLoss": false
+    }
+  },
+  {
+    "id": "c12",
+    "lang": "bn-IN",
+    "category": "rename",
+    "appKey": "list_bn",
+    "voice": false,
+    "text": "আয়ের বদলে বিক্রি নাম দাও",
+    "expected": {
+      "useDo": "change",
+      "check": "rename_field",
+      "fieldId": "income",
+      "labelContains": "বিক্রি",
+      "expectLoss": false
+    }
+  },
+  {
+    "id": "c13",
+    "lang": "en-IN",
+    "category": "change_number",
+    "appKey": "formula-split.en",
+    "voice": false,
+    "text": "Change the number of people to 6",
+    "expected": {
+      "useDo": "change",
+      "check": "setting_value",
+      "settingId": "people",
+      "value": 6,
+      "expectLoss": false
+    }
+  },
+  {
+    "id": "c14",
+    "lang": "en-IN",
+    "category": "change_price",
+    "appKey": "list-milk.en",
+    "voice": false,
+    "text": "Change the price per litre to 65",
+    "expected": {
+      "useDo": "change",
+      "check": "setting_value",
+      "settingId": "rate",
+      "value": 65,
+      "expectLoss": false
+    }
+  },
+  {
+    "id": "c15",
+    "lang": "en-IN",
+    "category": "add",
+    "appKey": "cycle-plants.en",
+    "voice": false,
+    "text": "Add a location box so I know where each plant is",
+    "expected": {
+      "useDo": "change",
+      "check": "add_field_text",
+      "expectLoss": false
+    }
+  },
+  {
+    "id": "c16",
+    "lang": "en-IN",
+    "category": "add",
+    "appKey": "timer.en",
+    "voice": false,
+    "text": "Add a 2 minute egg timer preset",
+    "expected": {
+      "useDo": "change",
+      "check": "add_timer_preset",
+      "seconds": 120,
+      "expectLoss": false
+    }
+  },
+  {
+    "id": "c17",
+    "lang": "hi-IN",
+    "category": "add",
+    "appKey": "counter.hi",
+    "voice": false,
+    "text": "15 रुपये की कॉफ़ी भी जोड़ो",
+    "expected": {
+      "useDo": "change",
+      "check": "add_counter_item",
+      "price": 15,
+      "expectLoss": false
+    }
+  },
+  {
+    "id": "c18",
+    "lang": "ta-IN",
+    "category": "rename",
+    "appKey": "balance.ta",
+    "voice": false,
+    "text": "சாமான் என்பதை குறிப்பு என்று மாற்று",
+    "expected": {
+      "useDo": "change",
+      "check": "rename_field",
+      "fieldId": "item",
+      "labelContains": "குறிப்பு",
+      "expectLoss": false
+    }
+  },
+  {
+    "id": "c19",
+    "lang": "hi-IN",
+    "category": "really_record",
+    "appKey": "list.hi",
+    "voice": false,
+    "text": "आज कमाई 600 और डीज़ल 150 लिखो",
+    "expected": {
+      "useDo": "add"
+    }
+  },
+  {
+    "id": "c20",
+    "lang": "en-IN",
+    "category": "really_record",
+    "appKey": "list-savings.en",
+    "voice": false,
+    "text": "Add 500 for Ramesh",
+    "expected": {
+      "useDo": "add"
+    }
+  }
+]

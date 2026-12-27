@@ -7,7 +7,11 @@ import { fetchAppById } from "../lib/api";
 import { findSavedExample } from "../lib/examples";
 import { getMomentCopy } from "../lib/i18n";
 import { applyAppleTouchIconPng } from "../lib/appIconPng";
-import { loadCachedSpec, saveCachedSpec } from "../lib/specCache";
+import {
+  loadCachedSpec,
+  resolveAppAlias,
+  saveCachedSpec,
+} from "../lib/specCache";
 import { ShareSheet } from "./ShareSheet";
 
 export interface AppPageProps {
@@ -39,38 +43,43 @@ function applyAppDocumentHead(id: string, spec: AppSpec): void {
 }
 
 export function AppPage({ appId, publicOrigin, onGoHome }: AppPageProps) {
+  const [activeId, setActiveId] = useState<string>(() => resolveAppAlias(appId));
   const [state, setState] = useState<LoadState>(() => {
-    const builtin = findSavedExample(appId);
-    if (builtin) {
-      saveCachedSpec(appId, builtin.spec);
-      return { status: "ready", spec: builtin.spec, publicOrigin };
-    }
-    const cached = loadCachedSpec(appId);
+    const targetId = resolveAppAlias(appId);
+    const cached = loadCachedSpec(targetId);
     if (cached) {
       return { status: "ready", spec: cached, publicOrigin };
+    }
+    const builtin = findSavedExample(targetId);
+    if (builtin) {
+      saveCachedSpec(targetId, builtin.spec);
+      return { status: "ready", spec: builtin.spec, publicOrigin };
     }
     return { status: "loading" };
   });
   const [shareOpen, setShareOpen] = useState(false);
 
   useEffect(() => {
-    const builtin = findSavedExample(appId);
-    if (builtin) {
-      saveCachedSpec(appId, builtin.spec);
-      setState({ status: "ready", spec: builtin.spec, publicOrigin });
+    const targetId = resolveAppAlias(appId);
+    setActiveId(targetId);
+
+    const cached = loadCachedSpec(targetId);
+    if (cached) {
+      setState({ status: "ready", spec: cached, publicOrigin });
       return;
     }
 
-    const cached = loadCachedSpec(appId);
-    if (cached) {
-      setState({ status: "ready", spec: cached, publicOrigin });
+    const builtin = findSavedExample(targetId);
+    if (builtin) {
+      saveCachedSpec(targetId, builtin.spec);
+      setState({ status: "ready", spec: builtin.spec, publicOrigin });
       return;
     }
 
     let cancelled = false;
     setState({ status: "loading" });
 
-    void fetchAppById(appId).then((res) => {
+    void fetchAppById(targetId).then((res) => {
       if (cancelled) return;
       if (res.ok) {
         saveCachedSpec(res.id, res.spec);
@@ -93,9 +102,9 @@ export function AppPage({ appId, publicOrigin, onGoHome }: AppPageProps) {
 
   useEffect(() => {
     if (state.status === "ready") {
-      applyAppDocumentHead(appId, state.spec);
+      applyAppDocumentHead(activeId, state.spec);
     }
-  }, [appId, state]);
+  }, [activeId, state]);
 
   if (state.status === "loading") {
     const copy = getMomentCopy("en-IN");
@@ -187,11 +196,25 @@ export function AppPage({ appId, publicOrigin, onGoHome }: AppPageProps) {
         </button>
       </div>
 
-      <AppView spec={state.spec} appId={appId} />
+      <AppView
+        spec={state.spec}
+        appId={activeId}
+        onAppChanged={(next) => {
+          setActiveId(next.appId);
+          setState({
+            status: "ready",
+            spec: next.spec,
+            publicOrigin: next.publicOrigin ?? state.publicOrigin ?? publicOrigin,
+          });
+          if (typeof window !== "undefined") {
+            window.history.replaceState({}, "", `/a/${next.appId}`);
+          }
+        }}
+      />
 
       {shareOpen && (
         <ShareSheet
-          appId={appId}
+          appId={activeId}
           spec={state.spec}
           publicOrigin={state.publicOrigin ?? publicOrigin}
           onClose={() => setShareOpen(false)}

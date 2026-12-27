@@ -38,7 +38,16 @@ ${pendingBlock}1. {"do":"add","entries":[{"values":{...},"direction"?: "gave"|"g
    - Marks a job/cycle item done, advances/sets a turn, or stops a timer. Include name if mentioned.
 4. {"do":"undo"}
    - Undo / take back the last entry ("undo", "wapas lo", "galat ho gaya", "cancel last", "hatao", "திரும்ப எடு", "వెనక్కి తీసుకో", "ಹಿಂದಕ್ಕೆ ತಗೋ").
-5. {"do":"unclear"}
+5. {"do":"change"}
+   - ONLY when the user clearly wants to modify the APP DESIGN itself, NOT add/log a record:
+     * Adding a new box/field/item/rate/preset/total not already in APP ("add a box for diesel", "diesel bhi jodo", "एक कॉलम जोड़ो", "add saree at 40", "add <new item> at 40 rupees per meter", "add a 15 minute timer", "add a phone number field").
+     * Removing a box/field/item/rate/preset/person ("remove the phone number", "फोन नंबर हटा दो", "remove saree").
+     * Renaming a field, item, button, or app ("call it chai instead of tea", "चाय की जगह कॉफी लिखो", "rename app to ...").
+     * Changing a target/goal/setting/rate price/turn member ("make the target 50000", "लक्ष्य 50000 करो", "set shirt price to 15", "शर्ट का दाम 15 करो", "add Priya to the rotation", "change rate to 86").
+   - NEVER use "change" for logging a normal entry/order/payment/count:
+     * "add 500 for Ramesh", "Ramesh 500", "2 chai", "3 shirts", "paid 300", "diesel 200" (when diesel is already a field!), "milk 50" -> ALWAYS "add", NEVER "change".
+   - TIE-BREAKER: If the speech could mean EITHER logging a record OR changing the app, ALWAYS treat it as a record ("add" or "done"), NEVER "change"!
+6. {"do":"unclear"}
    - When speech is unintelligible, irrelevant, or missing a required amount/detail so you would have to guess.
 
 CRITICAL RULES:
@@ -76,6 +85,15 @@ function summarizeSpecForPrompt(spec: AppSpec): Record<string, unknown> {
     totals,
   };
 
+  if (spec.settings.length > 0) {
+    out.settings = spec.settings.map((s) => ({
+      id: s.id,
+      label: s.label,
+      type: s.type,
+      value: s.value,
+    }));
+  }
+  if (spec.goal) out.goal = spec.goal;
   if (spec.balance) out.balance = spec.balance;
   if (spec.counter) {
     out.counter = {
@@ -83,6 +101,7 @@ function summarizeSpecForPrompt(spec: AppSpec): Record<string, unknown> {
         id: it.id,
         label: it.label,
         step: it.step,
+        price: it.price,
       })),
     };
   }
@@ -92,6 +111,7 @@ function summarizeSpecForPrompt(spec: AppSpec): Record<string, unknown> {
         id: r.id,
         label: r.label,
         unit: r.unit,
+        price: r.price,
       })),
     };
   }

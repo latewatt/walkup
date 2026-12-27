@@ -13,6 +13,7 @@ import { formatClock } from "../format";
 import { AppIcon, UiIcon } from "../icons";
 import { getStrings } from "../strings";
 import { computeTimerDisplay } from "../totals";
+import { ChangeAppHeroButton } from "../components/AppChangeUI";
 
 interface WakeLockSentinelLike {
   released?: boolean;
@@ -362,6 +363,7 @@ export function TimerView({
             <AppIcon name={spec.icon} size={24} />
           </span>
           <h1 class="wu-app-name">{spec.name}</h1>
+          <ChangeAppHeroButton lang={spec.lang} />
         </div>
 
         {isRepeat && (

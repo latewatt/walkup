@@ -448,6 +448,7 @@ export function validateUseAction(
   if (doKind === "undo") return { ok: true, action: { do: "undo" } };
   if (doKind === "yes") return { ok: true, action: { do: "yes" } };
   if (doKind === "no") return { ok: true, action: { do: "no" } };
+  if (doKind === "change") return { ok: true, action: { do: "change" } };
   if (doKind === "unclear") return { ok: true, action: { do: "unclear" } };
 
   const allNames = collectAllKnownNames(spec, knownNames);
@@ -846,7 +847,7 @@ export function validateUseAction(
           return {
             ok: false,
             code: "validation",
-            error: `unknown counter item "${itemId}" (valid: ${spec.counter.items.map((i) => i.id).join(", ")})`,
+            error: `unknown counter item "${itemId}" (valid: ${spec.counter.items.map((i) => i.id).join(", ")}). If the user is asking to add a NEW item to the app itself, return {"do":"change"}.`,
           };
         }
         itemId = matchedItem.id;
@@ -882,7 +883,7 @@ export function validateUseAction(
           return {
             ok: false,
             code: "validation",
-            error: `calculator add requires item from: ${spec.calculator.rates.map((r) => r.id).join(", ")}`,
+            error: `calculator add requires item from: ${spec.calculator.rates.map((r) => r.id).join(", ")}. If the user is asking to add a NEW rate/item to the app itself, return {"do":"change"}.`,
           };
         }
         const times =
