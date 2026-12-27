@@ -14,6 +14,8 @@ const isEmptyList = (v: unknown): boolean => !Array.isArray(v) || v.length === 0
 
 const PICK_ONE_OPS = new Set(["average", "min", "max", "latest"]);
 
+const isBlank = (t: Obj) => isEmptyList(t.plus) && isEmptyList(t.minus);
+
 const AMOUNT: Record<string, string> = {
   "en-IN": "Amount",
   "hi-IN": "रकम",
@@ -81,6 +83,19 @@ export function repairShape(app: Obj, isPerPersonLabel: (label: string) => boole
     }
   }
 
+  // A counter is tapped, so a typed number box beside it means the tap count itself.
+  if (app.kind === "counter" && isObj(app.counter) && Array.isArray(app.fields)) {
+    const typed = objects(app.fields);
+    if (typed.length === 1 && typed[0]!.type === "number" && !typed[0]!.formula) {
+      const id = typed[0]!.id;
+      app.fields = [];
+      for (const t of objects(app.totals)) {
+        if (t.field === id) delete t.field;
+        if (Array.isArray(t.plus)) t.plus = t.plus.map((x) => (x === id ? "count" : x));
+      }
+    }
+  }
+
   const fields = objects(app.fields);
   const knownIds = new Set([...objects(app.settings), ...fields].map((x) => x.id));
 
@@ -139,7 +154,10 @@ export function repairShape(app: Obj, isPerPersonLabel: (label: string) => boole
         t.op = "sum";
       }
     }
-    if (PICK_ONE_OPS.has(String(t.op)) && isEmptyList(t.plus)) {
+    if (
+      (PICK_ONE_OPS.has(String(t.op)) && isEmptyList(t.plus)) ||
+      (t.op === "sum" && isBlank(t) && !isObj(t.group) && !isObj(app.group) && app.kind !== "counter")
+    ) {
       if (isNumeric(t.field)) t.plus = [t.field];
       else if (numericIds.length === 1) t.plus = [numericIds[0]];
     }
@@ -205,6 +223,47 @@ export function repairShape(app: Obj, isPerPersonLabel: (label: string) => boole
           ),
       );
     }
+  }
+
+  // A counter with a target: its goal needs a total that adds up the taps.
+  if (app.kind === "counter" && isObj(app.counter)) {
+    const items = objects(app.counter.items);
+    if (!Array.isArray(app.totals)) app.totals = [];
+    const totals = app.totals as unknown[];
+    const targets = objects(app.settings).filter((x) => x.type === "number");
+    const goal = isObj(app.goal) ? app.goal : null;
+    const goalTotal = goal && objects(totals).find((t) => t.id === goal.of);
+    const target = targets.find((x) => x.id === goal?.target) ?? (targets.length === 1 ? targets[0] : null);
+    const inFormula = objects(totals).some(
+      (t) => typeof t.formula === "string" && t.formula.includes(String(target?.id)),
+    );
+    if (items.length === 1 && target && !goalTotal && !inFormula && totals.length < 4) {
+      const period = app.counter.reset === "daily" ? "today" : "all";
+      let sofar = objects(totals).find((t) => t.op === "sum" && t.where == null && t.period === period);
+      if (!sofar) {
+        sofar = { label: items[0]!.label, op: "sum", plus: ["count"], minus: [], period };
+        totals.unshift(sofar);
+      }
+      sofar.id ??= "so_far";
+      app.goal = { of: sofar.id, target: target.id };
+    }
+  }
+
+  // A price kept twice: the copy in settings would change nothing when edited.
+  const priced = [
+    ...(isObj(app.counter) ? objects(app.counter.items) : []),
+    ...(isObj(app.calculator) ? objects(app.calculator.rates) : []),
+  ].map((x) => x.price);
+  if (Array.isArray(app.settings) && priced.length > 0) {
+    const used = JSON.stringify([app.totals, app.goal, app.fields]);
+    app.settings = app.settings.filter(
+      (x) =>
+        !isObj(x) ||
+        !(x.type === "number" || x.type === "money") ||
+        x.value == null ||
+        !priced.includes(x.value) ||
+        used.includes(String(x.id)),
+    );
   }
 
   // Turns, cycles and timers name their button in their own block.

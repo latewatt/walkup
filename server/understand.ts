@@ -1928,6 +1928,17 @@ export function findFreeCheckErrors(
     }
   }
 
+  // A number that can be edited but changes nothing on screen
+  const formulas = [...spec.fields, ...spec.totals].map((x) => x.formula ?? "").join(" ");
+  for (const setting of spec.settings) {
+    if (setting.type !== "number" && setting.type !== "money") continue;
+    if (spec.goal?.target === setting.id) continue;
+    if (new RegExp(`\\b${setting.id}\\b`).test(formulas)) continue;
+    errors.push(
+      `app.settings ("${setting.id}"): nothing uses this number, so changing it does nothing. Use it in a formula or as "goal.target", or remove it.`,
+    );
+  }
+
   // 3. A computed field nobody shows
   const computedFields = spec.fields.filter((f) => f.formula !== undefined);
   if (computedFields.length > 0) {
@@ -2129,6 +2140,21 @@ export function buildCheckPayload(
       `Balance: side=${spec.balance.side}, increases_balance="${spec.balance.gave}", decreases_balance="${spec.balance.got}"`,
     );
   }
+  const priceList = (items: { label: string; price: number | null }[]) =>
+    items.map((x) => `${x.label}=${x.price ?? "[asked in app]"}`).join(", ");
+  if (spec.calculator) {
+    lines.push(
+      `Bill: the app asks how many of each, multiplies by its price and adds up: ${priceList(spec.calculator.rates)}`,
+    );
+  }
+  if (spec.counter) {
+    const items = spec.counter.items;
+    const shown = items.some((x) => x.price !== null)
+      ? priceList(items)
+      : items.map((x) => x.label).join(", ");
+    lines.push(`Tap buttons, each tap counts one: ${shown} (reset ${spec.counter.reset})`);
+  }
+  if (spec.goal) lines.push("Goal: the app shows the target, how many are left, and progress");
   if (spec.turns) {
     lines.push(`Turns: advance=${spec.turns.advance}, doneLabel="${spec.turns.doneLabel}"`);
   }
@@ -2380,6 +2406,8 @@ Always put "plan" as the FIRST key of your JSON:
 6. **What is due every N days** (recurring chores, regular upkeep, periodic checks):
    Use kind "cycle". Needs >= 3 fields: first a "text" or "person" field (the item), a typed "number" field (every N days), and a "date" field (last done). Block "cycle": { "every": "<num_field>", "last": "<date_field>", "doneLabel": "<button text>" }. For a count of items due now, add a total with op "count" and where: { "field": "due_now", "is": true }.
 7. **One-off tasks or orders with due dates** (customer work orders, scheduled tasks, upcoming bills):
+   Also use it for things lent, rented or hired out that must come back: who has them, how many (a "number" field), and the return date; total "sum" of the number where { "field": "done", "is": false } is how many are still out.
+   "due_now" means due today OR late, so label it that way, never just "today".
    Use kind "jobs". Needs >= 2 fields including a "date" field ("jobs.due") and "jobs.doneLabel". Never add a separate "yesno" field for done. Use where: { "field": "done", "is": false } for unfinished, or where: { "field": "due_now", "is": true } for due today/overdue and not done.
 8. **A running credit/debt balance per person** (who owes whom over time):
    Use kind "balance". Needs a "person" field, a "money" field, totals: [{ "label": "...", "op": "balance", "period": "all" }], and "balance": { "person": "<person_id>", "amount": "<money_id>", "gave": "...", "got": "...", "side": "they_owe"|"i_owe" }.
@@ -2388,7 +2416,7 @@ Always put "plan" as the FIRST key of your JSON:
    - Write clear "gave"/"got" button labels for that direction. If it is unclear who owes whom, pick a sensible "side" and ask in "question".
 9. **Fixed per-unit rate billing** (billing per piece, per metre, per kg, per hour):
    Use kind "calculator" ONLY when billing fixed unit rates (qty x rate). Keep fields: [] unless an extra non-item detail is needed. Built-in summable ids: "amount" (money), "quantity" (number). Never use "calculator" for variable daily earnings/expenses.
-10. **Tallying identical fixed taps** (identical units, rounds, or fixed-price sales):
+10. **Tallying identical fixed taps** (identical units, laps, prayers or rounds even when there is a target, or fixed-price sales):
    Use kind "counter", fields: [], "counter": { "items": [{ "id", "label", "step", "price": number|null }], "reset": "daily"|"never" }. Put any stated per-tap price directly in "counter.items[i].price" (NOT in "settings"). Built-in summable ids: "count" (number) and "amount" (money, ONLY when >= 1 item has non-null price).
 11. **Timing or repeating intervals** (countdown for N minutes, repeating buzzer every N minutes/hours):
    Use kind "timer", fields: [], totals: [], "timer": { "mode": "down"|"up"|"repeat", "presets": [{ "label", "seconds" }] }. Use "repeat" for "every N min/hour" and ALWAYS set "notice" saying it only rings while the app stays open. NEVER use "timer" when no duration is spoken or to log times of day.
@@ -2415,8 +2443,15 @@ AppSpec keys ONLY:
 - "action": { "label": 1..32 chars }
 - "totals" (0..4, MUST be [] for "timer"): { "id"?: ascii_id, "label": 1..40 chars, "op": ${JSON.stringify(TOTAL_OPS)}, "plus"?: string[], "minus"?: string[], "period": ${JSON.stringify(PERIODS)}, "where"?: { "field": string, "is": boolean }, "formula"?: string, "field"?: string, "unit"?: "money"|"number"|"days"|"hours", "yearly"?: boolean }.
   - Never mix "money" and "number" in one sum. Never add money to number in a formula unless one side is a plain number literal.
-- A kind "turns" app is invalid without its "turns" block, and "cycle" without its "cycle" block. "action" is always required.
-- In "balance", "gave" and "got" are button labels for the person (never field ids), and one single money field serves both.
+- Every kind below is INVALID without its own block, in exactly this shape:
+  - "calculator": { "rates": [{ "id": ascii_id, "label": "<item>", "unit": "<piece, kg, hour>", "price": number|null }] }. One rate per item with its stated price. The app itself asks how many of each and adds up the bill, so use fields: [] and no rate settings.
+  - "counter": { "items": [{ "id": ascii_id, "label": "<item>", "step": 1, "price": number|null }], "reset": "daily"|"never" }, with fields: [] always. A target goes in "settings" plus "goal".
+  - "jobs": { "due": "<date field id>", "doneLabel": "<button text>" }
+  - "balance": { "person": "<person field id>", "amount": "<the one money field id>", "gave": "<button text>", "got": "<button text>", "side": "they_owe"|"i_owe" }. Money only, never a number of things.
+  - "turns": { "people": "<names setting id>", "advance": "daily"|"weekly"|"done", "doneLabel": "<button text>" }
+  - "cycle": { "every": "<number field id>", "last": "<date field id>", "doneLabel": "<button text>" }
+  - "timer": { "mode": "down"|"up"|"repeat", "presets": [{ "label": "<text>", "seconds": number }] }
+- "action" is always required.
 - Optional blocks: include ONLY the block matching "kind" ("balance", "calculator", "jobs", "counter", "timer", "turns", "cycle") plus optional "goal" (not on timer) and "group" (list only). Omit all unused blocks.
 
 ## Language & questions

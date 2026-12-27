@@ -2142,7 +2142,7 @@ export function sampleState(spec: AppSpec, now: Date): AppState {
     const r0 = rates[0]!;
     const r1 = rates[1] ?? r0;
     const bill1 = calculateBill(rates, { [r0.id]: 2 }, overrides);
-    const bill2 = calculateBill(rates, { [r1.id]: 1.5 }, overrides);
+    const bill2 = calculateBill(rates, { [r1.id]: 3 }, overrides);
     state = addEntry(
       spec,
       state,

@@ -104,6 +104,48 @@ describe("shape repairs", () => {
     expect(app.totals[1]).toMatchObject({ plus: ["sold"], minus: ["cost"], period: "all" });
   });
 
+  it("counts taps when a counter also has a typed number box", () => {
+    const app = appOf({
+      kind: "counter",
+      fields: [{ id: "done_rounds", label: "Rounds", type: "number" }],
+      counter: { items: [{ id: "round", label: "Round", step: 1, price: null }], reset: "never" },
+      totals: [{ id: "sofar", label: "Rounds done", op: "sum", plus: ["done_rounds"], period: "all" }],
+    });
+    expect(app.fields).toEqual([]);
+    expect(app.totals[0]).toMatchObject({ plus: ["count"] });
+  });
+
+  it("gives a counter's target something to count towards", () => {
+    const app = appOf({
+      kind: "counter",
+      settings: [{ id: "target", label: "Target", type: "number", value: 108 }],
+      fields: [],
+      counter: { items: [{ id: "round", label: "Rounds", step: 1, price: null }], reset: "never" },
+    });
+    expect(app.goal).toMatchObject({ target: "target", of: app.totals[0]!.id });
+    expect(app.totals[0]).toMatchObject({ op: "sum", plus: ["count"], period: "all" });
+  });
+
+  it("drops a second copy of a price, and objects to a number nothing uses", () => {
+    const base = {
+      kind: "counter",
+      fields: [],
+      counter: {
+        items: [
+          { id: "shirt", label: "Shirt", step: 1, price: 10 },
+          { id: "saree", label: "Saree", step: 1, price: 40 },
+        ],
+        reset: "never",
+      },
+      totals: [],
+    };
+    const copy = { id: "rate", label: "Shirt rate", type: "money", value: 10 };
+    expect(appOf({ ...base, settings: [copy] }).settings).toEqual([]);
+    const idle = reply({ ...base, settings: [{ ...copy, value: 7 }] });
+    if (!idle.ok) throw new Error(idle.errors.join("; "));
+    expect(findFreeCheckErrors(idle.value, "shirts").join()).toContain("changing it does nothing");
+  });
+
   it("merges two money boxes into one amount with two buttons", () => {
     const app = appOf({
       kind: "balance",
