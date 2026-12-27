@@ -1645,12 +1645,11 @@ export function groupRows(
 }
 
 /**
- * Returns true when a jobs or cycle app already defines a count total filtered by due_now: true.
+ * Returns true when a jobs or cycle app already shows a total of what is due now.
  */
-export function hasDueNowCountTotal(spec: AppSpec): boolean {
+export function hasDueNowTotal(spec: AppSpec): boolean {
   return spec.totals.some(
     (t) =>
-      t.op === "count" &&
       t.where?.field === "due_now" &&
       t.where.is === true,
   );
@@ -1852,7 +1851,7 @@ export function computeAll(
   // 6. Due items (cycle & jobs)
   if (spec.kind === "cycle" || spec.kind === "jobs") {
     const items = dueList(spec, state, now);
-    if (!hasDueNowCountTotal(spec)) {
+    if (!hasDueNowTotal(spec)) {
       const dueNowCount = items.filter((i) => i.dueNow).length;
       facts.push({
         where: "total",

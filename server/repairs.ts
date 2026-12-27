@@ -68,6 +68,9 @@ const LABEL_TODAY_ONLY_RE =
 const LABEL_UP_TO_TODAY_RE =
   /(?:\b(?:till|until|up\s*to|as\s+of)\s+today\b|आज\s*(?:तक|पर्यंत)|आजपर्यंत|இன்று\s*வரை|ఈరోజు\s*వరకు|నేటి\s*వరకు|ಇಂದಿನವರೆಗೆ|ಇಂದಿನ\s*ವರೆಗೆ|আজ\s*পর্যন্ত|আজকে?\s*পর্যন্ত|આજ\s*સુધી|ഇന്ന്\s*വരെ|ഇന്നുവരെ|ਅੱਜ\s*ਤੱਕ|ଆଜି\s*(?:ପର୍ଯ୍ୟନ୍ତ|ଯାଏ))/iu;
 
+export const LABEL_MONEY_RE =
+  /(?:₹|\brs\b|\brupees?\b|\bamount\b|\bmoney\b|\bearnings?\b|\bcash\b|रकम|रक्कम|पैसे|रुपय|रुपए|कमाई|টাকা|পয়সা|பணம்|தொகை|ரூபாய்|డబ్బు|రూపాయ|ಹಣ|ರೂಪಾಯಿ|തുക|രൂപ|പണം|રકમ|રૂપિયા|પૈસા|ਪੈਸੇ|ਰੁਪਏ|ਰਕਮ|ଟଙ୍କା|ପଇସା)/iu;
+
 export function saysToday(label: string): boolean {
   return LABEL_TODAY_ONLY_RE.test(label) && !LABEL_UP_TO_TODAY_RE.test(label);
 }
@@ -105,6 +108,64 @@ export function repairShape(app: Obj, isPerPersonLabel: (label: string) => boole
     }
   }
 
+  // Taps keep no details. If details were asked for, each thing counted is an entry in a list.
+  if (
+    app.kind === "counter" &&
+    objects(app.fields).some((f) => f.formula == null && f.type !== "number") &&
+    !JSON.stringify(app.totals ?? []).includes('"amount"') &&
+    !(isObj(app.counter) && objects(app.counter.items).some((i) => i.price != null))
+  ) {
+    app.kind = "list";
+    delete app.counter;
+    for (const t of objects(app.totals)) {
+      if (t.op === "sum" && Array.isArray(t.plus) && t.plus.length === 1 && t.plus[0] === "count") {
+        t.op = "count";
+        t.plus = [];
+      }
+    }
+  }
+
+  // "Only the bikes" cannot be a filter here, but a table per type answers the same question
+  if (app.kind === "list" && Array.isArray(app.totals)) {
+    const typed = objects(app.fields).filter((f) => f.formula == null);
+    const perType = objects(app.totals).filter((t) => isObj(t.where) && typeof t.where.is === "string");
+    const by = typed.find((f) => perType.some((t) => isObj(t.where) && t.where.field === f.id));
+    if (perType.length > 0 && by && (by.type === "text" || by.type === "person")) {
+      const wanted = perType.flatMap((t) => (Array.isArray(t.plus) ? t.plus : []));
+      const sum =
+        typed.find((f) => wanted.includes(f.id) && (f.type === "number" || f.type === "money")) ??
+        typed.find((f) => f.type === "number" || f.type === "money");
+      if (sum) {
+        app.totals = app.totals.filter((t) => !perType.includes(t as Obj));
+        if (!isObj(app.group)) app.group = { by: by.id, sum: sum.id, even: false };
+      }
+    }
+    // Comparisons are not sums
+    app.fields = objects(app.fields).filter(
+      (f) => !(typeof f.formula === "string" && /[=<>?'"]/.test(f.formula)),
+    );
+  }
+
+  // Adding up names can only mean how many entries there are
+  const wordy = new Set(
+    objects(app.fields).filter((f) => f.type === "text" || f.type === "person").map((f) => f.id),
+  );
+  for (const t of objects(app.totals)) {
+    if (
+      (t.op === "sum" || t.op === "count") &&
+      Array.isArray(t.plus) &&
+      t.plus.length > 0 &&
+      t.plus.every((id) => wordy.has(id))
+    ) {
+      t.op = "count";
+      t.plus = [];
+    }
+    // "due_now" is our own word in jobs and cycles, and a total rarely needs a name
+    if (t.id === "due_now" && !JSON.stringify([app.goal ?? null, objects(app.totals).map((o) => o.formula)]).includes("due_now")) {
+      delete t.id;
+    }
+  }
+
   // The price of the one thing being counted was written as a setting that nothing can use
   if (app.kind === "counter" && isObj(app.counter) && Array.isArray(app.settings)) {
     const items = objects(app.counter.items);
@@ -125,6 +186,21 @@ export function repairShape(app: Obj, isPerPersonLabel: (label: string) => boole
       item.price = price.value;
       app.settings = app.settings.filter((s) => s !== price);
       if (isObj(app.goal) && app.goal.target === price.id) delete app.goal;
+    }
+  }
+
+  // Taps with a price add up to money, so a total named as money must not add up the taps
+  if (app.kind === "counter" && isObj(app.counter) && objects(app.counter.items).some((i) => i.price != null)) {
+    for (const t of objects(app.totals)) {
+      const plus = Array.isArray(t.plus) ? t.plus : [];
+      if (
+        t.op === "sum" &&
+        (plus.length === 0 || (plus.length === 1 && plus[0] === "count")) &&
+        typeof t.label === "string" &&
+        LABEL_MONEY_RE.test(t.label)
+      ) {
+        t.plus = ["amount"];
+      }
     }
   }
 
@@ -165,7 +241,7 @@ export function repairShape(app: Obj, isPerPersonLabel: (label: string) => boole
         !(
           isObj(s) &&
           s.value == null &&
-          (s.type === "money" || s.type === "number") &&
+          s.type !== "names" &&
           !new RegExp(`(?<![A-Za-z0-9_])${String(s.id).replace(/\W/g, "")}(?![A-Za-z0-9_])`).test(used)
         ),
     );

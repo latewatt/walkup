@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { fitSentences, saysToday } from "../server/repairs";
-import { findFreeCheckErrors, normalizeReplyInput } from "../server/understand";
+import { dropBrokenTotals, findFreeCheckErrors, normalizeReplyInput } from "../server/understand";
 import { parseReply } from "../src/spec";
 
 const reply = (app: Record<string, unknown>) =>
@@ -32,7 +32,7 @@ describe("shape repairs", () => {
     expect(priced.counter?.items[0]?.price).toBe(50);
     expect(priced.settings).toEqual([]);
     expect(priced.goal).toBeUndefined();
-    expect(priced.totals[0]?.period).toBe("today");
+    expect(priced.totals[0]).toMatchObject({ period: "today", plus: ["amount"] });
     const target = normalizeReplyInput({
       outcome: "app",
       app: { kind: "counter", counter, totals, settings: [{ id: "day_target", label: "Target", type: "money", value: 5000 }] },
@@ -49,6 +49,51 @@ describe("shape repairs", () => {
     });
     expect(app.totals[0]).toMatchObject({ plus: ["sold"], where: { field: "paid", is: false } });
     expect(app.settings).toEqual([]);
+  });
+
+  it("turns taps with details into a list, and one type's total into a table per type", () => {
+    const calls = appOf({
+      kind: "counter",
+      counter: { items: [{ id: "call", label: "Call", step: 1, price: null }], reset: "never" },
+      fields: [{ id: "why", label: "Reason", type: "text" }],
+      totals: [{ label: "Calls", op: "sum", plus: ["count"], period: "all" }],
+    });
+    expect(calls.kind).toBe("list");
+    expect(calls.totals[0]).toMatchObject({ op: "count", plus: [] });
+    const cash = appOf({
+      kind: "list",
+      fields: [{ id: "vehicle", label: "Vehicle", type: "text" }, sold],
+      totals: [
+        { label: "Bikes", op: "sum", plus: ["sold"], period: "all", where: { field: "vehicle", is: "bike" } },
+        { label: "Cash", op: "sum", plus: ["sold"], period: "all" },
+      ],
+    });
+    expect(cash.totals.map((x) => x.label)).toEqual(["Cash"]);
+    expect(cash.group).toMatchObject({ by: "vehicle", sum: "sold" });
+  });
+
+  it("refuses made-up numbers, one pot counted per entry, and money labels on plain numbers", () => {
+    const base = { kind: "list", settings: [{ id: "float", label: "Float", type: "money", value: 2000 }] };
+    const problems = (fields: unknown[], totals: unknown[]) => {
+      const r = reply({ ...base, fields, totals });
+      if (!r.ok) throw new Error(r.errors.join("; "));
+      return findFreeCheckErrors(r.value, "2000 in the morning", null).join("\n");
+    };
+    const left = { id: "left", label: "Left", type: "money", formula: "float - sold" };
+    expect(problems([sold, left], [{ label: "Cash left", op: "sum", plus: ["left"], period: "all" }])).toContain("again and again");
+    expect(problems([sold, { ...left, formula: "sold * 0.45" }], [{ label: "All", op: "sum", plus: ["sold"], period: "all" }])).toContain("0.45 was never said");
+    const pieces = { id: "pieces", label: "Pieces", type: "number" };
+    expect(problems([pieces], [{ label: "Total amount", op: "sum", plus: ["pieces"], period: "all" }])).toContain("label says money");
+  });
+
+  it("drops a broken total and says so, but not the only answer", () => {
+    const app = { v: 1, kind: "list", name: "T", lang: "en-IN", icon: "notebook", action: { label: "Add" }, settings: [], fields: [person, sold] };
+    const good = { label: "Sold", op: "sum", plus: ["sold"], minus: [], period: "all" };
+    const bad = { label: "Last", op: "latest", plus: ["who"], minus: [], period: "all" };
+    const kept = dropBrokenTotals({ outcome: "app", app: { ...app, totals: [good, bad] }, question: null, notice: null }, "", null);
+    expect(kept?.app?.totals).toHaveLength(1);
+    expect(kept?.notice).toContain("left out one total");
+    expect(dropBrokenTotals({ outcome: "app", app: { ...app, totals: [bad] }, question: null, notice: null }, "", null)).toBeNull();
   });
 
   it("knows today from up to today", () => {

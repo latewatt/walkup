@@ -1,4 +1,5 @@
 import type { Context } from "hono";
+import { saysToday } from "./repairs.js";
 import { parseReply, type AppSpec, type Reply } from "../src/spec.js";
 import {
   BodyReadGate,
@@ -215,7 +216,16 @@ export function findChangeCheckErrors(
   const oldNums = collectSpecNumbers(oldSpec);
   const oldNames = collectSpecNamesLower(oldSpec);
 
-  const rawFreeErrors = findFreeCheckErrors(reply, requestText, null);
+  // Wording and workings the app already had are not this change's fault
+  const before = new Set(findFreeCheckErrors({ ...reply, app: oldSpec }, requestText, null));
+  const rawFreeErrors = findFreeCheckErrors(reply, requestText, null).filter((e) => !before.has(e));
+  const alreadyThere = (t: AppSpec["totals"][number]) =>
+    oldSpec.totals.some(
+      (o) =>
+        o.label === t.label &&
+        o.period === t.period &&
+        JSON.stringify(o.where ?? null) === JSON.stringify(t.where ?? null),
+    );
   const errors: string[] = [];
 
   for (const err of rawFreeErrors) {
@@ -243,7 +253,9 @@ export function findChangeCheckErrors(
   const matchedOldTotals = new Set<number>();
   newSpec.totals.forEach((nt, idx) => {
     // 1) Check period word contradictions on any total
-    if (nt.period !== "today" && PERIOD_TODAY_RE.test(nt.label)) {
+    if (alreadyThere(nt) || nt.where?.field === "due_now") {
+      // Nothing to compare: unchanged, or due dates, which have their own label rule
+    } else if (nt.period !== "today" && PERIOD_TODAY_RE.test(nt.label)) {
       errors.push(
         `app.totals[${idx}].label ("${nt.label}"): says today/daily, but period is "${nt.period}"; update the label to match period "${nt.period}".`,
       );
@@ -288,7 +300,7 @@ export function findChangeCheckErrors(
       const whereChanged =
         JSON.stringify(ot.where ?? null) !== JSON.stringify(nt.where ?? null);
 
-      if (sameLabel && periodChanged) {
+      if (sameLabel && periodChanged && !(nt.period === "today" && saysToday(nt.label))) {
         errors.push(
           `app.totals[${idx}].label ("${nt.label}"): period changed from "${ot.period}" to "${nt.period}", so the old label no longer matches; update the label in ${oldSpec.lang} to reflect "${nt.period}".`,
         );

@@ -81,6 +81,11 @@ export interface RunDemoResult {
   answerAudioSkippedForMismatch: boolean;
 }
 
+/** Shortly before now, but never yesterday, so that today's totals include the samples. */
+function earlierToday(now: Date, ms: number): number {
+  return Math.max(startOfLocalDay(now).getTime(), now.getTime() - ms);
+}
+
 function findExampleOrThrow(slug: SavedExample["slug"]): SavedExample {
   const found = SAVED_EXAMPLES.find((ex) => ex.slug === slug);
   if (!found) {
@@ -104,7 +109,7 @@ export const DEMO_SCRIPTS: readonly DemoScript[] = [
     buildSampleRecords: (now: Date) => [
       {
         id: "sample_temple_1",
-        created: now.getTime() - 300_000,
+        created: earlierToday(now, 300_000),
         values: { count: 41 },
         counterItemId: "count",
         sample: true,
@@ -136,21 +141,21 @@ export const DEMO_SCRIPTS: readonly DemoScript[] = [
       return [
         {
           id: "sample_tent_1",
-          created: now.getTime() - 600_000,
+          created: earlierToday(now, 600_000),
           values: { person: "Asha", chairs: 40, due_back: todayKey },
           done: false,
           sample: true,
         },
         {
           id: "sample_tent_2",
-          created: now.getTime() - 480_000,
+          created: earlierToday(now, 480_000),
           values: { person: "Bala", chairs: 25, due_back: tomorrowKey },
           done: false,
           sample: true,
         },
         {
           id: "sample_tent_3",
-          created: now.getTime() - 360_000,
+          created: earlierToday(now, 360_000),
           values: { person: "Chitra", chairs: 35, due_back: inTwoDaysKey },
           done: false,
           sample: true,
@@ -192,7 +197,7 @@ export const DEMO_SCRIPTS: readonly DemoScript[] = [
     buildSampleRecords: (now: Date) => [
       {
         id: "sample_iron_1",
-        created: now.getTime() - 1_200_000,
+        created: earlierToday(now, 1_200_000),
         values: { amount: 70, quantity: 4 },
         billItems: [
           {
@@ -216,7 +221,7 @@ export const DEMO_SCRIPTS: readonly DemoScript[] = [
       },
       {
         id: "sample_iron_2",
-        created: now.getTime() - 600_000,
+        created: earlierToday(now, 600_000),
         values: { amount: 50, quantity: 2 },
         billItems: [
           {

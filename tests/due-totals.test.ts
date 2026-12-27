@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { parseSpec, type AppSpec, type Reply } from "../src/spec.js";
 import {
   computeAll,
-  hasDueNowCountTotal,
+  hasDueNowTotal,
   runScenario,
 } from "../src/logic/index.js";
 import {
@@ -103,7 +103,7 @@ describe("Built-in due-now count on jobs and cycle apps", () => {
         ],
       });
 
-      expect(hasDueNowCountTotal(spec), c.label).toBe(false);
+      expect(hasDueNowTotal(spec), c.label).toBe(false);
 
       const res = runScenario(
         spec,
@@ -141,7 +141,7 @@ describe("Built-in due-now count on jobs and cycle apps", () => {
         },
       ],
     });
-    expect(hasDueNowCountTotal(spec)).toBe(true);
+    expect(hasDueNowTotal(spec)).toBe(true);
     const facts = computeAll(spec, { records: [], settings: {} }, start);
     const totalFacts = facts.filter((f) => f.where === "total");
     expect(totalFacts).toHaveLength(1);

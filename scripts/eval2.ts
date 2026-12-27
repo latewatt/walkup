@@ -344,7 +344,8 @@ async function main(): Promise<void> {
   try {
     rows = await runPool(
       jobs,
-      MAX_CONCURRENCY,
+      // The server lets one visitor run two requests at a time
+      isSpoken ? 2 : MAX_CONCURRENCY,
       () => stoppedByBudget || spend.total >= MAX_BUDGET_INR,
       async (job): Promise<Eval2Row | null> => {
         if (stoppedByBudget || spend.total >= MAX_BUDGET_INR) {
