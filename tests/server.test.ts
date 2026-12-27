@@ -255,7 +255,9 @@ describe("Walkup server API, caps, security, and storage", () => {
 
     expect(okCount).toBe(3);
     expect(cappedCount).toBe(197);
-    expect(chatCalls.length).toBe(3);
+    // Three requests, each a design and a check, with at most one retry
+    expect(chatCalls.length).toBeGreaterThanOrEqual(6);
+    expect(chatCalls.length).toBeLessThanOrEqual(12);
 
     const globalSpent = await limits.getGlobalSpentInr();
     expect(globalSpent).toBeLessThanOrEqual(globalCapInr);

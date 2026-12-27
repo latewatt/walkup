@@ -1,0 +1,162 @@
+/**
+ * Mechanical fixes for a description whose meaning is clear but whose shape is wrong.
+ * Nothing here guesses what the person wanted. Anything ambiguous goes back to the model.
+ */
+
+type Obj = Record<string, unknown>;
+
+const isObj = (v: unknown): v is Obj =>
+  v !== null && typeof v === "object" && !Array.isArray(v);
+
+const objects = (v: unknown): Obj[] => (Array.isArray(v) ? v.filter(isObj) : []);
+
+const isEmptyList = (v: unknown): boolean => !Array.isArray(v) || v.length === 0;
+
+const PICK_ONE_OPS = new Set(["average", "min", "max", "latest"]);
+
+const AMOUNT: Record<string, string> = {
+  "en-IN": "Amount",
+  "hi-IN": "रकम",
+  "mr-IN": "रक्कम",
+  "bn-IN": "টাকার পরিমাণ",
+  "gu-IN": "રકમ",
+  "pa-IN": "ਰਕਮ",
+  "ta-IN": "தொகை",
+  "te-IN": "మొత్తం",
+  "kn-IN": "ಮೊತ್ತ",
+  "ml-IN": "തുക",
+  "od-IN": "ଟଙ୍କା ପରିମାଣ",
+  "ur-IN": "رقم",
+};
+
+/** Cuts at the last full sentence that fits, or returns null when none does. */
+export function fitSentences(text: string, max: number): string | null {
+  const clean = text.trim();
+  if (clean.length <= max) return clean;
+  const head = clean.slice(0, max);
+  const end = Math.max(...[".", "?", "!", "।", "॥", "۔"].map((mark) => head.lastIndexOf(mark)));
+  return end > 0 ? head.slice(0, end + 1).trim() : null;
+}
+
+export function repairShape(app: Obj, isPerPersonLabel: (label: string) => boolean): void {
+  // A person asked for with every entry is a field. Settings have no "person" type.
+  if (Array.isArray(app.settings) && Array.isArray(app.fields)) {
+    const moved = objects(app.settings).filter((s) => s.type === "person" && s.value == null);
+    if (moved.length > 0) {
+      app.settings = app.settings.filter((s) => !moved.includes(s as Obj));
+      app.fields = [
+        ...moved.map((s) => ({ id: s.id, label: s.label, type: "person" })),
+        ...app.fields,
+      ];
+    }
+  }
+
+  // "done" is built into jobs and cycles, and reserved everywhere else.
+  if (Array.isArray(app.fields)) {
+    if (app.kind === "jobs" || app.kind === "cycle") {
+      app.fields = app.fields.filter(
+        (f) => !(isObj(f) && f.id === "done" && f.type === "yesno"),
+      );
+    } else {
+      for (const f of objects(app.fields)) {
+        if (f.id !== "done" || f.type !== "yesno") continue;
+        f.id = "is_done";
+        for (const t of objects(app.totals)) {
+          if (isObj(t.where) && t.where.field === "done") t.where.field = "is_done";
+        }
+      }
+    }
+  }
+
+  const fields = objects(app.fields);
+  const knownIds = new Set([...objects(app.settings), ...fields].map((x) => x.id));
+
+  // A "formula" that is one unknown word is a typed box, not a calculation.
+  for (const f of fields) {
+    if (typeof f.formula !== "string") continue;
+    const word = f.formula.trim();
+    if (/^[a-z_][a-z0-9_]*$/i.test(word) && (word === f.id || !knownIds.has(word))) delete f.formula;
+  }
+
+  const typeOf = (id: unknown) => fields.find((f) => f.id === id)?.type;
+  const isNumeric = (id: unknown) => typeOf(id) === "number" || typeOf(id) === "money";
+  const numericIds = fields.filter((f) => isNumeric(f.id)).map((f) => f.id);
+
+  for (const t of objects(app.totals)) {
+    if (t.op === "formula") {
+      if (typeof t.formula === "string") {
+        // sum(income) - sum(costs) is a plain sum over all entries
+        const flat = t.formula.replace(/\bsum\s*\(\s*([a-z][a-z0-9_]*)\s*\)/gi, "$1");
+        t.formula = flat;
+        const parts = flat.replace(/\s+/g, "").match(/[+-]?[a-z][a-z0-9_]*/g) ?? [];
+        const ids = parts.map((p) => p.replace(/^[+-]/, ""));
+        if (
+          parts.join("") === flat.replace(/\s+/g, "") &&
+          ids.length > 0 &&
+          ids.every(isNumeric)
+        ) {
+          t.op = "sum";
+          t.plus = ids.filter((_, i) => !parts[i]!.startsWith("-"));
+          t.minus = ids.filter((_, i) => parts[i]!.startsWith("-"));
+          delete t.formula;
+        }
+      } else if (!isEmptyList(t.plus)) {
+        t.op = "sum";
+      }
+    }
+    if (PICK_ONE_OPS.has(String(t.op)) && isEmptyList(t.plus)) {
+      if (isNumeric(t.field)) t.plus = [t.field];
+      else if (numericIds.length === 1) t.plus = [numericIds[0]];
+    }
+    // Each entry already counts at its own time of day
+    if ((t.op === "since" || t.op === "until") && typeOf(t.field) === "time") delete t.field;
+  }
+
+  // Two money boxes, one per direction, become one amount with two buttons.
+  const b = app.balance;
+  if (app.kind === "balance" && isObj(b) && Array.isArray(app.fields)) {
+    if (b.gave === undefined && typeof b.amount === "string" && b.got !== b.amount) b.gave = b.amount;
+    const gave = fields.find((f) => f.id === b.gave && f.type === "money");
+    const got = fields.find((f) => f.id === b.got && f.type === "money");
+    const label = AMOUNT[String(app.lang)];
+    if (gave && got && gave !== got && label) {
+      b.gave = gave.label;
+      b.got = got.label;
+      b.amount = gave.id;
+      gave.label = label;
+      app.fields = app.fields.filter((f) => f !== got);
+    }
+  }
+
+  // The per-person table belongs beside the totals, not inside one of them.
+  if (app.kind === "list" && Array.isArray(app.totals)) {
+    const nested = objects(app.totals).filter((t) => isObj(t.group));
+    if (!isObj(app.group) && nested.length > 0) app.group = nested[0]!.group;
+    const group = isObj(app.group) ? app.group : null;
+    if (group) {
+      if (typeof group.even !== "boolean") group.even = false;
+      for (const t of nested) {
+        delete t.group;
+        if (t.op === "sum" && isEmptyList(t.plus) && isEmptyList(t.minus)) t.plus = [group.sum];
+      }
+      // The table shows these per person. As a single number the label would be untrue.
+      app.totals = app.totals.filter(
+        (t) =>
+          !isObj(t) ||
+          !(
+            t.op === "balance" ||
+            (t.op === "sum" && typeof t.label === "string" && isPerPersonLabel(t.label))
+          ),
+      );
+    }
+  }
+
+  // Turns, cycles and timers name their button in their own block.
+  if (!isObj(app.action)) {
+    const block = isObj(app.turns) ? app.turns : isObj(app.cycle) ? app.cycle : null;
+    const label = block?.doneLabel ?? app.name;
+    if (typeof label === "string" && label.trim()) {
+      app.action = { label: [...label.trim()].slice(0, 32).join("") };
+    }
+  }
+}

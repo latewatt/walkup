@@ -31,6 +31,8 @@ import {
 import { FileStorage, isValidAppId, type Storage } from "./storage.js";
 import {
   audioToText,
+  countTranscriptWords,
+  inferLangFromTranscript,
   textToReply,
   type PreviousTurn,
 } from "./understand.js";
@@ -244,6 +246,14 @@ export interface RequestLogEntry {
   costInr: number;
   durationMs: number;
   outcome: string;
+  audioBytes?: number;
+  audioType?: string;
+  statedSec?: number | null;
+  transcriptWords?: number;
+  calls?: number;
+  speechMs?: number;
+  designMs?: number;
+  checkMs?: number;
 }
 
 export interface ServerOptions {
@@ -282,6 +292,16 @@ export function createServerApp(options: ServerOptions = {}): Hono {
     costInr: number,
     durationMs: number,
     outcome: string,
+    extra?: {
+      audioBytes?: number;
+      audioType?: string;
+      statedSec?: number | null;
+      transcriptWords?: number;
+      calls?: number;
+      speechMs?: number;
+      designMs?: number;
+      checkMs?: number;
+    },
   ): void {
     const entry: RequestLogEntry = {
       time: new Date().toISOString(),
@@ -290,9 +310,29 @@ export function createServerApp(options: ServerOptions = {}): Hono {
       costInr,
       durationMs: Math.max(0, Math.round(durationMs)),
       outcome,
+      ...(extra ?? {}),
     };
-    const line = `${entry.time} method=${entry.method} path=${entry.path} cost=${entry.costInr.toFixed(4)} duration_ms=${entry.durationMs} outcome=${entry.outcome}`;
-    logger(line, entry);
+    const parts = [
+      entry.time,
+      `method=${entry.method}`,
+      `path=${entry.path}`,
+      `cost=${entry.costInr.toFixed(4)}`,
+      `duration_ms=${entry.durationMs}`,
+      `outcome=${entry.outcome}`,
+    ];
+    if (extra) {
+      parts.push(
+        `audio_bytes=${extra.audioBytes ?? 0}`,
+        `audio_type=${extra.audioType ?? "none"}`,
+        `stated_sec=${extra.statedSec !== undefined && extra.statedSec !== null ? extra.statedSec : "none"}`,
+        `words=${extra.transcriptWords ?? 0}`,
+        `calls=${extra.calls ?? 0}`,
+        `speech_ms=${Math.max(0, Math.round(extra.speechMs ?? 0))}`,
+        `design_ms=${Math.max(0, Math.round(extra.designMs ?? 0))}`,
+        `check_ms=${Math.max(0, Math.round(extra.checkMs ?? 0))}`,
+      );
+    }
+    logger(parts.join(" "), entry);
   }
 
   async function lookupApp(id: string): Promise<AppSpec | null> {
@@ -457,6 +497,7 @@ export function createServerApp(options: ServerOptions = {}): Hono {
     let audioBytes: Uint8Array | null = null;
     let audioMime = "";
     let audioFilename: string | undefined;
+    let statedSec: number | null = null;
     let inputText = "";
     let inputLangHint: string | null = null;
     let previous: ParsedPrevious | null = null;
@@ -522,6 +563,7 @@ export function createServerApp(options: ServerOptions = {}): Hono {
           logRequest("POST", "/api/make", 0, performance.now() - start, "AUDIO_TOO_LONG");
           return c.json({ code: "AUDIO_TOO_LONG" }, 400);
         }
+        statedSec = parsedDur;
       }
 
       // Check WAV exact header duration when applicable
@@ -645,6 +687,11 @@ export function createServerApp(options: ServerOptions = {}): Hono {
 
         let totalCostInr = 0;
         let outcomeCode = "ERROR";
+        let speechMs = 0;
+        let designMs = 0;
+        let checkMs = 0;
+        let callsMade = 0;
+        let transcriptWords = 0;
 
         try {
           let transcript = inputText;
@@ -658,8 +705,10 @@ export function createServerApp(options: ServerOptions = {}): Hono {
                 durationSec: MAX_AUDIO_SECONDS, // the caller's stated length cannot be trusted for the caps
               });
               totalCostInr += stt.costInr;
+              speechMs = stt.durationMs;
               transcript = stt.transcript;
               detectedLang = stt.languageCode;
+              transcriptWords = countTranscriptWords(transcript);
               emit({
                 type: "heard",
                 transcript,
@@ -671,11 +720,29 @@ export function createServerApp(options: ServerOptions = {}): Hono {
               return;
             }
           } else {
+            transcriptWords = countTranscriptWords(transcript);
             emit({
               type: "heard",
               transcript,
               lang: detectedLang,
             });
+          }
+
+          // PROTOCOL2: reject empty transcripts as HEARD_NOTHING; apply HEARD_LITTLE (< 2 words) to recordings only
+          if (transcript.trim().length === 0 || transcriptWords === 0) {
+            outcomeCode = "HEARD_NOTHING";
+            emit({ type: "error", code: "HEARD_NOTHING" });
+            return;
+          }
+          if (mode === "audio" && !previous && transcriptWords < 2) {
+            outcomeCode = "HEARD_LITTLE";
+            emit({
+              type: "error",
+              code: "HEARD_LITTLE",
+              transcript,
+              lang: detectedLang,
+            });
+            return;
           }
 
           const effectivePrevious: PreviousTurn | null = previous
@@ -691,9 +758,17 @@ export function createServerApp(options: ServerOptions = {}): Hono {
             transcript,
             detectedLang,
             effectivePrevious,
-            { client: sarvamClient },
+            {
+              client: sarvamClient,
+              onDraft: (draftApp) => {
+                emit({ type: "draft", app: draftApp });
+              },
+            },
           );
           totalCostInr += chatRes.costInr;
+          designMs = chatRes.designMs;
+          checkMs = chatRes.checkMs;
+          callsMade = chatRes.calls;
 
           if (!chatRes.ok) {
             outcomeCode = chatRes.error.code;
@@ -715,7 +790,10 @@ export function createServerApp(options: ServerOptions = {}): Hono {
             url = `/a/${id}`;
           }
 
-          const speakLang = reply.app?.lang ?? detectedLang ?? "en-IN";
+          const speakLang =
+            reply.app?.lang ??
+            detectedLang ??
+            inferLangFromTranscript(transcript, null);
           const sayTokens: SayTokens = {};
           if (
             reply.question &&
@@ -756,7 +834,14 @@ export function createServerApp(options: ServerOptions = {}): Hono {
           emit({ type: "error", code: "SERVER_ERROR" });
         } finally {
           // A failed call may still be billed, so keep the full reservation
-          const failed = !["app", "unclear", "refuse"].includes(outcomeCode);
+          const failed = ![
+            "app",
+            "cannot",
+            "unclear",
+            "refuse",
+            "HEARD_NOTHING",
+            "HEARD_LITTLE",
+          ].includes(outcomeCode);
           await reserved.reservation.settle(
             failed ? Math.max(totalCostInr, reserved.reservation.reservedInr) : totalCostInr,
           );
@@ -766,6 +851,16 @@ export function createServerApp(options: ServerOptions = {}): Hono {
             totalCostInr,
             performance.now() - start,
             outcomeCode,
+            {
+              audioBytes: audioBytes ? audioBytes.byteLength : 0,
+              audioType: mode === "audio" ? audioMime : "none",
+              statedSec,
+              transcriptWords,
+              calls: callsMade,
+              speechMs,
+              designMs,
+              checkMs,
+            },
           );
           controller.close();
         }

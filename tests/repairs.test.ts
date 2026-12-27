@@ -1,0 +1,77 @@
+import { describe, expect, it } from "vitest";
+import { fitSentences } from "../server/repairs";
+import { normalizeReplyInput } from "../server/understand";
+import { parseReply } from "../src/spec";
+
+const reply = (app: Record<string, unknown>) =>
+  parseReply(
+    normalizeReplyInput({
+      outcome: "app",
+      app: { v: 1, name: "Test", lang: "en-IN", icon: "notebook", action: { label: "Add" }, ...app },
+      question: null,
+      notice: null,
+    }),
+  );
+const appOf = (app: Record<string, unknown>) => {
+  const r = reply(app);
+  if (!r.ok) throw new Error(r.errors.join("; "));
+  return r.value.app!;
+};
+const person = { id: "who", label: "Who", type: "person" };
+const sold = { id: "sold", label: "Sold", type: "money" };
+
+describe("shape repairs", () => {
+  it("moves a per-person table out of a total, and drops the total it would mislabel", () => {
+    const app = appOf({
+      kind: "list",
+      fields: [person, sold],
+      totals: [
+        { label: "Total per person", op: "sum", group: { by: "who", sum: "sold" } },
+        { label: "Everything sold", op: "sum", plus: ["sold"] },
+      ],
+    });
+    expect(app.group).toMatchObject({ by: "who", sum: "sold", even: false });
+    expect(app.totals.map((t) => t.label)).toEqual(["Everything sold"]);
+  });
+
+  it("turns sum(a) - sum(b) into a sum that subtracts", () => {
+    const app = appOf({
+      kind: "list",
+      fields: [sold, { id: "cost", label: "Cost", type: "money" }],
+      totals: [{ id: "net", label: "Net", op: "formula", formula: "sum(sold) - sum(cost)", unit: "money" }],
+    });
+    expect(app.totals[0]).toMatchObject({ op: "sum", plus: ["sold"], minus: ["cost"] });
+  });
+
+  it("reads an average's field, but leaves it to the model when two would fit", () => {
+    const totals = [{ label: "Average", op: "average" }];
+    expect(appOf({ kind: "list", fields: [sold], totals }).totals[0]!.plus).toEqual(["sold"]);
+    const two = [sold, { id: "cost", label: "Cost", type: "money" }];
+    expect(reply({ kind: "list", fields: two, totals }).ok).toBe(false);
+  });
+
+  it("merges two money boxes into one amount with two buttons", () => {
+    const app = appOf({
+      kind: "balance",
+      fields: [
+        person,
+        { id: "took", label: "Took goods", type: "money" },
+        { id: "paid", label: "Paid back", type: "money" },
+      ],
+      totals: [{ label: "I owe", op: "balance" }],
+      balance: { person: "who", amount: "took", gave: "took", got: "paid", side: "i_owe" },
+    });
+    expect(app.fields.map((f) => f.label)).toEqual(["Who", "Amount"]);
+    expect(app.balance).toMatchObject({ amount: "took", gave: "Took goods", got: "Paid back" });
+  });
+
+  it("never guesses how often turns change", () => {
+    const settings = [{ id: "names", label: "Names", type: "names", value: ["A", "B"] }];
+    expect(reply({ kind: "turns", settings, fields: [], totals: [] }).ok).toBe(false);
+  });
+
+  it("cuts long text at a sentence, never in the middle", () => {
+    expect(fitSentences("Short one. This part is far too long to fit.", 20)).toBe("Short one.");
+    expect(fitSentences("no sentence ends anywhere here", 10)).toBeNull();
+  });
+});

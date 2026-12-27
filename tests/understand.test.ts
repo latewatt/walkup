@@ -161,7 +161,7 @@ describe("understand pipeline", () => {
 
     expect(result.ok).toBe(true);
     expect(result.attempts).toBe(2);
-    expect(chatCalls.length).toBe(2);
+    expect(chatCalls.length).toBe(3); // two designs and the check
     // Second call must include the validation errors from attempt 1
     const retryUserMsg = chatCalls[1]!.messages.at(-1)?.content ?? "";
     expect(retryUserMsg).toContain("app.fields:");
@@ -170,10 +170,10 @@ describe("understand pipeline", () => {
       expect(result.reply.outcome).toBe("app");
       expect(result.reply.app?.kind).toBe("counter");
     }
-    expect(result.costInr).toBeCloseTo(chatCostInr(1000, 200) * 2, 10);
+    expect(result.costInr).toBeCloseTo(chatCostInr(1000, 200) * 3, 10);
   });
 
-  it("returns a typed error and never an invalid app after two failed attempts", async () => {
+  it("says it cannot, and never returns an invalid app, after two failed designs", async () => {
     const invalidReply = {
       outcome: "app",
       app: { v: 1, kind: "counter", name: "Broken" },
@@ -195,12 +195,14 @@ describe("understand pipeline", () => {
       { client },
     );
 
-    expect(result.ok).toBe(false);
+    expect(result.ok).toBe(true);
     expect(result.attempts).toBe(2);
     expect(chatCalls.length).toBe(2);
-    if (!result.ok) {
-      expect(result.error.code).toBe("VALIDATION_FAILED");
-      expect(result.error.validationErrors?.length).toBeGreaterThan(0);
+    if (result.ok) {
+      expect(result.reply.outcome).toBe("cannot");
+      expect(result.reply.app).toBeNull();
+      expect(result.reply.notice).toBeTruthy();
+      expect(result.reply.offer).toBeTruthy();
     }
   });
 
@@ -247,7 +249,7 @@ describe("understand pipeline", () => {
 
     expect(res.ok).toBe(true);
     expect(res.attempts).toBe(1);
-    expect(chatCalls.length).toBe(1);
+    expect(chatCalls.length).toBe(2); // the design and the check
     if (res.ok) {
       expect("plan" in res.reply).toBe(false);
     }
@@ -301,7 +303,7 @@ describe("understand pipeline", () => {
 
     expect(res.ok).toBe(true);
     expect(res.attempts).toBe(2);
-    expect(chatCalls.length).toBe(2);
+    expect(chatCalls.length).toBe(3); // two designs and the check
     expect(chatCalls[1]!.messages.at(-1)?.content).toContain("invented price 99");
     if (res.ok) {
       expect(res.reply.app?.calculator?.rates[0]?.price).toBe(15);
@@ -357,7 +359,7 @@ describe("understand pipeline", () => {
 
     expect(res.ok).toBe(true);
     expect(res.attempts).toBe(2);
-    expect(chatCalls.length).toBe(2);
+    expect(chatCalls.length).toBe(3); // two designs and the check
     expect(chatCalls[1]!.messages.at(-1)?.content).toContain("Devanagari");
     if (res.ok) {
       expect(res.reply.app?.name).toBe("Daily Tally");
@@ -394,7 +396,7 @@ describe("understand pipeline", () => {
     );
     expect(res.ok).toBe(true);
     expect(res.attempts).toBe(1);
-    expect(chatCalls.length).toBe(1);
+    expect(chatCalls.length).toBe(2); // the design and the check
   });
 
   it("combines STT and chat costs and timings in audioToReply", async () => {
@@ -404,9 +406,9 @@ describe("understand pipeline", () => {
     const res = await audioToReply(wav, "audio/wav", null, { client });
     expect(res.ok).toBe(true);
     expect(transcribeCalls.length).toBe(1);
-    expect(chatCalls.length).toBe(1);
+    expect(chatCalls.length).toBe(2); // the design and the check
     expect(res.sttCostInr).toBeCloseTo(sttCostInr(6), 10);
-    expect(res.chatCostInr).toBeCloseTo(chatCostInr(1000, 200), 10);
+    expect(res.chatCostInr).toBeCloseTo(chatCostInr(1000, 200) * 2, 10);
     expect(res.costInr).toBeCloseTo(res.sttCostInr + res.chatCostInr, 10);
   });
 
@@ -555,7 +557,7 @@ describe("unknown icon", () => {
     const { client, chatCalls } = makeFakeClient({ chatReplies: [JSON.stringify(reply)] });
     const result = await textToReply("चाय की गिनती करनी है", "hi-IN", null, { client });
     expect(result.ok && result.reply.app?.icon).toBe("notebook");
-    expect(chatCalls).toHaveLength(1);
+    expect(chatCalls).toHaveLength(2); // the design and the check
   });
 });
 
@@ -631,7 +633,7 @@ describe("calculator post-validation guard", () => {
 
     expect(result.ok).toBe(true);
     expect(result.attempts).toBe(2);
-    expect(chatCalls).toHaveLength(2);
+    expect(chatCalls).toHaveLength(3); // two designs and the check
     const retryMsg = chatCalls[1]!.messages.at(-1)?.content ?? "";
     expect(retryMsg).toContain("every calculator rate has price null");
     if (result.ok) {
@@ -694,9 +696,9 @@ describe("calculator post-validation guard", () => {
 });
 
 describe("typed text with no language", () => {
-  it("recognises English but leaves romanised Hindi to the model", () => {
+  it("recognises English and romanised Hindi", () => {
     expect(inferLangHintWhenMissing("I sell coconuts and want to count how many I sell")).toBe("en-IN");
-    expect(inferLangHintWhenMissing("meri shop ka daily bill track karna hai, simple app please")).toBeNull();
+    expect(inferLangHintWhenMissing("meri shop ka daily bill track karna hai, simple app please")).toBe("hi-IN");
     expect(inferLangHintWhenMissing("मुझे चाय गिननी है")).toBeNull();
   });
 });
