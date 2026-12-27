@@ -20,11 +20,11 @@ interface CalculatorViewProps {
   spec: AppSpec;
   records: AppRecord[];
   ratePrices: Record<string, number>;
-  onSaveRatePrice: (rateId: string, price: number) => void;
+  onSaveRatePrice: (rateId: string, price: number) => Promise<boolean>;
   onSaveBill: (
     values: Record<string, FieldValue>,
     billItems: CalculatorLineItem[],
-  ) => void;
+  ) => Promise<boolean>;
   onDeleteRecord: (record: AppRecord) => void;
 }
 
@@ -131,7 +131,7 @@ export function CalculatorView({
     }
   };
 
-  const submitPrice = (ev: Event) => {
+  const submitPrice = async (ev: Event) => {
     ev.preventDefault();
     if (!pricePrompt) return;
     const parsed = parseDecimalInput(priceDraft);
@@ -139,7 +139,11 @@ export function CalculatorView({
       setPriceError(strings.enterValidNumber);
       return;
     }
-    onSaveRatePrice(pricePrompt.rateId, parsed);
+    const ok = await onSaveRatePrice(pricePrompt.rateId, parsed);
+    if (!ok) {
+      setPriceError(strings.saveFailed);
+      return;
+    }
     if (pricePrompt.pendingDelta && pricePrompt.pendingDelta > 0) {
       const cur = quantities[pricePrompt.rateId] ?? 0;
       applyQty(pricePrompt.rateId, cur + pricePrompt.pendingDelta);
@@ -148,7 +152,9 @@ export function CalculatorView({
     setPriceError(null);
   };
 
-  const commitBill = (extraValues: Record<string, FieldValue> = {}) => {
+  const commitBill = async (
+    extraValues: Record<string, FieldValue> = {},
+  ): Promise<boolean> => {
     const items: CalculatorLineItem[] = bill.lines
       .filter((l) => l.price !== null)
       .map((l) => ({
@@ -160,7 +166,7 @@ export function CalculatorView({
         amountPaise: l.amountPaise,
       }));
 
-    onSaveBill(
+    const ok = await onSaveBill(
       {
         ...extraValues,
         amount: fromPaise(bill.totalPaise),
@@ -168,7 +174,10 @@ export function CalculatorView({
       },
       items,
     );
-    setRawQty({});
+    if (ok) {
+      setRawQty({});
+    }
+    return ok;
   };
 
   const handleSaveClick = () => {
@@ -188,7 +197,7 @@ export function CalculatorView({
       setExtraSheetOpen(true);
       return;
     }
-    commitBill();
+    void commitBill();
   };
 
   const clearBill = () => {
@@ -436,9 +445,10 @@ export function CalculatorView({
           spec={spec}
           title={`${spec.action.label} · ${formatMoneyPaise(bill.totalPaise)}`}
           knownPeople={[]}
-          onSave={(res: EntrySheetResult) => {
-            commitBill(res.values);
-            setExtraSheetOpen(false);
+          onSave={async (res: EntrySheetResult) => {
+            const ok = await commitBill(res.values);
+            if (ok) setExtraSheetOpen(false);
+            return ok;
           }}
           onClose={() => setExtraSheetOpen(false)}
         />

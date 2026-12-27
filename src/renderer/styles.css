@@ -1182,6 +1182,20 @@ body {
   color: var(--wu-danger);
 }
 
+.wu-save-error {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 2px solid var(--wu-danger);
+  background: var(--wu-danger-bg);
+  color: var(--wu-danger);
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+
 .wu-seg-row {
   display: grid;
   grid-template-columns: 1fr 1fr;

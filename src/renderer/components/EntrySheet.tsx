@@ -23,7 +23,7 @@ interface EntrySheetProps {
   initialPerson?: string;
   initialDirection?: "gave" | "got";
   knownPeople: string[];
-  onSave: (result: EntrySheetResult) => void;
+  onSave: (result: EntrySheetResult) => Promise<boolean> | boolean;
   onDelete?: () => void;
   onClose: () => void;
 }
@@ -85,6 +85,8 @@ export function EntrySheet({
     initialRecord?.direction ?? initialDirection ?? "gave",
   );
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
   const [busyPhotoField, setBusyPhotoField] = useState<string | null>(null);
   const firstInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -98,6 +100,7 @@ export function EntrySheet({
 
   const setField = (id: string, val: string | boolean) => {
     setDraft((prev) => ({ ...prev, [id]: val }));
+    setSaveError(null);
     setErrors((prev) => {
       if (!prev[id]) return prev;
       const copy = { ...prev };
@@ -119,8 +122,10 @@ export function EntrySheet({
     }
   };
 
-  const handleSubmit = (ev: Event) => {
+  const handleSubmit = async (ev: Event) => {
     ev.preventDefault();
+    if (saving) return;
+    setSaveError(null);
     const nextErrors: Record<string, string> = {};
     const parsedValues: Record<string, FieldValue> = {};
 
@@ -170,10 +175,20 @@ export function EntrySheet({
       return;
     }
 
-    onSave({
-      values: parsedValues,
-      ...(spec.kind === "balance" ? { direction } : {}),
-    });
+    setSaving(true);
+    try {
+      const ok = await onSave({
+        values: parsedValues,
+        ...(spec.kind === "balance" ? { direction } : {}),
+      });
+      if (!ok) {
+        setSaveError(strings.saveFailed);
+      }
+    } catch {
+      setSaveError(strings.saveFailed);
+    } finally {
+      setSaving(false);
+    }
   };
 
   const renderField = (field: SpecField, idx: number) => {
@@ -492,7 +507,13 @@ export function EntrySheet({
         </div>
 
         <footer class="wu-sheet-footer">
-          <button type="submit" class="wu-main-btn">
+          {saveError && (
+            <div class="wu-save-error" role="alert">
+              <UiIcon name="alert" size={20} />
+              <span>{saveError}</span>
+            </div>
+          )}
+          <button type="submit" class="wu-main-btn" disabled={saving}>
             <UiIcon name="check" size={24} />
             <span>{strings.save}</span>
           </button>

@@ -19,8 +19,8 @@ interface ListViewProps {
   spec: AppSpec;
   records: AppRecord[];
   recentId: string | null;
-  onAdd: (result: EntrySheetResult) => void;
-  onUpdate: (record: AppRecord, result: EntrySheetResult) => void;
+  onAdd: (result: EntrySheetResult) => Promise<boolean>;
+  onUpdate: (record: AppRecord, result: EntrySheetResult) => Promise<boolean>;
   onDelete: (record: AppRecord) => void;
 }
 
@@ -245,11 +245,15 @@ export function ListView({
           title={editing ? strings.edit : spec.action.label}
           initialRecord={editing}
           knownPeople={knownPeople}
-          onSave={(res) => {
-            if (editing) onUpdate(editing, res);
-            else onAdd(res);
-            setSheetOpen(false);
-            setEditing(null);
+          onSave={async (res) => {
+            const ok = editing
+              ? await onUpdate(editing, res)
+              : await onAdd(res);
+            if (ok) {
+              setSheetOpen(false);
+              setEditing(null);
+            }
+            return ok;
           }}
           onDelete={
             editing

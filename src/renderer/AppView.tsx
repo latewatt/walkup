@@ -44,8 +44,8 @@ interface ToastState {
 export function AppView({ spec, appId }: AppViewProps) {
   const strings = getStrings(spec.lang);
   const theme = useMemo(
-    () => pickTheme(spec.icon, spec.name),
-    [spec.icon, spec.name],
+    () => pickTheme(spec.icon, spec.name, spec.kind),
+    [spec.icon, spec.name, spec.kind],
   );
   const htmlLang = normalizeLang(spec.lang);
   const dir = isRtlLang(spec.lang) ? "rtl" : "ltr";
@@ -92,27 +92,39 @@ export function AppView({ spec, appId }: AppViewProps) {
   }, []);
 
   const upsertLocal = useCallback(
-    async (record: AppRecord, animate = false) => {
+    async (record: AppRecord, animate = false): Promise<boolean> => {
+      try {
+        await putRecord(appId, record);
+      } catch {
+        showToast(strings.saveFailed);
+        return false;
+      }
       setRecords((prev) => {
         const filtered = prev.filter((r) => r.id !== record.id);
         return [record, ...filtered].sort((a, b) => b.created - a.created);
       });
       if (animate) setRecentId(record.id);
-      await putRecord(appId, record);
+      return true;
     },
-    [appId],
+    [appId, showToast, strings.saveFailed],
   );
 
   const removeLocal = useCallback(
-    async (recordId: string) => {
+    async (recordId: string): Promise<boolean> => {
+      try {
+        await deleteRecord(appId, recordId);
+      } catch {
+        showToast(strings.saveFailed);
+        return false;
+      }
       setRecords((prev) => prev.filter((r) => r.id !== recordId));
-      await deleteRecord(appId, recordId);
+      return true;
     },
-    [appId],
+    [appId, showToast, strings.saveFailed],
   );
 
   const handleAdd = useCallback(
-    (result: EntrySheetResult) => {
+    async (result: EntrySheetResult): Promise<boolean> => {
       const rec: AppRecord = {
         id: createRecordId(),
         created: Date.now(),
@@ -120,30 +132,32 @@ export function AppView({ spec, appId }: AppViewProps) {
         ...(result.direction ? { direction: result.direction } : {}),
         ...(spec.kind === "jobs" ? { done: false } : {}),
       };
-      void upsertLocal(rec, true);
+      return upsertLocal(rec, true);
     },
     [spec.kind, upsertLocal],
   );
 
   const handleUpdate = useCallback(
-    (existing: AppRecord, result: EntrySheetResult) => {
+    async (existing: AppRecord, result: EntrySheetResult): Promise<boolean> => {
       const updated: AppRecord = {
         ...existing,
         updated: Date.now(),
         values: result.values,
         ...(result.direction ? { direction: result.direction } : {}),
       };
-      void upsertLocal(updated, false);
+      return upsertLocal(updated, false);
     },
     [upsertLocal],
   );
 
   const handleDelete = useCallback(
     (record: AppRecord) => {
-      void removeLocal(record.id);
-      showToast(strings.recordDeleted, () => {
-        setToast(null);
-        void upsertLocal(record, true);
+      void removeLocal(record.id).then((ok) => {
+        if (!ok) return;
+        showToast(strings.recordDeleted, () => {
+          setToast(null);
+          void upsertLocal(record, true);
+        });
       });
     },
     [removeLocal, showToast, strings.recordDeleted, upsertLocal],
@@ -158,39 +172,50 @@ export function AppView({ spec, appId }: AppViewProps) {
         doneAt: done ? Date.now() : undefined,
         updated: Date.now(),
       };
-      void upsertLocal(next, false);
-      showToast(done ? strings.markedDone : strings.reopenedJob, () => {
-        setToast(null);
-        void upsertLocal(prev, false);
+      void upsertLocal(next, false).then((ok) => {
+        if (!ok) return;
+        showToast(done ? strings.markedDone : strings.reopenedJob, () => {
+          setToast(null);
+          void upsertLocal(prev, false);
+        });
       });
     },
     [upsertLocal, showToast, strings.markedDone, strings.reopenedJob],
   );
 
   const handleSaveRatePrice = useCallback(
-    (rateId: string, price: number) => {
-      setMeta((prev) => ({
-        ...prev,
-        ratePrices: { ...(prev.ratePrices ?? {}), [rateId]: price },
-      }));
-      void saveMeta(appId, { ratePrices: { [rateId]: price } });
+    async (rateId: string, price: number): Promise<boolean> => {
+      try {
+        const nextMeta = await saveMeta(appId, { ratePrices: { [rateId]: price } });
+        setMeta(nextMeta);
+        return true;
+      } catch {
+        showToast(strings.saveFailed);
+        return false;
+      }
     },
-    [appId],
+    [appId, showToast, strings.saveFailed],
   );
 
   const handleSaveBill = useCallback(
-    (values: Record<string, FieldValue>, billItems: CalculatorLineItem[]) => {
+    async (
+      values: Record<string, FieldValue>,
+      billItems: CalculatorLineItem[],
+    ): Promise<boolean> => {
       const rec: AppRecord = {
         id: createRecordId(),
         created: Date.now(),
         values,
         billItems,
       };
-      void upsertLocal(rec, true);
-      showToast(strings.billSaved, () => {
-        setToast(null);
-        void removeLocal(rec.id);
-      });
+      const ok = await upsertLocal(rec, true);
+      if (ok) {
+        showToast(strings.billSaved, () => {
+          setToast(null);
+          void removeLocal(rec.id);
+        });
+      }
+      return ok;
     },
     [upsertLocal, showToast, strings.billSaved, removeLocal],
   );
@@ -216,18 +241,22 @@ export function AppView({ spec, appId }: AppViewProps) {
 
   const handleUndoCounter = useCallback(
     (record: AppRecord) => {
-      void removeLocal(record.id);
-      showToast(strings.tappedUndo);
+      void removeLocal(record.id).then((ok) => {
+        if (ok) showToast(strings.tappedUndo);
+      });
     },
     [removeLocal, showToast, strings.tappedUndo],
   );
 
   const handlePersistTimer = useCallback(
     (next: TimerPersistedState) => {
+      // The timer must run even if the phone refuses to save it.
       setMeta((prev) => ({ ...prev, timer: next }));
-      void saveMeta(appId, { timer: next });
+      void saveMeta(appId, { timer: next }).catch(() =>
+        showToast(strings.saveFailed),
+      );
     },
-    [appId],
+    [appId, showToast, strings.saveFailed],
   );
 
   const shellStyle: JSX.CSSProperties = {

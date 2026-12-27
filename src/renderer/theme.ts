@@ -84,7 +84,7 @@ export const THEMES: readonly AppTheme[] = [
 // Each icon maps to a pair of fitting hues; the app name hash selects between them.
 const ICON_HUE_PAIR: Record<AppSpec["icon"], readonly [number, number]> = {
   cup: [0, 6], // terracotta / espresso (chai)
-  pot: [4, 6], // marigold / espresso (kitchen)
+  pot: [7, 4], // slate / marigold (kitchen)
   bread: [6, 4], // espresso / marigold
   milk: [7, 2], // slate / peacock
   water: [2, 7], // peacock / slate
@@ -134,17 +134,27 @@ function fnv1a(input: string): number {
   return hash >>> 0;
 }
 
+// Timers prefer cool, high-alert hues so they never share warm brown with tea/food counters.
+const TIMER_HUE_INDICES = [7, 2, 1] as const; // slate, peacock, forest
+
 /**
  * Picks one of the 8 tested hues deterministically from icon and name.
  * Icon gives a fitting colour pair; name hash picks deterministically between them.
+ * Timers prefer cool hues (slate, peacock, forest) distinct from warm food/counter hues.
  */
 export function pickTheme(
   icon: AppSpec["icon"],
   name: string,
+  kind?: AppSpec["kind"],
 ): AppTheme {
-  const pair = ICON_HUE_PAIR[icon] ?? [0, 1];
   const trimmed = name.trim();
-  const choice = trimmed.length > 0 ? fnv1a(`${icon}:${trimmed}`) % 2 : 0;
+  const hash = fnv1a(`${icon}:${trimmed}`);
+  if (kind === "timer") {
+    const idx = TIMER_HUE_INDICES[hash % TIMER_HUE_INDICES.length] ?? 7;
+    return THEMES[idx] ?? THEMES[7]!;
+  }
+  const pair = ICON_HUE_PAIR[icon] ?? [0, 1];
+  const choice = trimmed.length > 0 ? hash % 2 : 0;
   const index = pair[choice] ?? 0;
   return THEMES[index] ?? THEMES[0]!;
 }

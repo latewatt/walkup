@@ -24,8 +24,8 @@ interface BalanceViewProps {
   spec: AppSpec;
   records: AppRecord[];
   recentId: string | null;
-  onAdd: (result: EntrySheetResult) => void;
-  onUpdate: (record: AppRecord, result: EntrySheetResult) => void;
+  onAdd: (result: EntrySheetResult) => Promise<boolean>;
+  onUpdate: (record: AppRecord, result: EntrySheetResult) => Promise<boolean>;
   onDelete: (record: AppRecord) => void;
 }
 
@@ -250,10 +250,12 @@ export function BalanceView({
             initialPerson={sheetState.person}
             initialDirection={sheetState.direction}
             knownPeople={knownPeople}
-            onSave={(res) => {
-              if (sheetState.editing) onUpdate(sheetState.editing, res);
-              else onAdd(res);
-              closeSheet();
+            onSave={async (res) => {
+              const ok = sheetState.editing
+                ? await onUpdate(sheetState.editing, res)
+                : await onAdd(res);
+              if (ok) closeSheet();
+              return ok;
             }}
             onDelete={
               sheetState.editing
@@ -361,9 +363,10 @@ export function BalanceView({
           initialRecord={sheetState.editing}
           initialDirection={sheetState.direction}
           knownPeople={knownPeople}
-          onSave={(res) => {
-            onAdd(res);
-            closeSheet();
+          onSave={async (res) => {
+            const ok = await onAdd(res);
+            if (ok) closeSheet();
+            return ok;
           }}
           onClose={closeSheet}
         />

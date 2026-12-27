@@ -28,6 +28,7 @@ import {
   loadRecords,
   putRecord,
   saveMeta,
+  StorageWriteError,
 } from "./store";
 
 import listHiRaw from "../../fixtures/list.hi.json";
@@ -374,9 +375,12 @@ describe("themes, strings, and storage fallback", () => {
       expect(contrastRatio(t.primary, t.onPrimary)).toBeGreaterThanOrEqual(4.5);
       expect(contrastRatio(t.primaryDark, t.onPrimary)).toBeGreaterThanOrEqual(6.0);
     }
-    const a = pickTheme("cup", "चाय की गिनती");
-    const b = pickTheme("cup", "चाय की गिनती");
+    const a = pickTheme("cup", "चाय की गिनती", "counter");
+    const b = pickTheme("cup", "चाय की गिनती", "counter");
     expect(a.id).toBe(b.id);
+    const timerTheme = pickTheme("pot", "Kitchen Timer", "timer");
+    expect(timerTheme.id).not.toBe(a.id);
+    expect(timerTheme.id).not.toBe("espresso");
     expect(ICONS.length).toBe(40);
   });
 
@@ -447,6 +451,105 @@ describe("themes, strings, and storage fallback", () => {
       const meta = await loadMeta(appId);
       expect(meta.ratePrices?.sevanthige).toBe(75);
       expect(localDateKey(new Date(2026, 0, 5))).toBe("2026-01-05");
+    });
+
+    it("throws StorageWriteError from putRecord and saveMeta when both IndexedDB and localStorage fail", async () => {
+      const appId = "test-app-full";
+      (globalThis as unknown as { localStorage: Storage }).localStorage = {
+        length: 0,
+        clear: () => {},
+        getItem: () => null,
+        key: () => null,
+        removeItem: () => {},
+        setItem: () => {
+          throw new DOMException("Storage full", "QuotaExceededError");
+        },
+      };
+
+      await expect(
+        putRecord(appId, { id: "r-fail", created: 1000, values: { kamai: 50 } }),
+      ).rejects.toThrow(StorageWriteError);
+
+      await expect(
+        saveMeta(appId, { ratePrices: { mallige: 70 } }),
+      ).rejects.toThrow(StorageWriteError);
+
+      // Nothing was silently recorded
+      expect(await loadRecords(appId)).toEqual([]);
+      expect(await loadMeta(appId)).toEqual({});
+    });
+
+    it("executes saveMeta read and write in one single IndexedDB readwrite transaction", async () => {
+      const appId = "test-idb-atomic";
+      const metaStore = new Map<string, unknown>([
+        [appId, { appId, meta: { ratePrices: { mallige: 60 } } }],
+      ]);
+      let txCount = 0;
+
+      const fakeDb = {
+        objectStoreNames: { contains: () => true },
+        transaction: (_storeName: string, mode: string) => {
+          txCount += 1;
+          expect(mode).toBe("readwrite");
+          const tx: Record<string, unknown> = {
+            oncomplete: null,
+            onerror: null,
+            onabort: null,
+            error: null,
+            objectStore: () => ({
+              get: (key: string) => {
+                const req: Record<string, unknown> = {
+                  result: metaStore.get(key),
+                  onsuccess: null,
+                  onerror: null,
+                };
+                queueMicrotask(() => {
+                  (req.onsuccess as (() => void) | null)?.();
+                  queueMicrotask(() => {
+                    (tx.oncomplete as (() => void) | null)?.();
+                  });
+                });
+                return req;
+              },
+              put: (val: { appId: string }) => {
+                metaStore.set(val.appId, val);
+              },
+            }),
+          };
+          return tx;
+        },
+      };
+
+      const prevIdb = (globalThis as unknown as { indexedDB?: unknown }).indexedDB;
+      (globalThis as unknown as { indexedDB: unknown }).indexedDB = {
+        open: () => {
+          const req: Record<string, unknown> = {
+            result: fakeDb,
+            onsuccess: null,
+            onerror: null,
+            onupgradeneeded: null,
+            onblocked: null,
+          };
+          queueMicrotask(() => {
+            (req.onsuccess as (() => void) | null)?.();
+          });
+          return req;
+        },
+      };
+
+      try {
+        _resetDbForTest();
+        const saved = await saveMeta(appId, { ratePrices: { sevanthige: 90 } });
+        expect(txCount).toBe(1);
+        expect(saved.ratePrices).toEqual({ mallige: 60, sevanthige: 90 });
+      } finally {
+        _resetDbForTest();
+        if (prevIdb === undefined) {
+          delete (globalThis as unknown as { indexedDB?: unknown }).indexedDB;
+        } else {
+          (globalThis as unknown as { indexedDB?: unknown }).indexedDB = prevIdb;
+        }
+      }
     });
   });
 });

@@ -4,6 +4,7 @@ export type UiLang = "en" | "hi" | "kn" | "ta" | "te";
 
 export type StringKey =
   | "save"
+  | "saveFailed"
   | "cancel"
   | "delete"
   | "undo"
@@ -66,6 +67,7 @@ export type StringKey =
 export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
   en: {
     save: "Save",
+    saveFailed: "Could not save. Phone storage may be full.",
     cancel: "Cancel",
     delete: "Delete",
     undo: "Undo",
@@ -127,6 +129,7 @@ export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
   },
   hi: {
     save: "सेव करें",
+    saveFailed: "सेव नहीं हो पाया। फ़ोन की मेमोरी भरी हो सकती है।",
     cancel: "रद्द करें",
     delete: "हटाएं",
     undo: "वापस लें",
@@ -188,6 +191,7 @@ export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
   },
   kn: {
     save: "ಉಳಿಸಿ",
+    saveFailed: "ಉಳಿಸಲು ಆಗಲಿಲ್ಲ. ಫೋನ್ ಮೆಮೊರಿ ತುಂಬಿರಬಹುದು.",
     cancel: "ರದ್ದು",
     delete: "ಅಳಿಸಿ",
     undo: "ಹಿಂದಕ್ಕೆ",
@@ -249,6 +253,7 @@ export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
   },
   ta: {
     save: "சேமி",
+    saveFailed: "சேமிக்க முடியவில்லை. போன் மெமரி நிரம்பியிருக்கலாம்.",
     cancel: "ரத்து",
     delete: "நீக்கு",
     undo: "திரும்ப எடு",
@@ -310,6 +315,7 @@ export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
   },
   te: {
     save: "సేవ్ చేయి",
+    saveFailed: "సేవ్ కాలేదు. ఫోన్ మెమరీ నిండిపోయి ఉండవచ్చు.",
     cancel: "వద్దు",
     delete: "తొలగించు",
     undo: "వెనక్కి తీసుకో",

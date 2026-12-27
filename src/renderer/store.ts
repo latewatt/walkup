@@ -21,6 +21,13 @@ const LS_META_PREFIX = "walkup:meta:";
 
 let dbPromise: Promise<IDBDatabase | null> | null = null;
 
+export class StorageWriteError extends Error {
+  constructor(message = "Failed to save data to device storage", cause?: unknown) {
+    super(message, cause !== undefined ? { cause } : undefined);
+    this.name = "StorageWriteError";
+  }
+}
+
 function canUseIndexedDB(): boolean {
   try {
     return typeof indexedDB !== "undefined" && indexedDB !== null;
@@ -71,12 +78,26 @@ function readLocalStorageJson<T>(key: string, fallback: T): T {
   }
 }
 
-function writeLocalStorageJson(key: string, value: unknown): void {
+function writeLocalStorageJsonOrThrow(key: string, value: unknown): void {
   try {
+    if (typeof localStorage === "undefined" || localStorage === null) {
+      throw new StorageWriteError("localStorage unavailable");
+    }
     localStorage.setItem(key, JSON.stringify(value));
-  } catch {
-    // Storage quota or unavailable; ignore gracefully
+  } catch (err) {
+    if (err instanceof StorageWriteError) throw err;
+    throw new StorageWriteError("Could not write to localStorage", err);
   }
+}
+
+function mergeMeta(current: AppMeta, patch: Partial<AppMeta>): AppMeta {
+  return {
+    ...current,
+    ...patch,
+    ...(patch.ratePrices
+      ? { ratePrices: { ...(current.ratePrices ?? {}), ...patch.ratePrices } }
+      : {}),
+  };
 }
 
 function notifyTabs(appId: string): void {
@@ -109,9 +130,17 @@ export async function loadRecords(appId: string): Promise<AppRecord[]> {
         req.onsuccess = () => resolve((req.result as StoredRecordRow[]) ?? []);
         req.onerror = () => reject(req.error);
       });
-      return rows
-        .map((row) => row.record)
-        .sort((a, b) => b.created - a.created);
+      // A write that IndexedDB refused may have landed in localStorage, so read both.
+      const merged = readLocalStorageJson<Record<string, AppRecord>>(
+        `${LS_RECORDS_PREFIX}${appId}`,
+        {},
+      );
+      for (const { record } of rows) {
+        const other = merged[record.id];
+        const at = (r: AppRecord) => r.updated ?? r.created;
+        if (!other || at(record) >= at(other)) merged[record.id] = record;
+      }
+      return Object.values(merged).sort((a, b) => b.created - a.created);
     } catch {
       // Fall through to localStorage
     }
@@ -126,8 +155,10 @@ export async function loadRecords(appId: string): Promise<AppRecord[]> {
 
 /**
  * Inserts or updates a single record atomically so concurrent tabs never overwrite each other.
+ * Throws StorageWriteError if both IndexedDB and localStorage fail.
  */
 export async function putRecord(appId: string, record: AppRecord): Promise<void> {
+  let idbError: unknown = null;
   const db = await openDb();
   if (db) {
     try {
@@ -140,11 +171,13 @@ export async function putRecord(appId: string, record: AppRecord): Promise<void>
         };
         tx.objectStore(STORE_RECORDS).put(row);
         tx.oncomplete = () => resolve();
-        tx.onerror = () => reject(tx.error);
+        tx.onerror = () => reject(tx.error ?? new Error("IndexedDB write error"));
+        tx.onabort = () => reject(tx.error ?? new Error("IndexedDB write aborted"));
       });
       notifyTabs(appId);
       return;
-    } catch {
+    } catch (err) {
+      idbError = err;
       // Fall through to localStorage
     }
   }
@@ -153,7 +186,11 @@ export async function putRecord(appId: string, record: AppRecord): Promise<void>
   const key = `${LS_RECORDS_PREFIX}${appId}`;
   const map = readLocalStorageJson<Record<string, AppRecord>>(key, {});
   map[record.id] = record;
-  writeLocalStorageJson(key, map);
+  try {
+    writeLocalStorageJsonOrThrow(key, map);
+  } catch (lsErr) {
+    throw new StorageWriteError("Could not save record", lsErr ?? idbError);
+  }
   notifyTabs(appId);
 }
 
@@ -166,18 +203,19 @@ export async function deleteRecord(appId: string, recordId: string): Promise<voi
         tx.objectStore(STORE_RECORDS).delete(recordPk(appId, recordId));
         tx.oncomplete = () => resolve();
         tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error);
       });
-      notifyTabs(appId);
-      return;
     } catch {
-      // Fall through to localStorage
+      throw new StorageWriteError("Could not delete record");
     }
   }
 
   const key = `${LS_RECORDS_PREFIX}${appId}`;
   const map = readLocalStorageJson<Record<string, AppRecord>>(key, {});
-  delete map[recordId];
-  writeLocalStorageJson(key, map);
+  if (recordId in map) {
+    delete map[recordId];
+    writeLocalStorageJsonOrThrow(key, map);
+  }
   notifyTabs(appId);
 }
 
@@ -232,36 +270,52 @@ export async function loadMeta(appId: string): Promise<AppMeta> {
   return readLocalStorageJson<AppMeta>(`${LS_META_PREFIX}${appId}`, {});
 }
 
+/**
+ * Reads, merges, and writes app metadata inside ONE atomic IndexedDB transaction
+ * so concurrent tabs cannot lose a price override.
+ * Throws StorageWriteError if both IndexedDB and localStorage fail.
+ */
 export async function saveMeta(
   appId: string,
   patch: Partial<AppMeta>,
 ): Promise<AppMeta> {
-  const current = await loadMeta(appId);
-  const next: AppMeta = {
-    ...current,
-    ...patch,
-    ...(patch.ratePrices
-      ? { ratePrices: { ...(current.ratePrices ?? {}), ...patch.ratePrices } }
-      : {}),
-  };
-
+  let idbError: unknown = null;
   const db = await openDb();
   if (db) {
     try {
-      await new Promise<void>((resolve, reject) => {
+      const saved = await new Promise<AppMeta>((resolve, reject) => {
         const tx = db.transaction(STORE_META, "readwrite");
-        tx.objectStore(STORE_META).put({ appId, meta: next } satisfies StoredMetaRow);
-        tx.oncomplete = () => resolve();
-        tx.onerror = () => reject(tx.error);
+        const store = tx.objectStore(STORE_META);
+        const getReq = store.get(appId);
+        let nextMeta: AppMeta = mergeMeta({}, patch);
+
+        getReq.onsuccess = () => {
+          const row = getReq.result as StoredMetaRow | undefined;
+          nextMeta = mergeMeta(row?.meta ?? {}, patch);
+          store.put({ appId, meta: nextMeta } satisfies StoredMetaRow);
+        };
+        getReq.onerror = () =>
+          reject(getReq.error ?? new Error("IndexedDB read error"));
+        tx.oncomplete = () => resolve(nextMeta);
+        tx.onerror = () => reject(tx.error ?? new Error("IndexedDB write error"));
+        tx.onabort = () => reject(tx.error ?? new Error("IndexedDB write aborted"));
       });
       notifyTabs(appId);
-      return next;
-    } catch {
-      // Fall through
+      return saved;
+    } catch (err) {
+      idbError = err;
+      // Fall through to localStorage
     }
   }
 
-  writeLocalStorageJson(`${LS_META_PREFIX}${appId}`, next);
+  const key = `${LS_META_PREFIX}${appId}`;
+  const current = readLocalStorageJson<AppMeta>(key, {});
+  const next = mergeMeta(current, patch);
+  try {
+    writeLocalStorageJsonOrThrow(key, next);
+  } catch (lsErr) {
+    throw new StorageWriteError("Could not save settings", lsErr ?? idbError);
+  }
   notifyTabs(appId);
   return next;
 }
