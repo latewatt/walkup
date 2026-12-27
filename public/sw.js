@@ -1,5 +1,11 @@
-const CACHE_NAME = "walkup-shell-v1";
-const PRECACHE_URLS = ["/", "/manifest.webmanifest", "/icon.svg"];
+const CACHE_NAME = "walkup-shell-v2";
+const PRECACHE_URLS = [
+  "/",
+  "/manifest.webmanifest",
+  "/icon.svg",
+  "/apple-touch-icon.png",
+  "/icon-192.png",
+];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(

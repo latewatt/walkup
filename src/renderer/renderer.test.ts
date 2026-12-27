@@ -399,7 +399,7 @@ describe("themes, strings, and storage fallback", () => {
     for (const code of LANGS) {
       expect(getStrings(code).save.length).toBeGreaterThan(0);
     }
-    expect(getStrings("ml-IN").save).toBe(STRINGS.en.save);
+    expect(getStrings("ur-IN").save).toBe(STRINGS.en.save);
   });
 
   describe("localStorage store fallback", () => {

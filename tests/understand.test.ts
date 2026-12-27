@@ -17,6 +17,7 @@ import {
 } from "../server/sarvam.js";
 import {
   audioToReply,
+  inferLangHintWhenMissing,
   isThinTranscript,
   normalizeReplyInput,
   textToReply,
@@ -555,5 +556,147 @@ describe("unknown icon", () => {
     const result = await textToReply("चाय की गिनती करनी है", "hi-IN", null, { client });
     expect(result.ok && result.reply.app?.icon).toBe("notebook");
     expect(chatCalls).toHaveLength(1);
+  });
+});
+
+describe("calculator post-validation guard", () => {
+  it("sends back a calculator with all-null prices once and accepts the fixed list on attempt 2", async () => {
+    const wrongCalc = {
+      outcome: "app",
+      app: {
+        v: 1,
+        kind: "calculator",
+        name: "रोज़ की कमाई",
+        lang: "hi-IN",
+        icon: "auto",
+        fields: [],
+        action: { label: "हिसाब लगाएँ" },
+        totals: [
+          {
+            label: "आज की कमाई",
+            op: "sum",
+            plus: ["amount"],
+            minus: [],
+            period: "today",
+          },
+        ],
+        calculator: {
+          rates: [
+            { id: "trip", label: "कमाई", unit: "trip", price: null },
+            { id: "fuel", label: "डीज़ल", unit: "litre", price: null },
+          ],
+        },
+      },
+      question: null,
+      notice: null,
+    };
+
+    const fixedList = {
+      outcome: "app",
+      app: {
+        v: 1,
+        kind: "list",
+        name: "रोज़ का हिसाब",
+        lang: "hi-IN",
+        icon: "auto",
+        fields: [
+          { id: "kamai", label: "कमाई", type: "money", required: true },
+          { id: "diesel", label: "डीज़ल", type: "money", required: false },
+        ],
+        action: { label: "लिखें" },
+        totals: [
+          {
+            label: "हाथ में बचा",
+            op: "sum",
+            plus: ["kamai"],
+            minus: ["diesel"],
+            period: "today",
+          },
+        ],
+      },
+      question: null,
+      notice: null,
+    };
+
+    const { client, chatCalls } = makeFakeClient({
+      chatReplies: [JSON.stringify(wrongCalc), JSON.stringify(fixedList)],
+    });
+
+    const result = await textToReply(
+      "रोज़ कितना कमाया और डीज़ल में कितना गया, शाम को हाथ में कितना बचा",
+      "hi-IN",
+      null,
+      { client },
+    );
+
+    expect(result.ok).toBe(true);
+    expect(result.attempts).toBe(2);
+    expect(chatCalls).toHaveLength(2);
+    const retryMsg = chatCalls[1]!.messages.at(-1)?.content ?? "";
+    expect(retryMsg).toContain("every calculator rate has price null");
+    if (result.ok) {
+      expect(result.reply.app?.kind).toBe("list");
+      expect(result.reply.app?.totals[0]?.minus).toEqual(["diesel"]);
+    }
+  });
+
+  it("sends back a calculator that repeats rates in an item text field once", async () => {
+    const redundantCalc = {
+      outcome: "app",
+      app: {
+        v: 1,
+        kind: "calculator",
+        name: "Flower Bill",
+        lang: "en-IN",
+        icon: "flower",
+        fields: [
+          { id: "item", label: "Item", type: "text", required: false },
+        ],
+        action: { label: "Save bill" },
+        totals: [
+          {
+            label: "Today sales",
+            op: "sum",
+            plus: ["amount"],
+            minus: [],
+            period: "today",
+          },
+        ],
+        calculator: {
+          rates: [{ id: "jasmine", label: "Jasmine", unit: "metre", price: 40 }],
+        },
+      },
+      question: null,
+      notice: null,
+    };
+
+    const cleanCalc = structuredClone(redundantCalc);
+    cleanCalc.app.fields = [];
+
+    const { client, chatCalls } = makeFakeClient({
+      chatReplies: [JSON.stringify(redundantCalc), JSON.stringify(cleanCalc)],
+    });
+
+    const result = await textToReply(
+      "Jasmine is 40 rupees per metre, calculate the customer bill",
+      "en-IN",
+      null,
+      { client },
+    );
+
+    expect(result.ok).toBe(true);
+    expect(result.attempts).toBe(2);
+    expect(chatCalls[1]!.messages.at(-1)?.content).toContain('remove redundant "item" text field');
+    if (result.ok) {
+      expect(result.reply.app?.fields).toEqual([]);
+    }
+  });
+});
+
+describe("typed text with no language", () => {
+  it("recognises English but leaves romanised Hindi to the model", () => {
+    expect(inferLangHintWhenMissing("I sell coconuts and want to count how many I sell")).toBe("en-IN");
+    expect(inferLangHintWhenMissing("meri shop ka daily bill track karna hai, simple app please")).toBeNull();
+    expect(inferLangHintWhenMissing("मुझे चाय गिननी है")).toBeNull();
   });
 });

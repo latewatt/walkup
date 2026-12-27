@@ -22,7 +22,7 @@ import { SpendingLimiter } from "../server/limits.js";
 
 loadWalkupEnv();
 
-const MAX_SCRIPT_SPEND_INR = 10;
+const MAX_SCRIPT_SPEND_INR = 6;
 const SHOTS_DIR = resolve(".data", "shots");
 const DIST_DIR = resolve("dist");
 
@@ -150,7 +150,7 @@ class CdpClient {
     return false;
   }
 
-  async click(selector: string): Promise<void> {
+  async getCenter(selector: string): Promise<{ x: number; y: number }> {
     const rect = await this.eval<{ x: number; y: number } | null>(`(() => {
       const el = document.querySelector(${JSON.stringify(selector)});
       if (!el) return null;
@@ -158,8 +158,13 @@ class CdpClient {
       return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
     })()`);
     if (!rect) {
-      throw new Error(`Element not found for click: ${selector}`);
+      throw new Error(`Element not found: ${selector}`);
     }
+    return rect;
+  }
+
+  async click(selector: string): Promise<void> {
+    const rect = await this.getCenter(selector);
     await this.send("Input.dispatchMouseEvent", {
       type: "mouseMoved",
       x: rect.x,
@@ -180,6 +185,20 @@ class CdpClient {
       button: "left",
       clickCount: 1,
     });
+  }
+
+  async typeInto(selector: string, value: string): Promise<void> {
+    await this.click(selector);
+    await this.eval(`(() => {
+      const el = document.querySelector(${JSON.stringify(selector)});
+      if (!el) throw new Error("Missing input");
+      const setter = Object.getOwnPropertyDescriptor(
+        el.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype,
+        "value",
+      ).set;
+      setter.call(el, ${JSON.stringify(value)});
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+    })()`);
   }
 
   async screenshot(filename: string): Promise<string> {
@@ -238,10 +257,11 @@ async function waitForChromeWs(
 }
 
 async function main(): Promise<void> {
+  const touchOnly = process.argv.includes("--touch-only");
   if (!existsSync(join(DIST_DIR, "index.html"))) {
     throw new Error("dist/index.html missing. Run `npm run build` first.");
   }
-  if (!process.env.SARVAM_API_KEY) {
+  if (!touchOnly && !process.env.SARVAM_API_KEY) {
     throw new Error("Missing SARVAM_API_KEY. Set WALKUP_ENV or .env.");
   }
 
@@ -253,6 +273,10 @@ async function main(): Promise<void> {
   mkdirSync(SHOTS_DIR, { recursive: true });
 
   let totalSpentInr = 0;
+  let mockMakeForTouchTest = false;
+  let lastSayStatus = 0;
+  let lastSayBytes = 0;
+
   const sarvamClient = createSarvamClient({
     maxSpendInr: MAX_SCRIPT_SPEND_INR,
     onSpend: (ev) => {
@@ -276,8 +300,7 @@ async function main(): Promise<void> {
     distDir: DIST_DIR,
   });
 
-  // Wrap fetch so the script's fallback can read the exact WAV if macOS headless Chrome stalls AudioService
-  const wrappedFetch = (req: Request) => {
+  const wrappedFetch = async (req: Request): Promise<Response> => {
     const url = new URL(req.url);
     if (url.pathname === "/__moment_clip.wav") {
       return new Response(new Uint8Array(wavBytes), {
@@ -285,7 +308,29 @@ async function main(): Promise<void> {
         headers: { "Content-Type": "audio/wav", "Cache-Control": "no-store" },
       });
     }
-    return serverApp.fetch(req);
+    // During the isolated touch-gesture test at the end, return a quick unclear reply without spending credits
+    if (mockMakeForTouchTest && url.pathname === "/api/make" && req.method === "POST") {
+      const line = JSON.stringify({
+        type: "reply",
+        reply: { outcome: "unclear", app: null, question: null, notice: "Touch check OK." },
+        id: null,
+        url: null,
+        publicOrigin: null,
+        sayTokens: {},
+      });
+      return new Response(`${line}\n`, {
+        status: 200,
+        headers: { "Content-Type": "application/x-ndjson; charset=utf-8" },
+      });
+    }
+    const res = await serverApp.fetch(req);
+    if (url.pathname === "/api/say" && req.method === "POST") {
+      lastSayStatus = res.status;
+      const clone = res.clone();
+      const buf = await clone.arrayBuffer();
+      lastSayBytes = buf.byteLength;
+    }
+    return res;
   };
 
   const httpServer = serve({
@@ -305,9 +350,7 @@ async function main(): Promise<void> {
   const port = (httpServer.address() as AddressInfo).port;
   const baseUrl = `http://127.0.0.1:${port}`;
   console.info(`[moment] server ready at ${baseUrl}`);
-  console.info(
-    `[moment] using fake mic WAV (${wavDurSec.toFixed(1)}s duration)`,
-  );
+  console.info(`[moment] using fake mic WAV (${wavDurSec.toFixed(1)}s duration)`);
 
   const userDataDir = mkdtempSync(join(tmpdir(), "walkup-chrome-"));
   const chrome = spawn(
@@ -341,21 +384,44 @@ async function main(): Promise<void> {
       origin: baseUrl,
       permissions: ["audioCapture"],
     });
-    // On macOS, headless Chrome's out-of-process AudioService stalls getUserMedia on
-    // --use-file-for-fake-audio-capture even with --use-fake-ui-for-media-stream.
-    // On Linux/CI we use Chrome's native fake device directly; on macOS headless we stream
-    // the exact WAV through AudioContext.createMediaStreamDestination() into real MediaRecorder.
-    if (process.platform === "darwin" && process.env.MOMENT_FORCE_NATIVE_MIC !== "1") {
-      await cdp.send("Page.addScriptToEvaluateOnNewDocument", {
-        source: `(() => {
-          const md = navigator.mediaDevices;
-          if (!md || typeof md.getUserMedia !== "function") return;
+
+    // Observe /api/say audio playability inside the page & provide macOS WebAudio WAV fallback
+    const macFallback =
+      process.platform === "darwin" && process.env.MOMENT_FORCE_NATIVE_MIC !== "1";
+    await cdp.send("Page.addScriptToEvaluateOnNewDocument", {
+      source: `(() => {
+        window.__sayChecks = [];
+        const origFetch = window.fetch.bind(window);
+        window.fetch = async (input, init) => {
+          const res = await origFetch(input, init);
+          const url = typeof input === "string" ? input : (input && input.url) || "";
+          if (url.includes("/api/say")) {
+            try {
+              const clone = res.clone();
+              const ab = await clone.arrayBuffer();
+              const header = new TextDecoder().decode(new Uint8Array(ab.slice(0, 4)));
+              const ctx = new (window.AudioContext || window.webkitAudioContext)();
+              const decoded = await ctx.decodeAudioData(ab.slice(0));
+              const duration = decoded.duration;
+              ctx.close().catch(() => {});
+              window.__sayChecks.push({ status: res.status, bytes: ab.byteLength, header, duration });
+            } catch (err) {
+              window.__sayChecks.push({ status: res.status, error: String(err) });
+            }
+          }
+          return res;
+        };
+        ${
+          macFallback
+            ? `
+        const md = navigator.mediaDevices;
+        if (md && typeof md.getUserMedia === "function") {
           window.__momentMicSource = "webaudio-wav-stream";
-          const wavBytesPromise = fetch("/__moment_clip.wav").then((r) => r.arrayBuffer()).catch(() => null);
+          const wavBytesPromise = origFetch("/__moment_clip.wav").then((r) => r.arrayBuffer()).catch(() => null);
           md.getUserMedia = async () => {
             const ctx = new (window.AudioContext || window.webkitAudioContext)();
             if (ctx.state === "suspended") await ctx.resume().catch(() => {});
-            const ab = (await wavBytesPromise) || (await (await fetch("/__moment_clip.wav")).arrayBuffer());
+            const ab = (await wavBytesPromise) || (await (await origFetch("/__moment_clip.wav")).arrayBuffer());
             const buf = await ctx.decodeAudioData(ab.slice(0));
             const dest = ctx.createMediaStreamDestination();
             const src = ctx.createBufferSource();
@@ -372,9 +438,12 @@ async function main(): Promise<void> {
             };
             return dest.stream;
           };
-        })();`,
-      });
-    }
+        }`
+            : `window.__momentMicSource = "native-fake-device";`
+        }
+      })();`,
+    });
+
     await cdp.send("Emulation.setDeviceMetricsOverride", {
       width: 360,
       height: 740,
@@ -382,7 +451,9 @@ async function main(): Promise<void> {
       mobile: false,
     });
 
-    // 1. Open first screen
+    let timeToUsableAppSec: number | null = null;
+    if (!touchOnly) {
+    // ==================== PATH 1: VOICE FLOW (hi-2.street.wav) ====================
     await cdp.send("Page.navigate", { url: baseUrl });
     const loaded = await cdp.waitForSelector('[data-testid="mic-button"]', 10_000);
     if (!loaded) throw new Error("First screen did not render mic button");
@@ -390,44 +461,27 @@ async function main(): Promise<void> {
     await cdp.screenshot("01-first-screen.png");
     console.info("[moment] shot 01-first-screen.png");
 
-    // 2. Tap mic to start listening with fake WAV audio stream
     await cdp.click('[data-testid="mic-button"]');
     const isListening = await cdp.waitForSelector(
       '[data-testid="mic-button"][data-state="listening"]',
-      15_000,
+      12_000,
     );
-    if (!isListening) {
-      const diag = await cdp.eval<string>(`JSON.stringify({
-        phase: document.querySelector('[data-phase]')?.getAttribute('data-phase'),
-        btnState: document.querySelector('[data-testid="mic-button"]')?.getAttribute('data-state'),
-        status: document.querySelector('[data-testid="status-card"]')?.textContent,
-        hasMediaDevices: Boolean(navigator.mediaDevices),
-        hasMediaRecorder: typeof MediaRecorder !== 'undefined',
-      })`);
-      throw new Error(`Mic button did not enter listening state: ${diag}`);
-    }
+    if (!isListening) throw new Error("Mic button did not enter listening state");
     await sleep(700);
     const micSource = await cdp.eval<string>(`window.__momentMicSource ?? "unknown"`);
     console.info(`[moment] mic source: ${micSource}`);
     await cdp.screenshot("02-listening.png");
     console.info("[moment] shot 02-listening.png");
 
-    // Record the full WAV clip
     const recordRemainMs = Math.max(1500, Math.round(wavDurSec * 1000) - 500);
     await sleep(recordRemainMs);
 
-    // 3. Stop recording -> start clock for end-of-speech to usable app!
-    console.info("[moment] stopping recording...");
     const speechEndedAt = performance.now();
     await cdp.click('[data-testid="mic-button"]');
 
-    // Wait for heard transcript or next state
     let shotHeard = false;
-    let shotQuestion = false;
-    let timeToQuestionSec: number | null = null;
-    let timeToUsableAppSec: number | null = null;
-
     const deadline = Date.now() + 25_000;
+
     while (Date.now() < deadline) {
       const state = await cdp.eval<{
         phase: string | null;
@@ -455,15 +509,7 @@ async function main(): Promise<void> {
         console.info("[moment] shot 03-heard-thinking.png");
       }
 
-      if (state.hasQuestion && !shotQuestion) {
-        shotQuestion = true;
-        timeToQuestionSec = (performance.now() - speechEndedAt) / 1000;
-        await sleep(350); // Allow question card & /api/say to settle
-        await cdp.screenshot("04-question.png");
-        console.info(
-          `[moment] shot 04-question.png (at ${timeToQuestionSec.toFixed(2)}s)`,
-        );
-        // Tap Skip to use the best-guess app immediately
+      if (state.hasQuestion) {
         await cdp.click('[data-testid="skip-question-btn"]');
         continue;
       }
@@ -475,11 +521,8 @@ async function main(): Promise<void> {
 
       if (state.phase === "idle" && state.hasStatus) {
         await cdp.screenshot("04-error-or-unclear.png");
-        throw new Error(
-          `Returned to idle with status message: ${state.statusText}`,
-        );
+        throw new Error(`Returned to idle with status: ${state.statusText}`);
       }
-
       await sleep(80);
     }
 
@@ -488,44 +531,61 @@ async function main(): Promise<void> {
       throw new Error("Timed out waiting for built app");
     }
 
-    // Wait for piece-by-piece reveal (<1.2s) to finish before crisp screenshot
     await sleep(1050);
     await cdp.screenshot("05-built-app.png");
     console.info("[moment] shot 05-built-app.png");
 
-    // 4. Open "Open on my phone" sheet (QR code + short link)
+    // Check QR sheet: display link has no http:// and fits on one line at 360px
     await cdp.click('[data-testid="open-on-phone-btn"]');
     await cdp.waitForSelector(".wm-qr-img", 5_000);
     await sleep(250);
+    const linkCheck = await cdp.eval<{
+      text: string;
+      href: string | null;
+      height: number;
+      lineHeight: number;
+    }>(`(() => {
+      const a = document.querySelector('.wm-short-link');
+      const r = a.getBoundingClientRect();
+      const cs = getComputedStyle(a);
+      return {
+        text: a.textContent || '',
+        href: a.getAttribute('href'),
+        height: r.height,
+        lineHeight: parseFloat(cs.lineHeight) || 20,
+      };
+    })()`);
+    if (linkCheck.text.startsWith("http://") || linkCheck.text.startsWith("https://")) {
+      throw new Error(`Share link should omit http(s)://, got "${linkCheck.text}"`);
+    }
+    if (linkCheck.height > linkCheck.lineHeight * 1.45) {
+      throw new Error(`Share link wrapped to multiple lines (${linkCheck.height}px)`);
+    }
     await cdp.screenshot("06-open-on-phone.png");
-    console.info("[moment] shot 06-open-on-phone.png");
+    console.info(`[moment] shot 06-open-on-phone.png (link="${linkCheck.text}")`);
 
-    // 5. Open the short link /a/<id> directly
-    const shortHref = await cdp.eval<string | null>(
-      `document.querySelector('.wm-short-link')?.getAttribute('href') ?? null`,
-    );
-    if (!shortHref || !shortHref.startsWith("/a/")) {
-      throw new Error(`Invalid short link href: ${String(shortHref)}`);
+    // Standalone /a/<id> + verify runtime 180px PNG apple-touch-icon
+    if (!linkCheck.href || !linkCheck.href.startsWith("/a/")) {
+      throw new Error(`Invalid short link href: ${String(linkCheck.href)}`);
     }
-    await cdp.send("Page.navigate", { url: `${baseUrl}${shortHref}` });
-    const standaloneLoaded = await cdp.waitForSelector(
-      '[data-testid="standalone-app-stage"]',
-      8_000,
+    await cdp.send("Page.navigate", { url: `${baseUrl}${linkCheck.href}` });
+    await cdp.waitForSelector('[data-testid="standalone-app-stage"]', 8_000);
+    await sleep(400);
+    const appleIconHref = await cdp.eval<string>(
+      `document.querySelector('link[rel="apple-touch-icon"]')?.getAttribute('href') ?? ''`,
     );
-    if (!standaloneLoaded) {
-      throw new Error("Standalone /a/<id> page did not render");
+    if (!appleIconHref.startsWith("data:image/png;base64,")) {
+      throw new Error(`Expected PNG data URL for apple-touch-icon, got "${appleIconHref.slice(0, 40)}"`);
     }
-    await sleep(300);
     await cdp.screenshot("07-standalone-app.png");
-    console.info("[moment] shot 07-standalone-app.png");
+    console.info("[moment] shot 07-standalone-app.png (180px PNG apple-touch-icon verified)");
 
-    // 6. Verify saved tea counter example works for real (zero Sarvam spend)
+    // Saved tea counter example (0 spend, real local save)
     const spendBeforeExample = totalSpentInr;
     await cdp.send("Page.navigate", { url: baseUrl });
     await cdp.waitForSelector('[data-testid="example-ex_chai001"]', 8_000);
     await cdp.click('[data-testid="example-ex_chai001"]');
-    const exLoaded = await cdp.waitForSelector(".wu-counter-pad", 5_000);
-    if (!exLoaded) throw new Error("Saved counter example did not open");
+    await cdp.waitForSelector(".wu-counter-pad", 5_000);
     await sleep(950);
     await cdp.click(".wu-counter-pad");
     await sleep(150);
@@ -535,23 +595,217 @@ async function main(): Promise<void> {
       `document.querySelector('.wu-counter-pad-count')?.textContent?.trim() ?? ''`,
     );
     if (padCount !== "2") {
-      throw new Error(`Expected counter example to show 2 after 2 taps, got "${padCount}"`);
+      throw new Error(`Expected counter example to show 2, got "${padCount}"`);
     }
     if (totalSpentInr !== spendBeforeExample) {
-      throw new Error("Saved example unexpectedly spent Sarvam credits");
+      throw new Error("Saved example spent Sarvam credits");
     }
     await cdp.screenshot("08-example-counter.png");
     console.info("[moment] shot 08-example-counter.png");
 
+    // ==================== PATH 2: VAGUE REQUEST -> LIVE BULBUL QUESTION -> ANSWER -> UPDATED APP ====================
+    await cdp.send("Page.navigate", { url: baseUrl });
+    await cdp.waitForSelector('[data-testid="keyboard-toggle"]', 8_000);
+    await cdp.click('[data-testid="keyboard-toggle"]');
+    await cdp.waitForSelector('[data-testid="type-input"]', 5_000);
+    await cdp.typeInto(
+      '[data-testid="type-input"]',
+      "My mother forgets her medicines. Something simple, I don't know, you tell me.",
+    );
+    await cdp.click('[data-testid="type-submit"]');
+
+    const gotQuestion = await cdp.waitForSelector('[data-testid="question-panel"]', 15_000);
+    if (!gotQuestion) {
+      await cdp.screenshot("09-no-question.png");
+      throw new Error("Vague request did not produce a follow-up question");
+    }
+    // Wait for real Bulbul /api/say fetch + decode verification
+    let sayCheck: { status: number; bytes?: number; header?: string; duration?: number; error?: string } | null = null;
+    for (let i = 0; i < 40; i += 1) {
+      const checks = await cdp.eval<Array<typeof sayCheck>>(`window.__sayChecks || []`);
+      if (checks.length > 0) {
+        sayCheck = checks[checks.length - 1]!;
+        break;
+      }
+      await sleep(150);
+    }
+    if (!sayCheck || sayCheck.status !== 200 || !sayCheck.duration || sayCheck.duration < 0.2) {
+      throw new Error(`Bulbul /api/say failed playability check: ${JSON.stringify(sayCheck)} (server status=${lastSayStatus}, bytes=${lastSayBytes})`);
+    }
+    await cdp.screenshot("09-vague-question.png");
+    console.info(
+      `[moment] shot 09-vague-question.png (Bulbul WAV verified: ${sayCheck.bytes} bytes, ${sayCheck.duration.toFixed(2)}s playable)`,
+    );
+
+    // Answer the question via typing and verify updated app (no second question)
+    await cdp.click('[data-testid="keyboard-toggle"]');
+    await cdp.waitForSelector('[data-testid="type-input"]', 5_000);
+    await cdp.typeInto(
+      '[data-testid="type-input"]',
+      "Morning BP pill and night sugar tablet, just tick off taken each day.",
+    );
+    await cdp.click('[data-testid="type-submit"]');
+
+    const updatedReady = await cdp.waitForSelector('[data-testid="built-app-stage"]', 15_000);
+    if (!updatedReady) {
+      throw new Error("Answering question did not produce updated app");
+    }
+    await sleep(1050);
+    await cdp.screenshot("10-vague-updated-app.png");
+    console.info("[moment] shot 10-vague-updated-app.png");
+
+    // ==================== PATH 2B: SKIP BUTTON CHECK ====================
+    await cdp.send("Page.navigate", { url: baseUrl });
+    await cdp.waitForSelector('[data-testid="keyboard-toggle"]', 8_000);
+    await cdp.click('[data-testid="keyboard-toggle"]');
+    await cdp.waitForSelector('[data-testid="type-input"]', 5_000);
+    await cdp.typeInto(
+      '[data-testid="type-input"]',
+      "I want a bill calculator for my laundry shop for shirt, pant and saree.",
+    );
+    await cdp.click('[data-testid="type-submit"]');
+
+    const gotSkipQuestion = await cdp.waitForSelector('[data-testid="skip-question-btn"]', 15_000);
+    if (!gotSkipQuestion) {
+      throw new Error("Missing-price laundry request did not show Skip button on question");
+    }
+    const spendBeforeSkip = totalSpentInr;
+    await cdp.click('[data-testid="skip-question-btn"]');
+    const skipBuilt = await cdp.waitForSelector('[data-testid="built-app-stage"]', 5_000);
+    if (!skipBuilt) throw new Error("Clicking Skip did not open draft app immediately");
+    await sleep(950);
+    if (totalSpentInr > spendBeforeSkip + 0.5) {
+      throw new Error("Skip unexpectedly triggered a new chat call");
+    }
+    await cdp.screenshot("11-skip-app.png");
+    console.info("[moment] shot 11-skip-app.png (Skip opens draft app immediately)");
+    } // end !touchOnly
+
+    // ==================== PATH 3: EMULATED TOUCH GESTURES CHECK ====================
+    mockMakeForTouchTest = true;
+    await cdp.send("Emulation.setTouchEmulationEnabled", {
+      enabled: true,
+      maxTouchPoints: 5,
+    });
+    await cdp.send("Page.navigate", { url: baseUrl });
+    await cdp.waitForSelector('[data-testid="mic-button"]', 8_000);
+    await cdp.eval(`(() => {
+      window.__ctxMenuFired = false;
+      document.addEventListener("contextmenu", () => { window.__ctxMenuFired = true; }, true);
+    })()`);
+
+    // 3a) Tap then tap
+    const btn1 = await cdp.getCenter('[data-testid="mic-button"]');
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchStart",
+      touchPoints: [{ x: btn1.x, y: btn1.y, id: 1 }],
+    });
+    await sleep(60);
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchEnd",
+      touchPoints: [],
+    });
+    const tapListening = await cdp.waitForSelector(
+      '[data-testid="mic-button"][data-state="listening"]',
+      4_000,
+    );
+    if (!tapListening) throw new Error("Touch tap-to-start failed");
+    await sleep(500);
+    const btn1Stop = await cdp.getCenter('[data-testid="mic-button"]');
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchStart",
+      touchPoints: [{ x: btn1Stop.x, y: btn1Stop.y, id: 2 }],
+    });
+    await sleep(60);
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchEnd",
+      touchPoints: [],
+    });
+    const tapStopped = await cdp.waitForSelector('[data-testid="status-card"]', 5_000);
+    if (!tapStopped) throw new Error("Touch tap-to-stop failed");
+
+    // 3b) Hold + second finger + slide off button + long press (no selection, no context menu) + release
+    await cdp.send("Page.navigate", { url: baseUrl });
+    await cdp.waitForSelector('[data-testid="mic-button"]', 8_000);
+    await cdp.eval(`(() => {
+      window.__ctxMenuFired = false;
+      document.addEventListener("contextmenu", (e) => { if (!e.defaultPrevented) window.__ctxMenuFired = true; }, true);
+    })()`);
+    const btn2 = await cdp.getCenter('[data-testid="mic-button"]');
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchStart",
+      touchPoints: [{ x: btn2.x, y: btn2.y, id: 10 }],
+    });
+    const holdListening = await cdp.waitForSelector(
+      '[data-testid="mic-button"][data-state="listening"]',
+      4_000,
+    );
+    if (!holdListening) throw new Error("Touch hold-to-start failed");
+
+    // Second finger touches down and lifts while finger 10 is still held
+    await sleep(180);
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchStart",
+      touchPoints: [
+        { x: btn2.x, y: btn2.y, id: 10 },
+        { x: btn2.x + 15, y: btn2.y + 15, id: 11 },
+      ],
+    });
+    await sleep(120);
+    // CDP touchEnd lists the ended touch point(s)
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchEnd",
+      touchPoints: [{ x: btn2.x + 15, y: btn2.y + 15, id: 11 }],
+    });
+    const stillListeningAfter2nd = await cdp.eval<string>(
+      `document.querySelector('[data-testid="mic-button"]')?.getAttribute('data-state') ?? ''`,
+    );
+    if (stillListeningAfter2nd !== "listening") {
+      throw new Error(`Second finger interrupted hold: state=${stillListeningAfter2nd}`);
+    }
+
+    // Slide finger 10 far off the button and hold > 600ms
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchMove",
+      touchPoints: [{ x: 20, y: 40, id: 10 }],
+    });
+    await sleep(450);
+    const touchSanity = await cdp.eval<{
+      state: string;
+      selection: string;
+      ctxMenu: boolean;
+    }>(`({
+      state: document.querySelector('[data-testid="mic-button"]')?.getAttribute('data-state') ?? '',
+      selection: String(window.getSelection()?.toString() ?? ''),
+      ctxMenu: Boolean(window.__ctxMenuFired),
+    })`);
+    if (touchSanity.state !== "listening") {
+      throw new Error(`Sliding finger off button broke hold: state=${touchSanity.state}`);
+    }
+    if (touchSanity.selection !== "") {
+      throw new Error(`Long press selected text: "${touchSanity.selection}"`);
+    }
+    if (touchSanity.ctxMenu) {
+      throw new Error("Long press allowed default context menu");
+    }
+
+    // Release finger 10 while off the button -> must stop cleanly and submit!
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchEnd",
+      touchPoints: [{ x: 20, y: 40, id: 10 }],
+    });
+    const holdSubmitted = await cdp.waitForSelector('[data-testid="status-card"]', 5_000);
+    if (!holdSubmitted) {
+      throw new Error("Releasing slid-off hold did not stop and submit");
+    }
+    console.info("[moment] emulated touch checks passed: tap-tap, hold-release, 2nd finger ignored, slide-off release, no selection/contextmenu");
+
     console.info("========================================");
-    if (timeToQuestionSec !== null) {
+    if (timeToUsableAppSec !== null) {
       console.info(
-        `Time from end of speech to question: ${timeToQuestionSec.toFixed(2)}s`,
+        `Measured seconds from end of speech to usable app: ${timeToUsableAppSec.toFixed(2)}s`,
       );
     }
-    console.info(
-      `Measured seconds from end of speech to usable app: ${timeToUsableAppSec.toFixed(2)}s`,
-    );
     console.info(`Total Sarvam spend: ₹${totalSpentInr.toFixed(4)}`);
     console.info(`Screenshots saved to: ${SHOTS_DIR}`);
     console.info("========================================");

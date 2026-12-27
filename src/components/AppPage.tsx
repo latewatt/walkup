@@ -6,6 +6,7 @@ import { UiIcon } from "../renderer/icons";
 import { fetchAppById } from "../lib/api";
 import { findSavedExample } from "../lib/examples";
 import { getMomentCopy } from "../lib/i18n";
+import { applyAppleTouchIconPng } from "../lib/appIconPng";
 import { loadCachedSpec, saveCachedSpec } from "../lib/specCache";
 import { ShareSheet } from "./ShareSheet";
 
@@ -34,10 +35,7 @@ function applyAppDocumentHead(id: string, spec: AppSpec): void {
   if (manifestLink) {
     manifestLink.setAttribute("href", `/a/${id}/manifest.webmanifest`);
   }
-  const appleIcon = document.querySelector('link[rel="apple-touch-icon"]');
-  if (appleIcon) {
-    appleIcon.setAttribute("href", `/a/${id}/icon.svg`);
-  }
+  void applyAppleTouchIconPng(spec);
 }
 
 export function AppPage({ appId, publicOrigin, onGoHome }: AppPageProps) {

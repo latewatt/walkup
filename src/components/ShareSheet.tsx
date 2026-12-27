@@ -51,6 +51,10 @@ export function ShareSheet({
     () => buildShareUrl(appId, publicOrigin),
     [appId, publicOrigin],
   );
+  const displayLink = useMemo(
+    () => shareUrl.replace(/^https?:\/\//i, ""),
+    [shareUrl],
+  );
   const shortPath = `/a/${appId}`;
 
   const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
@@ -178,6 +182,7 @@ export function ShareSheet({
             <a
               href={shortPath}
               class="wm-short-link"
+              title={shareUrl}
               onClick={(ev) => {
                 if (onOpenLink) {
                   ev.preventDefault();
@@ -186,7 +191,7 @@ export function ShareSheet({
                 }
               }}
             >
-              {shareUrl}
+              {displayLink}
             </a>
           </div>
 

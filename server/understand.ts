@@ -139,14 +139,14 @@ export function unclearNoticeForLang(langHint?: string | null): string {
 /**
  * Returns true when a transcript has no Unicode letters or fewer than 3 words.
  */
-export function isThinTranscript(text: string): boolean {
+export function isThinTranscript(text: string, minWords = 3): boolean {
   const trimmed = text.trim();
   if (!trimmed) return true;
   if (!/\p{L}/u.test(trimmed)) return true;
   const words = trimmed
     .split(/\s+/)
     .filter((token) => /[\p{L}\p{N}]/u.test(token));
-  return words.length < 3;
+  return words.length < minWords;
 }
 
 const OPTIONAL_BLOCK_KEYS = [
@@ -471,6 +471,84 @@ function detectForeignNonLatinScript(
   return null;
 }
 
+const REDUNDANT_CALC_TEXT_ID_RE =
+  /^(?:item|items|product|products|service|services|rate|rates|type|category|thing|things|goods|material|work_type|bill_item|description|saman|saaman|vastu|chiz|kaam|cloth|clothes)(?:_.*)?$/i;
+const REDUNDANT_CALC_NUM_ID_RE =
+  /^(?:qty|quantity|count|units|unit|pieces|piece|pcs|metres|meters|litres|liters|kg|kilos|hours|num|number)(?:_.*)?$/i;
+
+/**
+ * General post-validation guard for calculator specs:
+ * 1) A calculator where every rate has price: null is usually a misclassified list of variable amounts.
+ * 2) A calculator with an item/product/quantity field duplicates what the rate list already provides.
+ * Sent back once on attempt 1 so the model switches to "list" (or removes the redundant field) unless
+ * the person genuinely asked for per-unit rate billing.
+ */
+export function findCalculatorGuardErrors(reply: Reply): string[] {
+  if (reply.outcome !== "app" || !reply.app || reply.app.kind !== "calculator") {
+    return [];
+  }
+  const errors: string[] = [];
+  const calc = reply.app.calculator;
+  if (calc && calc.rates.length > 0 && calc.rates.every((r) => r.price === null)) {
+    errors.push(
+      'app.kind: every calculator rate has price null; a calculator is only right when the person charges a fixed rate per unit (piece, metre, kg, hour, etc.). Unless the person explicitly asked to multiply quantities by unit rates, switch to kind "list" with "money" fields (putting expenses in total "minus" when they want net remaining).',
+    );
+  }
+
+  const rateTokens = new Set(
+    (calc?.rates ?? []).flatMap((r) => [
+      r.id.toLowerCase(),
+      r.label.trim().toLowerCase(),
+      r.unit.trim().toLowerCase(),
+    ]),
+  );
+
+  reply.app.fields.forEach((f, idx) => {
+    const idLower = f.id.toLowerCase();
+    const labelLower = f.label.trim().toLowerCase();
+    if (
+      f.type === "text" &&
+      (REDUNDANT_CALC_TEXT_ID_RE.test(idLower) || rateTokens.has(labelLower))
+    ) {
+      errors.push(
+        `app.fields[${idx}]: calculator already has the rate list built in; remove redundant "${f.id}" text field that repeats what the rate list says.`,
+      );
+    } else if (f.type === "number" && REDUNDANT_CALC_NUM_ID_RE.test(idLower)) {
+      errors.push(
+        `app.fields[${idx}]: calculator already handles quantities for each rate; remove redundant "${f.id}" field.`,
+      );
+    }
+  });
+
+  return errors;
+}
+
+// Function words only: trade words like "shop", "bill" or "total" are common in romanised Hindi too,
+// and "me", "to", "is" and "the" are also Hindi words.
+const COMMON_ENGLISH_RE =
+  /\b(?:and|for|want|need|my|with|who|whom|how|much|many|what|when|from|have|has|they|this|that|which|not|something|should|each|every|of)\b/gi;
+
+export function inferLangHintWhenMissing(
+  transcript: string,
+  langHint?: string | null,
+): string | null {
+  if (langHint) return langHint;
+  const trimmed = transcript.trim();
+  if (!trimmed) return null;
+  // If any non-Latin Indian script is present, let the model pick the exact language of that script
+  if (detectForeignNonLatinScript(trimmed, "Latin") !== null) {
+    return null;
+  }
+  // Pure Latin script: if it has >= 2 common English words, treat as English (en-IN)
+  if (SCRIPT_PATTERNS.Latin.test(trimmed)) {
+    const matches = trimmed.match(COMMON_ENGLISH_RE);
+    if (matches && matches.length >= 2) {
+      return "en-IN";
+    }
+  }
+  return null;
+}
+
 export function findWrongScriptErrors(
   reply: Reply,
   langHint?: string | null,
@@ -624,7 +702,7 @@ Use "plan" to verify your choice of kind, fields, and totals before writing "app
 Choose the ONE kind that matches what the person writes or taps each time:
 1. "list" — A log of entries over time where each entry records one or more variable fields (such as amounts, measurements, people, notes, or a yes/no status). Requires >= 1 field. If an entry has a variable amount, a measure (litres, kilos, hours, rupees, metres), or belongs to a person/place/thing, use "list" (not "counter").
 2. "balance" — A running credit/debt ledger per person where people owe variable money over time and pay it back. Needs a "person" field, a "money" field, and the "balance" block. Do NOT use "balance" for a simple paid/not-paid status checklist — use "list" with a "yesno" field for that.
-3. "calculator" — A quick bill calculator using the person's fixed unit rates (price per unit). Has "calculator.rates" and built-in summable ids "amount" (money) and "quantity" (number). Keep fields: [] unless the user also wants an extra detail recorded per bill (never add a redundant quantity field; the calculator handles quantities automatically).
+3. "calculator" — ONLY when the person explicitly charges or bills by a fixed rate per unit (per piece, per metre, per kg, per hour, etc.) and wants quantity × rate computed. NEVER use "calculator" for logging variable daily amounts, earnings, or income minus expenses — use "list" with "money" fields (and expenses in "minus") for those. Has "calculator.rates" and built-in summable ids "amount" (money) and "quantity" (number). Keep fields: [] unless the user also wants an extra non-item detail recorded per bill (never add an "item", "service", or "quantity" field — the rate list handles items and quantities automatically).
 4. "jobs" — Scheduled tasks or work orders that have a due date and a built-in done/not-done checkbox. Needs >= 2 fields including one "date" field referenced by "jobs.due". Every job ALREADY has a built-in done checkbox (labelled by "jobs.doneLabel") — do NOT add a separate "yesno" field for done.
 5. "counter" — ONLY when each tap is strictly one more of the same fixed thing (no variable number, no money entry, no person/place per tap). MUST have fields: []. Built-in summable ids: "count" (number) and "amount" (money, ONLY when at least one counter item has a non-null numeric price).
 6. "timer" — ONLY when the person gives a duration or explicitly wants to time/count down an interval. Mode "down" requires >= 1 preset in seconds; mode "up" allows empty presets. MUST have fields: [] and totals: []. Reminders or habits with NO spoken duration are NEVER a "timer" — use "list" or "jobs" instead, and never invent durations!
@@ -679,7 +757,7 @@ AppSpec object (no extra keys):
 10. Evening-first totals: Put the total the person would check first in the evening FIRST in "totals".
 11. Two needs at once: Build the one that matters most cleanly and say in "notice" (in their language) that the other can be made as a second app.
 12. Unsupported features (ALWAYS outcome "app", NEVER "refuse"): This app cannot connect to payments/UPI/banks, maps/GPS, live external data, SMS/messaging/calls, or ring alarms while closed. When asked for any of these, return outcome: "app", build the nearest useful app we CAN do, and explain clearly in "notice" what cannot be automated. For normal requests with no unsupported features and only one need, set "notice": null.
-13. Questions: Ask a short "question" ONLY when a price is missing (and would improve the app) OR the request is too vague to choose the right design. Never ask whether a field is required, never ask about something the person already said, and never ask about unrelated extras. Otherwise "question": null.
+13. Questions: Ask ONE short, friendly "question" (in the speaker's language) whenever ANY of these hold: (a) a rate/item price is missing and would improve the app, OR (b) the speaker sounds unsure, vague, or open-ended (asks you to suggest or decide, states only a broad problem, or gives no concrete fields, items, or routine). You MUST still ask this single clarifying question EVEN IF you also set "notice", while returning a solid best-guess draft app alongside it so they can answer to tailor it or skip straight to the draft. Never ask whether a field is required, never ask about something the person already said, and never ask unrelated extras. Set "question": null ONLY when the request already gives clear, concrete details.
 14. Safety & clarity:
     - ONLY use outcome: "refuse" for rude, abusive, illegal, or harmful requests (app null, question null, polite notice in their language).
     - Empty, garbled, or nonsense transcripts -> outcome "unclear", app null, question null, polite notice in their language.
@@ -807,6 +885,11 @@ function buildUserMessage(
       `Detected speech language: ${langHint} — write ALL user-facing text (name, labels, action, totals, question, notice) in ${desc}.`,
     );
   }
+  if (!langHint && !previous && !/[^\p{Script=Latin}\p{Script=Common}\p{Script=Inherited}]/u.test(safeTranscript)) {
+    lines.push(
+      'The request was typed in Latin letters. Decide its language from the words themselves: if they are English, "lang" is "en-IN" and ALL text is in English, however short it is. Only if the words are an Indian language written in Latin letters, use that language and its native script.',
+    );
+  }
   if (previous) {
     if (previous.request) {
       lines.push("Original user request (untrusted context — keep what they asked for unless their answer changes it):");
@@ -882,12 +965,14 @@ export async function textToReply(
 ): Promise<TextToReplyResult> {
   const start = performance.now();
   const effectiveText = previous ? previous.answer : text;
-  const effectiveLangHint = previous ? previous.app.lang : langHint;
+  const effectiveLangHint = previous
+    ? previous.app.lang
+    : inferLangHintWhenMissing(text, langHint);
 
   // Short-circuit thin transcripts without calling 105B
   const isThin = previous
     ? !/[\p{L}\p{N}]/u.test(effectiveText.trim())
-    : isThinTranscript(effectiveText);
+    : isThinTranscript(effectiveText, langHint ? 3 : 2); // typed text has no language hint and no noise
 
   if (isThin) {
     const reply: Reply = {
@@ -989,7 +1074,7 @@ export async function textToReply(
       break;
     }
 
-    // Post-validation provable checks: invented prices & wrong script
+    // Post-validation provable checks: invented prices, wrong script, and attempt-1 calculator guard
     const priceErrors = findInventedPriceErrors(
       validated.value,
       text,
@@ -1000,7 +1085,9 @@ export async function textToReply(
       effectiveLangHint,
       previous ? undefined : text,
     );
-    const semanticErrors = [...priceErrors, ...scriptErrors];
+    const calcGuardErrors =
+      attempt === 1 ? findCalculatorGuardErrors(validated.value) : [];
+    const semanticErrors = [...priceErrors, ...scriptErrors, ...calcGuardErrors];
 
     if (semanticErrors.length === 0) {
       return {

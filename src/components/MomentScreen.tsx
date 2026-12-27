@@ -24,6 +24,7 @@ import {
   messageForErrorCode,
   ROTATING_PROMPTS,
 } from "../lib/i18n";
+import { applyAppleTouchIconPng } from "../lib/appIconPng";
 import { saveCachedSpec } from "../lib/specCache";
 import { MicButton, type MicVisualState } from "./MicButton";
 import { ShareSheet } from "./ShareSheet";
@@ -148,6 +149,7 @@ export function MomentScreen({
         publicOrigin: originOverride ?? effectiveOriginRef.current,
       });
       setPhase("ready");
+      void applyAppleTouchIconPng(spec);
       if (notice && noticeToken) {
         speakIfSigned(notice, noticeToken);
       }

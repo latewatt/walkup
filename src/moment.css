@@ -524,7 +524,7 @@
 }
 
 .wm-notice-banner {
-  margin: 10px 14px 0;
+  margin: 10px 14px 10px;
   padding: 12px 14px;
   border-radius: 14px;
   background: #fdf1e2;
@@ -719,19 +719,23 @@
 }
 
 .wm-link-box {
-  padding: 12px 14px;
+  padding: 12px 12px;
   border-radius: 14px;
   background: #ffffff;
   border: 1.5px solid #e2dfd7;
   text-align: center;
+  overflow: hidden;
 }
 
 .wm-short-link {
+  display: block;
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 700;
   color: var(--app-primary-dark, #7d2a0d);
-  overflow-wrap: anywhere;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   text-decoration: none;
 }
 

@@ -41,6 +41,10 @@ export function MicButton({
 
   const isListening = state === "listening";
   const isBusy = state === "asking_permission" || state === "thinking";
+  const isListeningRef = useRef(isListening);
+  isListeningRef.current = isListening;
+  const onStopRef = useRef(onStopRecording);
+  onStopRef.current = onStopRecording;
 
   useEffect(() => {
     if (isListening) {
@@ -49,6 +53,43 @@ export function MicButton({
       listeningStartedAtRef.current = null;
     }
   }, [isListening]);
+
+  // Global pointerup/pointercancel listener guarantees slide-off hold releases ALWAYS stop
+  // even if pointer capture was dropped during async mic startup.
+  useEffect(() => {
+    const finishActivePointer = (ev: PointerEvent) => {
+      if (
+        activePointerIdRef.current === null ||
+        ev.pointerId !== activePointerIdRef.current
+      ) {
+        return;
+      }
+      activePointerIdRef.current = null;
+      const downAt = pressDownAtRef.current;
+      pressDownAtRef.current = null;
+      const wasStarted = startedInThisPressRef.current;
+      startedInThisPressRef.current = false;
+
+      if (
+        ev.type === "pointerup" &&
+        wasStarted &&
+        downAt !== null &&
+        listeningStartedAtRef.current !== null &&
+        Date.now() - downAt >= HOLD_THRESHOLD_MS &&
+        Date.now() - listeningStartedAtRef.current >= HOLD_THRESHOLD_MS &&
+        isListeningRef.current
+      ) {
+        onStopRef.current();
+      }
+    };
+
+    window.addEventListener("pointerup", finishActivePointer, true);
+    window.addEventListener("pointercancel", finishActivePointer, true);
+    return () => {
+      window.removeEventListener("pointerup", finishActivePointer, true);
+      window.removeEventListener("pointercancel", finishActivePointer, true);
+    };
+  }, []);
 
   // Space bar support: tap to toggle or hold >= 450ms to release-to-stop
   useEffect(() => {
@@ -122,6 +163,15 @@ export function MicButton({
     if (disabled || isBusy) return;
     if (ev.button !== 0 && ev.pointerType === "mouse") return;
     ev.preventDefault();
+
+    // Ignore any second finger while a first pointer is actively held on the button
+    if (
+      activePointerIdRef.current !== null &&
+      ev.pointerId !== activePointerIdRef.current
+    ) {
+      return;
+    }
+
     onUnlockAudio();
 
     try {
@@ -143,8 +193,15 @@ export function MicButton({
   };
 
   const handlePointerUp = (ev: JSX.TargetedPointerEvent<HTMLButtonElement>) => {
-    if (activePointerIdRef.current !== null && ev.pointerId !== activePointerIdRef.current) {
+    if (activePointerIdRef.current === null || ev.pointerId !== activePointerIdRef.current) {
       return;
+    }
+    try {
+      if (ev.currentTarget.hasPointerCapture?.(ev.pointerId)) {
+        ev.currentTarget.releasePointerCapture(ev.pointerId);
+      }
+    } catch {
+      // Ignore
     }
     activePointerIdRef.current = null;
     const downAt = pressDownAtRef.current;
@@ -167,7 +224,13 @@ export function MicButton({
     }
   };
 
-  const handlePointerCancel = () => {
+  const handlePointerCancel = (ev: JSX.TargetedPointerEvent<HTMLButtonElement>) => {
+    if (
+      activePointerIdRef.current !== null &&
+      ev.pointerId !== activePointerIdRef.current
+    ) {
+      return;
+    }
     activePointerIdRef.current = null;
     pressDownAtRef.current = null;
     startedInThisPressRef.current = false;
@@ -208,7 +271,8 @@ export function MicButton({
         }`}
         aria-label={ariaLabel}
         aria-pressed={isListening}
-        disabled={disabled || isBusy}
+        aria-disabled={disabled || isBusy}
+        disabled={disabled || state === "thinking"}
         data-testid="mic-button"
         data-state={state}
         onPointerDown={handlePointerDown}
