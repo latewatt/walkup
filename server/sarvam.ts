@@ -156,6 +156,10 @@ export interface ChatInput {
   responseFormat?:
     | { type: "json_object" }
     | { type: "json_schema"; json_schema: Record<string, unknown> };
+  /** Optional per-call timeout override in milliseconds. */
+  timeoutMs?: number;
+  /** Optional per-call max retries override (e.g. 0 for fast checks). */
+  maxRetries?: number;
 }
 
 export interface ChatUsage {
@@ -300,14 +304,17 @@ export function createSarvamClient(options: SarvamClientOptions = {}): SarvamCli
   async function requestWithRetry(
     endpoint: string,
     buildInit: (apiKey: string, signal: AbortSignal) => RequestInit,
+    callOpts?: { timeoutMs?: number; maxRetries?: number },
   ): Promise<Response> {
     const apiKey = resolveApiKey();
     const url = `${baseUrl}${endpoint}`;
+    const effTimeoutMs = callOpts?.timeoutMs ?? timeoutMs;
+    const effMaxRetries = callOpts?.maxRetries ?? maxRetries;
     let attempt = 0;
 
     while (true) {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      const timer = setTimeout(() => controller.abort(), effTimeoutMs);
       let response: Response;
       try {
         // Never follow a redirect: it would carry the key to another host.
@@ -327,7 +334,7 @@ export function createSarvamClient(options: SarvamClientOptions = {}): SarvamCli
           (err.name === "AbortError" || err.name === "TimeoutError");
         throw new SarvamApiError(
           isAbort
-            ? `Sarvam ${endpoint} timed out after ${timeoutMs}ms`
+            ? `Sarvam ${endpoint} timed out after ${effTimeoutMs}ms`
             : `Sarvam ${endpoint} network error: ${rawMessage}`,
           { endpoint, retryable: false, secret: apiKey },
         );
@@ -338,7 +345,7 @@ export function createSarvamClient(options: SarvamClientOptions = {}): SarvamCli
         return response;
       }
 
-      if (isRetryableStatus(response.status) && attempt < maxRetries) {
+      if (isRetryableStatus(response.status) && attempt < effMaxRetries) {
         attempt += 1;
         const retryAfterMs =
           response.status === 429
@@ -449,6 +456,10 @@ export function createSarvamClient(options: SarvamClientOptions = {}): SarvamCli
           body: JSON.stringify(bodyPayload),
           signal,
         }),
+        {
+          timeoutMs: input.timeoutMs,
+          maxRetries: input.maxRetries,
+        },
       );
 
       const raw = (await response.json()) as Record<string, unknown>;
