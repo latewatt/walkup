@@ -1,3 +1,4 @@
+import type { JSX } from "preact";
 import { useMemo, useState } from "preact/hooks";
 import type { AppSpec } from "../../spec";
 import type { AppRecord, SettingValue, SpecSetting } from "../types";
@@ -24,6 +25,7 @@ interface CycleViewProps {
   onMarkCycleDone: (record: AppRecord) => void;
   onSaveSetting: (settingId: string, value: SettingValue) => Promise<boolean>;
   onEditSetting: (setting: SpecSetting) => void;
+  micSlot?: JSX.Element;
 }
 
 export function CycleView({
@@ -37,6 +39,7 @@ export function CycleView({
   onMarkCycleDone,
   onSaveSetting,
   onEditSetting,
+  micSlot,
 }: CycleViewProps) {
   const strings = getStrings(spec.lang);
   const cycleBlock = spec.cycle!;
@@ -255,17 +258,20 @@ export function CycleView({
       </main>
 
       <div class="wu-dock">
-        <button
-          type="button"
-          class="wu-main-btn"
-          onClick={() => {
-            setEditing(null);
-            setSheetOpen(true);
-          }}
-        >
-          <UiIcon name="plus" size={24} />
-          <span>{spec.action.label}</span>
-        </button>
+        <div class="wu-dock-row">
+          <button
+            type="button"
+            class="wu-main-btn"
+            onClick={() => {
+              setEditing(null);
+              setSheetOpen(true);
+            }}
+          >
+            <UiIcon name="plus" size={24} />
+            <span>{spec.action.label}</span>
+          </button>
+          {micSlot}
+        </div>
       </div>
 
       {sheetOpen && (

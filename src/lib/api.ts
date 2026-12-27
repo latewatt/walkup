@@ -1,4 +1,9 @@
 import { parseReply, parseSpec, type AppSpec, type Reply } from "../spec";
+import type {
+  PendingEntryPayload,
+  UseAction,
+  UseSayToken,
+} from "../use-types";
 
 export interface SayTokenInfo {
   token: string;
@@ -257,5 +262,153 @@ export async function fetchPublicOrigin(): Promise<string | null> {
     return typeof data.publicOrigin === "string" ? data.publicOrigin : null;
   } catch {
     return null;
+  }
+}
+
+export type UseResult =
+  | {
+      ok: true;
+      transcript: string;
+      lang: string | null;
+      action: UseAction;
+      say?: UseSayToken;
+    }
+  | {
+      ok: false;
+      code: string;
+      status?: number;
+    };
+
+export interface UseCallbacks {
+  onHeard?: (transcript: string, lang: string | null) => void;
+}
+
+export async function consumeUseResponse(
+  res: Response,
+  callbacks?: UseCallbacks,
+): Promise<UseResult> {
+  if (!res.ok) {
+    let code = "SERVER_ERROR";
+    try {
+      const json = (await res.json()) as { code?: string };
+      if (typeof json.code === "string") code = json.code;
+    } catch {
+      // Ignore non-JSON error body
+    }
+    return { ok: false, code, status: res.status };
+  }
+
+  if (!res.body) {
+    return { ok: false, code: "SERVER_ERROR" };
+  }
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let transcript = "";
+  let lang: string | null = null;
+  let finalResult: UseResult | null = null;
+
+  const processLine = (line: string) => {
+    const trimmed = line.trim();
+    if (!trimmed) return;
+    let parsed: Record<string, unknown>;
+    try {
+      parsed = JSON.parse(trimmed) as Record<string, unknown>;
+    } catch {
+      return;
+    }
+
+    if (parsed.type === "heard") {
+      transcript =
+        typeof parsed.transcript === "string" ? parsed.transcript : "";
+      lang = typeof parsed.lang === "string" ? parsed.lang : null;
+      callbacks?.onHeard?.(transcript, lang);
+    } else if (parsed.type === "action") {
+      const action = parsed.action as UseAction | undefined;
+      if (!action || typeof action !== "object" || typeof action.do !== "string") {
+        finalResult = { ok: false, code: "MODEL_FAILED" };
+        return;
+      }
+      const sayObj =
+        parsed.say &&
+        typeof parsed.say === "object" &&
+        typeof (parsed.say as Record<string, unknown>).text === "string" &&
+        typeof (parsed.say as Record<string, unknown>).lang === "string" &&
+        typeof (parsed.say as Record<string, unknown>).token === "string"
+          ? (parsed.say as UseSayToken)
+          : undefined;
+      finalResult = {
+        ok: true,
+        transcript,
+        lang,
+        action,
+        ...(sayObj ? { say: sayObj } : {}),
+      };
+    } else if (parsed.type === "error") {
+      finalResult = {
+        ok: false,
+        code: typeof parsed.code === "string" ? parsed.code : "SERVER_ERROR",
+      };
+    }
+  };
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let idx = buffer.indexOf("\n");
+      while (idx >= 0) {
+        const line = buffer.slice(0, idx);
+        buffer = buffer.slice(idx + 1);
+        processLine(line);
+        idx = buffer.indexOf("\n");
+      }
+    }
+    buffer += decoder.decode();
+    if (buffer.trim()) {
+      processLine(buffer);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  return finalResult ?? { ok: false, code: "SERVER_ERROR" };
+}
+
+export async function useAppWithAudio(opts: {
+  blob: Blob;
+  mime: string;
+  durationSec: number;
+  appId: string;
+  names: readonly string[];
+  pending: PendingEntryPayload | null;
+  today: string;
+  callbacks?: UseCallbacks;
+}): Promise<UseResult> {
+  const form = new FormData();
+  const cleanBlob = opts.blob.type
+    ? opts.blob
+    : new Blob([opts.blob], { type: opts.mime });
+  form.append("audio", cleanBlob, `speech.${extensionForMime(opts.mime)}`);
+  form.append("durationSec", String(Math.round(opts.durationSec * 10) / 10));
+  form.append("appId", opts.appId);
+  form.append("today", opts.today);
+  if (opts.names.length > 0) {
+    form.append("names", JSON.stringify(opts.names.slice(0, 40)));
+  }
+  if (opts.pending) {
+    form.append("pending", JSON.stringify(opts.pending));
+  }
+
+  try {
+    const res = await fetch("/api/use", {
+      method: "POST",
+      body: form,
+    });
+    return await consumeUseResponse(res, opts.callbacks);
+  } catch {
+    return { ok: false, code: "NETWORK_ERROR" };
   }
 }

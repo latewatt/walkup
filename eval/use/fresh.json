@@ -1,0 +1,554 @@
+[
+ {
+  "id": "f01",
+  "lang": "hi-IN",
+  "category": "direction",
+  "appKey": "balance_hi",
+  "text": "रमेश को पाँच सौ रुपये उधार दिए",
+  "names": [
+   "रमेश",
+   "सुरेश",
+   "मोहन"
+  ],
+  "expected": {
+   "do": "add",
+   "direction": "gave",
+   "values": {
+    "customer": "रमेश",
+    "amount": 500
+   }
+  }
+ },
+ {
+  "id": "f02",
+  "lang": "hi-IN",
+  "category": "direction",
+  "appKey": "balance_hi",
+  "text": "रमेश ने पाँच सौ रुपये वापस दिए",
+  "names": [
+   "रमेश",
+   "सुरेश",
+   "मोहन"
+  ],
+  "expected": {
+   "do": "add",
+   "direction": "got",
+   "values": {
+    "customer": "रमेश",
+    "amount": 500
+   }
+  }
+ },
+ {
+  "id": "f03",
+  "lang": "hi-IN",
+  "category": "direction",
+  "appKey": "balance_hi",
+  "text": "मोहन को मैंने तीन सौ दिए",
+  "names": [
+   "रमेश",
+   "सुरेश",
+   "मोहन"
+  ],
+  "expected": {
+   "do": "add",
+   "direction": "gave",
+   "values": {
+    "customer": "मोहन",
+    "amount": 300
+   }
+  }
+ },
+ {
+  "id": "f04",
+  "lang": "hi-IN",
+  "category": "direction",
+  "appKey": "balance_hi",
+  "text": "सुरेश से दो सौ रुपये मिल गए",
+  "names": [
+   "रमेश",
+   "सुरेश",
+   "मोहन"
+  ],
+  "expected": {
+   "do": "add",
+   "direction": "got",
+   "values": {
+    "customer": "सुरेश",
+    "amount": 200
+   }
+  }
+ },
+ {
+  "id": "f05",
+  "lang": "hi-IN",
+  "category": "amount",
+  "appKey": "balance_hi",
+  "text": "सुरेश ने ढाई सौ का सामान उधार लिया",
+  "names": [
+   "रमेश",
+   "सुरेश",
+   "मोहन"
+  ],
+  "expected": {
+   "do": "add",
+   "direction": "gave",
+   "values": {
+    "customer": "सुरेश",
+    "amount": 250
+   }
+  }
+ },
+ {
+  "id": "f06",
+  "lang": "hi-IN",
+  "category": "amount",
+  "appKey": "balance_hi",
+  "text": "मोहन ने डेढ़ हज़ार रुपये लौटाए",
+  "names": [
+   "रमेश",
+   "सुरेश",
+   "मोहन"
+  ],
+  "expected": {
+   "do": "add",
+   "direction": "got",
+   "values": {
+    "customer": "मोहन",
+    "amount": 1500
+   }
+  }
+ },
+ {
+  "id": "f07",
+  "lang": "hi-IN",
+  "category": "amount",
+  "appKey": "balance_hi",
+  "text": "रमेश साढ़े तीन सौ उधार ले गया",
+  "names": [
+   "रमेश",
+   "सुरेश",
+   "मोहन"
+  ],
+  "expected": {
+   "do": "add",
+   "direction": "gave",
+   "values": {
+    "customer": "रमेश",
+    "amount": 350
+   }
+  }
+ },
+ {
+  "id": "f08",
+  "lang": "hi-IN",
+  "category": "new_name",
+  "appKey": "balance_hi",
+  "text": "राकेश ने चार सौ उधार लिए",
+  "names": [
+   "रमेश",
+   "सुरेश",
+   "मोहन"
+  ],
+  "expected": {
+   "do": "add",
+   "direction": "gave",
+   "values": {
+    "customer": "राकेश",
+    "amount": 400
+   }
+  }
+ },
+ {
+  "id": "f09",
+  "lang": "hi-IN",
+  "category": "missing_amount",
+  "appKey": "balance_hi",
+  "text": "रमेश ने उधार लिया",
+  "names": [
+   "रमेश",
+   "सुरेश",
+   "मोहन"
+  ],
+  "expected": {
+   "do": "unclear"
+  }
+ },
+ {
+  "id": "f10",
+  "lang": "hi-IN",
+  "category": "chatter",
+  "appKey": "balance_hi",
+  "text": "अरे भैया आज बहुत गर्मी है",
+  "names": [
+   "रमेश",
+   "सुरेश",
+   "मोहन"
+  ],
+  "expected": {
+   "do": "unclear"
+  }
+ },
+ {
+  "id": "f11",
+  "lang": "hi-IN",
+  "category": "yes",
+  "appKey": "balance_hi",
+  "text": "हाँ सही है, सेव कर दो",
+  "names": [
+   "रमेश",
+   "सुरेश",
+   "मोहन"
+  ],
+  "expected": {
+   "do": "yes"
+  },
+  "pending": {
+   "values": {
+    "customer": "रमेश",
+    "amount": 500
+   },
+   "direction": "gave"
+  }
+ },
+ {
+  "id": "f12",
+  "lang": "hi-IN",
+  "category": "fix",
+  "appKey": "balance_hi",
+  "text": "अरे नहीं, पाँच सौ नहीं साढ़े पाँच सौ",
+  "names": [
+   "रमेश",
+   "सुरेश",
+   "मोहन"
+  ],
+  "expected": {
+   "do": "fix",
+   "values": {
+    "amount": 550
+   }
+  },
+  "pending": {
+   "values": {
+    "customer": "रमेश",
+    "amount": 500
+   },
+   "direction": "gave"
+  }
+ },
+ {
+  "id": "f13",
+  "lang": "hi-IN",
+  "category": "fix",
+  "appKey": "balance_hi",
+  "text": "रमेश नहीं, मोहन",
+  "names": [
+   "रमेश",
+   "सुरेश",
+   "मोहन"
+  ],
+  "expected": {
+   "do": "fix",
+   "values": {
+    "customer": "मोहन"
+   }
+  },
+  "pending": {
+   "values": {
+    "customer": "रमेश",
+    "amount": 500
+   },
+   "direction": "gave"
+  }
+ },
+ {
+  "id": "f14",
+  "lang": "hi-IN",
+  "category": "no",
+  "appKey": "balance_hi",
+  "text": "रहने दो, मत लिखो",
+  "names": [
+   "रमेश",
+   "सुरेश",
+   "मोहन"
+  ],
+  "expected": {
+   "do": "no"
+  },
+  "pending": {
+   "values": {
+    "customer": "रमेश",
+    "amount": 500
+   },
+   "direction": "gave"
+  }
+ },
+ {
+  "id": "f15",
+  "lang": "hi-IN",
+  "category": "counter",
+  "appKey": "counter.hi",
+  "text": "तीन चाय और",
+  "names": [],
+  "expected": {
+   "do": "add",
+   "item": "chai",
+   "times": 3
+  }
+ },
+ {
+  "id": "f16",
+  "lang": "hi-IN",
+  "category": "calculator",
+  "appKey": "calculator-ironing.hi",
+  "text": "पाँच शर्ट और तीन साड़ी",
+  "names": [],
+  "expected": {
+   "do": "add",
+   "billItems": {
+    "shirt": 5,
+    "saree": 3
+   },
+   "billTotal": 140
+  }
+ },
+ {
+  "id": "f17",
+  "lang": "en-IN",
+  "category": "add",
+  "appKey": "list-flatmates.en",
+  "text": "Bala spent twelve hundred and fifty on the gas cylinder",
+  "names": [
+   "Asha",
+   "Bala",
+   "Chitra"
+  ],
+  "expected": {
+   "do": "add",
+   "values": {
+    "who": "Bala",
+    "amount": 1250
+   }
+  }
+ },
+ {
+  "id": "f18",
+  "lang": "en-IN",
+  "category": "ask",
+  "appKey": "list-flatmates.en",
+  "text": "What is Bala's share, how much does Bala owe?",
+  "names": [
+   "Asha",
+   "Bala",
+   "Chitra"
+  ],
+  "expected": {
+   "do": "ask",
+   "answerValue": -300
+  }
+ },
+ {
+  "id": "f19",
+  "lang": "en-IN",
+  "category": "undo",
+  "appKey": "list-flatmates.en",
+  "text": "Oops, remove that last one",
+  "names": [
+   "Asha",
+   "Bala",
+   "Chitra"
+  ],
+  "expected": {
+   "do": "undo"
+  }
+ },
+ {
+  "id": "f20",
+  "lang": "en-IN",
+  "category": "done",
+  "appKey": "cycle-plants.en",
+  "text": "Aloe vera has been watered",
+  "names": [
+   "Tulsi",
+   "Rose",
+   "Aloe vera"
+  ],
+  "expected": {
+   "do": "done",
+   "name": "Aloe vera"
+  }
+ },
+ {
+  "id": "f21",
+  "lang": "en-IN",
+  "category": "add",
+  "appKey": "formula-split.en",
+  "text": "The bill came to two thousand three hundred and forty",
+  "names": [],
+  "expected": {
+   "do": "add",
+   "values": {
+    "bill": 2340
+   }
+  }
+ },
+ {
+  "id": "f22",
+  "lang": "ta-IN",
+  "category": "direction",
+  "appKey": "balance.ta",
+  "text": "மணி எழுநூறு ரூபாய் கடன் வாங்கினார்",
+  "names": [
+   "கார்த்திக்",
+   "செல்வி அம்மா",
+   "மணி"
+  ],
+  "expected": {
+   "do": "add",
+   "direction": "gave",
+   "values": {
+    "customer": "மணி",
+    "amount": 700
+   }
+  }
+ },
+ {
+  "id": "f23",
+  "lang": "ta-IN",
+  "category": "direction",
+  "appKey": "balance.ta",
+  "text": "மணிக்கு நூற்று ஐம்பது ரூபாய் கடன் கொடுத்தேன்",
+  "names": [
+   "கார்த்திக்",
+   "செல்வி அம்மா",
+   "மணி"
+  ],
+  "expected": {
+   "do": "add",
+   "direction": "gave",
+   "values": {
+    "customer": "மணி",
+    "amount": 150
+   }
+  }
+ },
+ {
+  "id": "f24",
+  "lang": "ta-IN",
+  "category": "ask",
+  "appKey": "balance.ta",
+  "text": "செல்வி அம்மா எவ்வளவு தரணும்?",
+  "names": [
+   "கார்த்திக்",
+   "செல்வி அம்மா",
+   "மணி"
+  ],
+  "expected": {
+   "do": "ask",
+   "answerValue": 680
+  }
+ },
+ {
+  "id": "f25",
+  "lang": "te-IN",
+  "category": "done",
+  "appKey": "jobs.te",
+  "text": "పద్మ గారి పని పూర్తయింది",
+  "names": [
+   "సునీత గారు",
+   "రాము",
+   "పద్మ"
+  ],
+  "expected": {
+   "do": "done",
+   "name": "పద్మ"
+  }
+ },
+ {
+  "id": "f26",
+  "lang": "te-IN",
+  "category": "ask",
+  "appKey": "jobs.te",
+  "text": "ఇంకా ఎంత డబ్బు రావాలి?",
+  "names": [
+   "సునీత గారు",
+   "రాము",
+   "పద్మ"
+  ],
+  "expected": {
+   "do": "ask",
+   "answerValue": 2000
+  }
+ },
+ {
+  "id": "f27",
+  "lang": "kn-IN",
+  "category": "calculator",
+  "appKey": "calculator.kn",
+  "text": "ಮೂರು ಮೀಟರ್ ಮಲ್ಲಿಗೆ ಕೊಡಿ",
+  "names": [],
+  "expected": {
+   "do": "add",
+   "billItems": {
+    "mallige": 3
+   },
+   "billTotal": 180
+  }
+ },
+ {
+  "id": "f28",
+  "lang": "bn-IN",
+  "category": "direction",
+  "appKey": "balance_bn",
+  "text": "সুরেশ তিনশো টাকা ফেরত দিয়েছে",
+  "names": [
+   "রমেশ",
+   "সুরেশ",
+   "বিমল"
+  ],
+  "expected": {
+   "do": "add",
+   "direction": "got",
+   "values": {
+    "customer": "সুরেশ",
+    "amount": 300
+   }
+  }
+ },
+ {
+  "id": "f29",
+  "lang": "bn-IN",
+  "category": "direction",
+  "appKey": "balance_bn",
+  "text": "বিমলকে দুশো টাকা ধার দিলাম",
+  "names": [
+   "রমেশ",
+   "সুরেশ",
+   "বিমল"
+  ],
+  "expected": {
+   "do": "add",
+   "direction": "gave",
+   "values": {
+    "customer": "বিমল",
+    "amount": 200
+   }
+  }
+ },
+ {
+  "id": "f30",
+  "lang": "bn-IN",
+  "category": "ask",
+  "appKey": "balance_bn",
+  "text": "রমেশ কত টাকা দেবে?",
+  "names": [
+   "রমেশ",
+   "সুরেশ",
+   "বিমল"
+  ],
+  "expected": {
+   "do": "ask",
+   "answerValue": 800
+  }
+ }
+]

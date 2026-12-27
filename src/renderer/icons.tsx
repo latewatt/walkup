@@ -18,7 +18,9 @@ export type UiIconName =
   | "pause"
   | "reset"
   | "phoneCall"
-  | "alert";
+  | "alert"
+  | "mic"
+  | "volume";
 
 interface IconProps {
   size?: number;
@@ -418,6 +420,21 @@ const UI_ICON_PATHS: Record<UiIconName, () => JSX.Element> = {
       <circle cx="12" cy="12" r="8.5" />
       <path d="M12 8v5" />
       <circle cx="12" cy="16" r="0.9" fill="currentColor" stroke="none" />
+    </>
+  ),
+  mic: () => (
+    <>
+      <rect x="9" y="2.5" width="6" height="11" rx="3" />
+      <path d="M5 10.5a7 7 0 0 0 14 0" />
+      <path d="M12 17.5V21" />
+      <path d="M8.5 21h7" />
+    </>
+  ),
+  volume: () => (
+    <>
+      <path d="M11 5 6 9H3v6h3l5 4V5Z" />
+      <path d="M15.5 8.5a5 5 0 0 1 0 7" />
+      <path d="M18.5 6a8.5 8.5 0 0 1 0 12" />
     </>
   ),
 };

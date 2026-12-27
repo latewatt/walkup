@@ -1,0 +1,1608 @@
+import type { Context } from "hono";
+import type { AppSpec } from "../src/spec.js";
+import {
+  formatIndianNumber,
+  formatMoney,
+  matchKnownName,
+  parseLocalDateKey,
+  phoneticKey,
+  loosePhoneticKey,
+  levenshtein,
+} from "../src/logic/index.js";
+import type {
+  LookupWhat,
+  PendingEntryPayload,
+  UncertainName,
+  UseAction,
+  UseEntry,
+  UseLookup,
+  UseSayToken,
+} from "../src/use-types.js";
+import {
+  istDayKey,
+  WORST_CASE_AUDIO_MAKE_INR,
+  type SpendingLimiter,
+} from "./limits.js";
+import { isNumberInTranscript } from "./numbers.js";
+import type { ChatMessage, SarvamClient } from "./sarvam.js";
+import { isBulbulLang, MAX_SAY_CHARS, signSayToken } from "./sign.js";
+import { isValidAppId } from "./storage.js";
+import { buildUseSystemPrompt, buildUseUserMessage } from "./use-prompt.js";
+
+export const MAX_USE_NAMES = 40;
+export const MAX_USE_NAME_CHARS = 30;
+export const MAX_PENDING_BYTES = 4096;
+export const MAX_USE_AUDIO_BYTES = 2 * 1024 * 1024; // 2 MB
+export const MAX_USE_AUDIO_SECONDS = 30;
+export const MAX_USE_MULTIPART_BYTES = 2 * 1024 * 1024 + 256 * 1024;
+
+const ALLOWED_AUDIO_MIMES = new Set([
+  "audio/webm",
+  "audio/mp4",
+  "audio/mpeg",
+  "audio/mp3",
+  "audio/ogg",
+  "audio/wav",
+  "audio/x-wav",
+  "audio/wave",
+  "audio/aac",
+  "audio/m4a",
+  "audio/x-m4a",
+  "audio/flac",
+  "video/webm",
+  "video/mp4",
+]);
+
+const VALID_LOOKUP_WHATS = new Set<LookupWhat>([
+  "total",
+  "person",
+  "group",
+  "turn",
+  "due",
+  "since",
+]);
+
+const VALID_PERIODS = new Set(["today", "week", "month", "all"]);
+const HHMM_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+function normalizeMime(raw: string): string {
+  return raw.split(";")[0]?.trim().toLowerCase() ?? "";
+}
+
+class BodyTooLargeError extends Error {
+  constructor() {
+    super("Request body exceeds size limit");
+    this.name = "BodyTooLargeError";
+  }
+}
+
+async function readBodyLimited(
+  req: Request,
+  maxBytes: number,
+): Promise<Uint8Array> {
+  const lenHeader = req.headers.get("content-length");
+  if (lenHeader !== null) {
+    const parsed = Number(lenHeader);
+    if (Number.isFinite(parsed) && parsed > maxBytes) {
+      throw new BodyTooLargeError();
+    }
+  }
+  if (!req.body) return new Uint8Array(0);
+
+  const reader = req.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) {
+        total += value.byteLength;
+        if (total > maxBytes) {
+          await reader.cancel().catch(() => {});
+          throw new BodyTooLargeError();
+        }
+        chunks.push(value);
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return out;
+}
+
+/**
+ * Validates the `names` JSON field: array of at most 40 strings, each <= 30 chars.
+ */
+export function validateNamesInput(
+  raw: string | null | undefined,
+): { ok: true; names: string[] } | { ok: false } {
+  if (raw === null || raw === undefined || raw.trim() === "") {
+    return { ok: true, names: [] };
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return { ok: false };
+  }
+  if (!Array.isArray(parsed) || parsed.length > MAX_USE_NAMES) {
+    return { ok: false };
+  }
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const item of parsed) {
+    if (typeof item !== "string") return { ok: false };
+    if (item.length > MAX_USE_NAME_CHARS) return { ok: false };
+    const trimmed = item.trim();
+    if (trimmed.length === 0) continue;
+    const key = trimmed.toLocaleLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      out.push(trimmed);
+    }
+  }
+  return { ok: true, names: out };
+}
+
+function getTypedFieldMap(
+  spec: AppSpec,
+): Map<string, AppSpec["fields"][number]> {
+  const map = new Map<string, AppSpec["fields"][number]>();
+  for (const f of spec.fields) {
+    if (f.formula === undefined && f.type !== "photo") {
+      map.set(f.id, f);
+    }
+  }
+  return map;
+}
+
+function coerceFieldValue(
+  field: AppSpec["fields"][number],
+  raw: unknown,
+): { ok: true; value: string | number | boolean } | { ok: false; error: string } {
+  if (raw === null || raw === undefined) {
+    return { ok: false, error: `field "${field.id}" cannot be null` };
+  }
+
+  if (field.type === "number" || field.type === "money") {
+    let n: number;
+    if (typeof raw === "number") {
+      n = raw;
+    } else if (typeof raw === "string") {
+      const cleaned = raw.replace(/[₹,\s]/g, "");
+      if (!cleaned || !/^-?\d+(?:\.\d+)?$/.test(cleaned)) {
+        return {
+          ok: false,
+          error: `field "${field.id}" must be a finite number`,
+        };
+      }
+      n = Number(cleaned);
+    } else {
+      return {
+        ok: false,
+        error: `field "${field.id}" must be a finite number`,
+      };
+    }
+    if (!Number.isFinite(n)) {
+      return { ok: false, error: `field "${field.id}" must be finite` };
+    }
+    if (field.type === "money" && n < 0) {
+      return { ok: false, error: `money field "${field.id}" cannot be negative` };
+    }
+    return { ok: true, value: Math.round(n * 10000) / 10000 };
+  }
+
+  if (field.type === "yesno") {
+    if (typeof raw !== "boolean") {
+      return { ok: false, error: `field "${field.id}" must be boolean` };
+    }
+    return { ok: true, value: raw };
+  }
+
+  if (field.type === "date") {
+    if (typeof raw !== "string" || parseLocalDateKey(raw.trim()) === null) {
+      return {
+        ok: false,
+        error: `field "${field.id}" must be a YYYY-MM-DD date`,
+      };
+    }
+    return { ok: true, value: raw.trim() };
+  }
+
+  if (field.type === "time") {
+    if (typeof raw !== "string" || !HHMM_RE.test(raw.trim())) {
+      return {
+        ok: false,
+        error: `field "${field.id}" must be HH:MM (24-hour time)`,
+      };
+    }
+    return { ok: true, value: raw.trim() };
+  }
+
+  if (field.type === "phone") {
+    if (typeof raw !== "string") {
+      return { ok: false, error: `field "${field.id}" must be a phone string` };
+    }
+    const trimmed = raw.trim();
+    if (!trimmed || trimmed.length > 24) {
+      return { ok: false, error: `field "${field.id}" is invalid phone` };
+    }
+    return { ok: true, value: trimmed };
+  }
+
+  // text or person
+  if (typeof raw !== "string") {
+    return { ok: false, error: `field "${field.id}" must be a string` };
+  }
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 80) {
+    return {
+      ok: false,
+      error: `field "${field.id}" must be 1..80 characters`,
+    };
+  }
+  return { ok: true, value: trimmed };
+}
+
+/**
+ * Validates optional `pending` JSON against the loaded app design.
+ */
+export function validatePendingInput(
+  raw: string | null | undefined,
+  spec: AppSpec,
+): { ok: true; pending: PendingEntryPayload | null } | { ok: false } {
+  if (raw === null || raw === undefined || raw.trim() === "") {
+    return { ok: true, pending: null };
+  }
+  if (raw.length > MAX_PENDING_BYTES) return { ok: false };
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return { ok: false };
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return { ok: false };
+  }
+  const obj = parsed as Record<string, unknown>;
+  const rawValues = obj.values;
+  if (!rawValues || typeof rawValues !== "object" || Array.isArray(rawValues)) {
+    return { ok: false };
+  }
+
+  const typedMap = getTypedFieldMap(spec);
+  const cleanValues: Record<string, string | number | boolean> = {};
+  for (const [k, v] of Object.entries(rawValues as Record<string, unknown>)) {
+    if (v === null || v === undefined || v === "") continue;
+    const field = typedMap.get(k);
+    if (!field) return { ok: false };
+    const check = coerceFieldValue(field, v);
+    if (!check.ok) return { ok: false };
+    cleanValues[k] = check.value;
+  }
+
+  const out: PendingEntryPayload = { values: cleanValues };
+
+  if (obj.direction !== undefined && obj.direction !== null) {
+    if (
+      spec.kind !== "balance" ||
+      (obj.direction !== "gave" && obj.direction !== "got")
+    ) {
+      return { ok: false };
+    }
+    out.direction = obj.direction;
+  }
+
+  if (obj.item !== undefined && obj.item !== null) {
+    if (typeof obj.item !== "string" || obj.item.length > 60) {
+      return { ok: false };
+    }
+    if (spec.kind === "counter" && spec.counter) {
+      if (!spec.counter.items.some((it) => it.id === obj.item)) {
+        return { ok: false };
+      }
+    } else if (spec.kind === "calculator" && spec.calculator) {
+      if (!spec.calculator.rates.some((r) => r.id === obj.item)) {
+        return { ok: false };
+      }
+    } else if (spec.kind !== "timer") {
+      return { ok: false };
+    }
+    out.item = obj.item;
+  }
+
+  if (obj.times !== undefined && obj.times !== null) {
+    if (
+      typeof obj.times !== "number" ||
+      !Number.isFinite(obj.times) ||
+      obj.times <= 0 ||
+      obj.times > 10000
+    ) {
+      return { ok: false };
+    }
+    out.times = obj.times;
+  }
+
+  return { ok: true, pending: out };
+}
+
+function extractJsonObject(raw: string): unknown {
+  const trimmed = raw.trim();
+  const fenced = /```(?:json)?\s*([\s\S]*?)```/i.exec(trimmed);
+  const candidate = fenced ? fenced[1]!.trim() : trimmed;
+  try {
+    return JSON.parse(candidate);
+  } catch {
+    const start = candidate.indexOf("{");
+    const end = candidate.lastIndexOf("}");
+    if (start >= 0 && end > start) {
+      return JSON.parse(candidate.slice(start, end + 1));
+    }
+    throw new Error("Invalid JSON from model");
+  }
+}
+
+/**
+ * Finds the closest token or 2-word span in `transcript` to `targetName`
+ * so we can catch when the LLM over-eagerly merged a close name (e.g. "Rakesh" -> "Ramesh").
+ */
+function findTranscriptNameToken(
+  targetName: string,
+  transcript: string,
+): { exactInTranscript: boolean; closestToken: string | null } {
+  const targetKey = phoneticKey(targetName);
+  const targetLoose = loosePhoneticKey(targetName);
+  if (!targetKey) return { exactInTranscript: true, closestToken: null };
+
+  const words = transcript
+    .replace(/[^\p{L}\p{M}\p{N}\s]/gu, " ")
+    .split(/\s+/)
+    .filter((w) => w.length >= 2);
+
+  const targetWordCount = targetKey.split(" ").length;
+  const spans: string[] = [...words];
+  if (targetWordCount >= 2) {
+    for (let i = 0; i + 1 < words.length; i += 1) {
+      spans.push(`${words[i]} ${words[i + 1]}`);
+    }
+  }
+
+  const targetFirst = targetKey.split(" ")[0]!;
+  let bestToken: string | null = null;
+  let bestDist = Infinity;
+
+  for (const span of spans) {
+    const sk = phoneticKey(span);
+    if (!sk) continue;
+    if (sk === targetKey || sk === targetFirst) {
+      return { exactInTranscript: true, closestToken: span };
+    }
+    const sl = loosePhoneticKey(span);
+    // Cross-script exact loose match (e.g. Tamil voicing)
+    const spanNonLatin = /[^\u0000-\u024f]/.test(span);
+    const targetNonLatin = /[^\u0000-\u024f]/.test(targetName);
+    if (spanNonLatin !== targetNonLatin && (sl === targetLoose || sl === loosePhoneticKey(targetFirst))) {
+      return { exactInTranscript: true, closestToken: span };
+    }
+
+    const d = Math.min(
+      levenshtein(sk, targetKey),
+      levenshtein(sl, targetLoose),
+      targetWordCount > 1 ? levenshtein(sk, targetFirst) : Infinity,
+    );
+    const maxLen = Math.max(sk.length, targetKey.length);
+    const maxAllowed = maxLen >= 7 ? 2 : maxLen >= 4 ? 1 : 0;
+    if (d <= maxAllowed && d < bestDist) {
+      bestDist = d;
+      bestToken = span;
+    }
+  }
+
+  return { exactInTranscript: false, closestToken: bestToken };
+}
+
+function resolveNameWithSafety(
+  rawName: string,
+  knownNames: readonly string[],
+  transcript: string,
+): { name: string; uncertain?: UncertainName } {
+  const trimmed = rawName.trim().replace(/\?+$/, "").trim();
+  if (!trimmed || knownNames.length === 0) {
+    return { name: trimmed || rawName.trim() };
+  }
+
+  const match = matchKnownName(trimmed, knownNames);
+
+  if (match.status === "exact") {
+    // Verify the transcript actually had this exact name, not a close-sounding different name
+    const check = findTranscriptNameToken(match.name, transcript);
+    if (!check.exactInTranscript && check.closestToken) {
+      return {
+        name: match.name,
+        uncertain: {
+          candidate: match.name,
+          spoken: check.closestToken,
+        },
+      };
+    }
+    return { name: match.name };
+  }
+
+  if (match.status === "uncertain") {
+    return {
+      name: match.name,
+      uncertain: match.uncertain,
+    };
+  }
+
+  return { name: trimmed };
+}
+
+function collectAllKnownNames(
+  spec: AppSpec,
+  clientNames: readonly string[],
+): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const add = (n: string) => {
+    const t = n.trim();
+    if (!t) return;
+    const k = t.toLocaleLowerCase();
+    if (!seen.has(k)) {
+      seen.add(k);
+      out.push(t);
+    }
+  };
+  for (const n of clientNames) add(n);
+  for (const s of spec.settings) {
+    if (s.type === "names" && Array.isArray(s.value)) {
+      for (const n of s.value) add(n);
+    }
+  }
+  return out;
+}
+
+type ValidationOutcome =
+  | { ok: true; action: UseAction }
+  | { ok: false; code: "validation" | "amount_mismatch"; error: string };
+
+export function validateUseAction(
+  raw: unknown,
+  spec: AppSpec,
+  transcript: string,
+  knownNames: readonly string[],
+  hasPending: boolean,
+): ValidationOutcome {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return { ok: false, code: "validation", error: "Action must be a JSON object" };
+  }
+  const obj = raw as Record<string, unknown>;
+  const doKind = obj.do;
+
+  if (doKind === "undo") return { ok: true, action: { do: "undo" } };
+  if (doKind === "yes") return { ok: true, action: { do: "yes" } };
+  if (doKind === "no") return { ok: true, action: { do: "no" } };
+  if (doKind === "unclear") return { ok: true, action: { do: "unclear" } };
+
+  const allNames = collectAllKnownNames(spec, knownNames);
+  const typedMap = getTypedFieldMap(spec);
+  const nameFieldIds = new Set<string>(
+    spec.fields
+      .filter(
+        (f, idx) =>
+          f.formula === undefined &&
+          (f.type === "person" ||
+            f.from !== undefined ||
+            ((spec.kind === "cycle" || spec.kind === "jobs") && idx === 0)),
+      )
+      .map((f) => f.id),
+  );
+
+  if (doKind === "done") {
+    if (
+      spec.kind !== "jobs" &&
+      spec.kind !== "cycle" &&
+      spec.kind !== "turns" &&
+      spec.kind !== "timer"
+    ) {
+      return {
+        ok: false,
+        code: "validation",
+        error: `action "done" is not supported for kind "${spec.kind}"`,
+      };
+    }
+    if (obj.name !== undefined && obj.name !== null && String(obj.name).trim() !== "") {
+      if (typeof obj.name !== "string" || obj.name.trim().length > 60) {
+        return { ok: false, code: "validation", error: "done.name must be a short string" };
+      }
+      const resolved = resolveNameWithSafety(obj.name, allNames, transcript);
+      return {
+        ok: true,
+        action: {
+          do: "done",
+          name: resolved.name,
+          ...(resolved.uncertain ? { uncertainName: resolved.uncertain } : {}),
+        },
+      };
+    }
+    return { ok: true, action: { do: "done" } };
+  }
+
+  if (doKind === "ask") {
+    const rawLookup = obj.lookup;
+    if (!rawLookup || typeof rawLookup !== "object" || Array.isArray(rawLookup)) {
+      return { ok: false, code: "validation", error: "ask requires a lookup object" };
+    }
+    const lObj = rawLookup as Record<string, unknown>;
+    let what = lObj.what;
+    if (typeof what !== "string" || !VALID_LOOKUP_WHATS.has(what as LookupWhat)) {
+      return {
+        ok: false,
+        code: "validation",
+        error: `lookup.what must be one of total|person|group|turn|due|since`,
+      };
+    }
+
+    // "due" in Indian English often means balance owed ("kitna baaki / evvalavu paakki")
+    if (what === "due" && spec.kind === "balance") {
+      what =
+        typeof lObj.name === "string" && lObj.name.trim().length > 0
+          ? "person"
+          : "total";
+    }
+
+    const lookup: UseLookup = { what: what as LookupWhat };
+    if (typeof lObj.ref === "string" && lObj.ref.trim().length > 0) {
+      lookup.ref = lObj.ref.trim().slice(0, 60);
+    }
+    if (typeof lObj.period === "string" && VALID_PERIODS.has(lObj.period)) {
+      lookup.period = lObj.period as UseLookup["period"];
+    }
+
+    let uncertainName: UncertainName | undefined;
+    if (typeof lObj.name === "string" && lObj.name.trim().length > 0) {
+      const resolved = resolveNameWithSafety(lObj.name, allNames, transcript);
+      lookup.name = resolved.name.slice(0, 60);
+      uncertainName = resolved.uncertain;
+    } else if (
+      lookup.what === "total" &&
+      (spec.kind === "balance" || spec.group) &&
+      allNames.length > 0
+    ) {
+      // If a known person was spoken in another script (e.g. "Karthik" for "கார்த்திக்"),
+      // answer for that person instead of the overall total.
+      const words = transcript
+        .replace(/[^\p{L}\p{M}\p{N}\s]/gu, " ")
+        .split(/\s+/)
+        .filter((w) => w.length >= 3);
+      for (const w of words) {
+        const m = matchKnownName(w, allNames);
+        if (m.status === "exact") {
+          lookup.what = spec.kind === "balance" ? "person" : "group";
+          lookup.name = m.name;
+          delete lookup.ref;
+          break;
+        }
+      }
+    }
+
+    return {
+      ok: true,
+      action: {
+        do: "ask",
+        lookup,
+        ...(uncertainName ? { uncertainName } : {}),
+      },
+    };
+  }
+
+  if (doKind === "fix") {
+    if (!hasPending) {
+      return {
+        ok: false,
+        code: "validation",
+        error: `action "fix" is ONLY for editing a PENDING confirmation. There is no PENDING entry here; return {"do":"add","entries":[...]} for a new entry.`,
+      };
+    }
+    const rawValues =
+      obj.values && typeof obj.values === "object" && !Array.isArray(obj.values)
+        ? { ...(obj.values as Record<string, unknown>) }
+        : {};
+    const cleanValues: Record<string, string | number | boolean> = {};
+    const uncertain: Record<string, UncertainName> = {};
+
+    // Normalize times/quantity if placed inside values or top-level on counter/calculator
+    let rawTimes: unknown = obj.times ?? obj.quantity ?? obj.qty;
+    let rawItem: unknown = obj.item;
+    if (spec.kind === "counter" || spec.kind === "calculator") {
+      for (const alias of ["times", "quantity", "qty", "count"]) {
+        if (alias in rawValues && !typedMap.has(alias)) {
+          if (rawTimes === undefined) rawTimes = rawValues[alias];
+          delete rawValues[alias];
+        }
+      }
+      if ("item" in rawValues && !typedMap.has("item")) {
+        if (rawItem === undefined) rawItem = rawValues.item;
+        delete rawValues.item;
+      }
+    }
+
+    for (const [k, v] of Object.entries(rawValues)) {
+      if (v === null || v === undefined || v === "") continue;
+      const field = typedMap.get(k);
+      if (!field) {
+        return {
+          ok: false,
+          code: "validation",
+          error: `unknown or non-typed field "${k}"`,
+        };
+      }
+      const coerced = coerceFieldValue(field, v);
+      if (!coerced.ok) {
+        return { ok: false, code: "validation", error: coerced.error };
+      }
+      if (
+        (field.type === "money" || field.type === "number") &&
+        typeof coerced.value === "number" &&
+        !isNumberInTranscript(coerced.value, transcript)
+      ) {
+        return {
+          ok: false,
+          code: "amount_mismatch",
+          error: `Number ${coerced.value} for field "${field.id}" does not appear in the transcript. Only extract numbers spoken in the transcript, or return {"do":"unclear"}.`,
+        };
+      }
+      if (nameFieldIds.has(field.id) && typeof coerced.value === "string") {
+        const resolved = resolveNameWithSafety(coerced.value, allNames, transcript);
+        cleanValues[field.id] = resolved.name;
+        if (resolved.uncertain) uncertain[field.id] = resolved.uncertain;
+      } else {
+        cleanValues[field.id] = coerced.value;
+      }
+    }
+
+    let direction: "gave" | "got" | undefined;
+    if (obj.direction !== undefined && obj.direction !== null) {
+      if (
+        spec.kind !== "balance" ||
+        (obj.direction !== "gave" && obj.direction !== "got")
+      ) {
+        return { ok: false, code: "validation", error: "invalid fix.direction" };
+      }
+      direction = obj.direction;
+    }
+
+    let item: string | undefined;
+    if (typeof rawItem === "string" && rawItem.trim()) {
+      item = rawItem.trim();
+      if (spec.kind === "counter" && spec.counter) {
+        const m = spec.counter.items.find(
+          (it) => it.id === item || it.label.toLocaleLowerCase() === item!.toLocaleLowerCase(),
+        );
+        if (!m) {
+          return { ok: false, code: "validation", error: `unknown counter item "${item}"` };
+        }
+        item = m.id;
+      } else if (spec.kind === "calculator" && spec.calculator) {
+        const m = spec.calculator.rates.find(
+          (r) => r.id === item || r.label.toLocaleLowerCase() === item!.toLocaleLowerCase(),
+        );
+        if (!m) {
+          return { ok: false, code: "validation", error: `unknown calculator rate "${item}"` };
+        }
+        item = m.id;
+      }
+    }
+
+    let times: number | undefined;
+    if (rawTimes !== undefined && rawTimes !== null) {
+      const n = Number(rawTimes);
+      if (!Number.isFinite(n) || n <= 0 || n > 10000) {
+        return { ok: false, code: "validation", error: "invalid fix.times" };
+      }
+      if (n !== 1 && !isNumberInTranscript(n, transcript)) {
+        return {
+          ok: false,
+          code: "amount_mismatch",
+          error: `Quantity ${n} does not appear in the transcript.`,
+        };
+      }
+      times = n;
+    }
+
+    if (
+      Object.keys(cleanValues).length === 0 &&
+      direction === undefined &&
+      item === undefined &&
+      times === undefined
+    ) {
+      return { ok: false, code: "validation", error: "fix must change at least one field" };
+    }
+
+    return {
+      ok: true,
+      action: {
+        do: "fix",
+        values: cleanValues,
+        ...(direction ? { direction } : {}),
+        ...(item ? { item } : {}),
+        ...(times !== undefined ? { times } : {}),
+        ...(Object.keys(uncertain).length > 0 ? { uncertain } : {}),
+      },
+    };
+  }
+
+  if (doKind === "add") {
+    const rawEntries = obj.entries;
+    if (!Array.isArray(rawEntries) || rawEntries.length === 0 || rawEntries.length > 6) {
+      return {
+        ok: false,
+        code: "validation",
+        error: "add requires entries array with 1..6 items",
+      };
+    }
+
+    const entries: UseEntry[] = [];
+    for (const rawEntry of rawEntries) {
+      if (!rawEntry || typeof rawEntry !== "object" || Array.isArray(rawEntry)) {
+        return { ok: false, code: "validation", error: "each entry must be an object" };
+      }
+      const eObj = rawEntry as Record<string, unknown>;
+      const rawValues =
+        eObj.values && typeof eObj.values === "object" && !Array.isArray(eObj.values)
+          ? { ...(eObj.values as Record<string, unknown>) }
+          : {};
+
+      let entryRawItem: unknown = eObj.item;
+      let entryRawTimes: unknown = eObj.times ?? eObj.quantity ?? eObj.qty;
+
+      // Normalize harmless counter/calculator placement where model puts count/quantity/item inside values
+      if (spec.kind === "counter" || spec.kind === "calculator") {
+        for (const alias of ["times", "quantity", "qty", "count"]) {
+          if (alias in rawValues && !typedMap.has(alias)) {
+            if (entryRawTimes === undefined) entryRawTimes = rawValues[alias];
+            delete rawValues[alias];
+          }
+        }
+        if ("item" in rawValues && !typedMap.has("item")) {
+          if (entryRawItem === undefined) entryRawItem = rawValues.item;
+          delete rawValues.item;
+        }
+        // If model put `{ values: { mallige: 2 } }` or `{ values: { chai: 2 } }` with no `item`
+        if (entryRawItem === undefined) {
+          const validIds =
+            spec.kind === "counter"
+              ? (spec.counter?.items.map((it) => it.id) ?? [])
+              : (spec.calculator?.rates.map((r) => r.id) ?? []);
+          for (const vid of validIds) {
+            if (vid in rawValues && !typedMap.has(vid)) {
+              entryRawItem = vid;
+              if (entryRawTimes === undefined) entryRawTimes = rawValues[vid];
+              delete rawValues[vid];
+              break;
+            }
+          }
+        }
+      }
+
+      const cleanValues: Record<string, string | number | boolean> = {};
+      const uncertain: Record<string, UncertainName> = {};
+
+      for (const [k, v] of Object.entries(rawValues)) {
+        if (v === null || v === undefined || v === "") continue;
+        const field = typedMap.get(k);
+        if (!field) {
+          return {
+            ok: false,
+            code: "validation",
+            error: `field "${k}" is not a typed field of this app (valid typed fields: ${Array.from(typedMap.keys()).join(", ") || "none"})`,
+          };
+        }
+        const coerced = coerceFieldValue(field, v);
+        if (!coerced.ok) {
+          // If an unspoken date field has a placeholder string, skip it instead of failing the entry
+          if (field.type === "date" && typeof v === "string" && !/\d{4}/.test(v)) {
+            continue;
+          }
+          return { ok: false, code: "validation", error: coerced.error };
+        }
+        if (
+          (field.type === "money" || field.type === "number") &&
+          typeof coerced.value === "number" &&
+          !isNumberInTranscript(coerced.value, transcript)
+        ) {
+          return {
+            ok: false,
+            code: "amount_mismatch",
+            error: `Number ${coerced.value} for field "${field.id}" does not appear in the transcript. Only extract numbers spoken in the transcript, or return {"do":"unclear"}.`,
+          };
+        }
+
+        if (nameFieldIds.has(field.id) && typeof coerced.value === "string") {
+          const resolved = resolveNameWithSafety(coerced.value, allNames, transcript);
+          cleanValues[field.id] = resolved.name;
+          if (resolved.uncertain) uncertain[field.id] = resolved.uncertain;
+        } else {
+          cleanValues[field.id] = coerced.value;
+        }
+      }
+
+      const entry: UseEntry = { values: cleanValues };
+
+      if (spec.kind === "balance") {
+        if (eObj.direction !== "gave" && eObj.direction !== "got") {
+          return {
+            ok: false,
+            code: "validation",
+            error: 'balance add entry requires direction "gave" or "got"',
+          };
+        }
+        entry.direction = eObj.direction;
+        if (
+          spec.balance &&
+          (cleanValues[spec.balance.amount] === undefined ||
+            cleanValues[spec.balance.person] === undefined)
+        ) {
+          return {
+            ok: false,
+            code: "validation",
+            error: `balance add entry requires both "${spec.balance.person}" and "${spec.balance.amount}"`,
+          };
+        }
+      } else if (eObj.direction !== undefined && eObj.direction !== null) {
+        return {
+          ok: false,
+          code: "validation",
+          error: `direction is only valid on balance apps`,
+        };
+      }
+
+      if (spec.kind === "counter" && spec.counter) {
+        let itemId =
+          typeof entryRawItem === "string" && entryRawItem.trim()
+            ? entryRawItem.trim()
+            : spec.counter.items.length === 1
+              ? spec.counter.items[0]!.id
+              : "";
+        if (!itemId) {
+          return {
+            ok: false,
+            code: "validation",
+            error: `counter add requires item from: ${spec.counter.items.map((i) => i.id).join(", ")}`,
+          };
+        }
+        const matchedItem = spec.counter.items.find(
+          (it) =>
+            it.id === itemId ||
+            it.label.toLocaleLowerCase() === itemId.toLocaleLowerCase(),
+        );
+        if (!matchedItem) {
+          return {
+            ok: false,
+            code: "validation",
+            error: `unknown counter item "${itemId}" (valid: ${spec.counter.items.map((i) => i.id).join(", ")})`,
+          };
+        }
+        itemId = matchedItem.id;
+
+        const times =
+          entryRawTimes === undefined || entryRawTimes === null
+            ? 1
+            : Math.round(Number(entryRawTimes));
+        if (!Number.isInteger(times) || times < 1 || times > 100) {
+          return {
+            ok: false,
+            code: "validation",
+            error: "counter times must be integer 1..100",
+          };
+        }
+        if (times > 1 && !isNumberInTranscript(times, transcript)) {
+          return {
+            ok: false,
+            code: "amount_mismatch",
+            error: `Count ${times} does not appear in the transcript.`,
+          };
+        }
+        entry.item = itemId;
+        entry.times = times;
+      } else if (spec.kind === "calculator" && spec.calculator) {
+        const rawItem = typeof entryRawItem === "string" ? entryRawItem.trim() : "";
+        const matchedRate = spec.calculator.rates.find(
+          (r) =>
+            r.id === rawItem ||
+            r.label.toLocaleLowerCase() === rawItem.toLocaleLowerCase(),
+        );
+        if (!matchedRate) {
+          return {
+            ok: false,
+            code: "validation",
+            error: `calculator add requires item from: ${spec.calculator.rates.map((r) => r.id).join(", ")}`,
+          };
+        }
+        const times =
+          entryRawTimes === undefined || entryRawTimes === null
+            ? 1
+            : Number(entryRawTimes);
+        if (!Number.isFinite(times) || times <= 0 || times > 10000) {
+          return {
+            ok: false,
+            code: "validation",
+            error: "calculator times must be a positive number",
+          };
+        }
+        if (times !== 1 && !isNumberInTranscript(times, transcript)) {
+          return {
+            ok: false,
+            code: "amount_mismatch",
+            error: `Quantity ${times} does not appear in the transcript.`,
+          };
+        }
+        entry.item = matchedRate.id;
+        entry.times = Math.round(times * 1000) / 1000;
+      } else if (spec.kind === "timer" && spec.timer) {
+        if (typeof entryRawItem === "string" && entryRawItem.trim()) {
+          entry.item = entryRawItem.trim().slice(0, 40);
+        }
+      } else {
+        // list, jobs, cycle, formula
+        const allowsEmptySince =
+          spec.kind === "list" &&
+          spec.totals.some(
+            (t) =>
+              t.op === "since" &&
+              !spec.settings.some((s) => s.id === t.field),
+          );
+        if (Object.keys(cleanValues).length === 0 && !allowsEmptySince) {
+          return {
+            ok: false,
+            code: "validation",
+            error: "add entry must fill at least one typed field",
+          };
+        }
+      }
+
+      if (Object.keys(uncertain).length > 0) {
+        entry.uncertain = uncertain;
+      }
+      entries.push(entry);
+    }
+
+    return { ok: true, action: { do: "add", entries } };
+  }
+
+  return {
+    ok: false,
+    code: "validation",
+    error: `unknown action do "${String(doKind)}"`,
+  };
+}
+
+/**
+ * Builds a concise, amount-first spoken readback string in the app's language for Bulbul TTS.
+ * Never contains em dashes. Capped to MAX_SAY_CHARS.
+ */
+export function buildReadbackText(
+  spec: AppSpec,
+  entries: readonly UseEntry[],
+): string | null {
+  if (entries.length === 0) return null;
+
+  if (spec.kind === "calculator" && spec.calculator) {
+    let totalRupees = 0;
+    let allPriced = true;
+    const itemParts: string[] = [];
+    for (const e of entries) {
+      const rate = spec.calculator.rates.find((r) => r.id === e.item);
+      if (!rate) continue;
+      const qty = e.times ?? 1;
+      itemParts.push(`${formatIndianNumber(qty, { maxDecimals: 2 })} ${rate.label}`);
+      if (rate.price === null) {
+        allPriced = false;
+      } else {
+        totalRupees += qty * rate.price;
+      }
+    }
+    const parts: string[] = [];
+    if (allPriced && totalRupees > 0) {
+      parts.push(formatMoney(Math.round(totalRupees * 100) / 100));
+    }
+    parts.push(...itemParts);
+    const text = parts.join(", ").trim();
+    return text ? text.slice(0, MAX_SAY_CHARS) : null;
+  }
+
+  const entry = entries[0]!;
+  const parts: string[] = [];
+
+  // Amount / money first!
+  const moneyField =
+    (spec.balance
+      ? spec.fields.find((f) => f.id === spec.balance!.amount)
+      : null) ?? spec.fields.find((f) => f.type === "money" && entry.values[f.id] !== undefined);
+
+  if (moneyField && typeof entry.values[moneyField.id] === "number") {
+    parts.push(formatMoney(entry.values[moneyField.id] as number));
+  } else {
+    const numField = spec.fields.find(
+      (f) => f.type === "number" && typeof entry.values[f.id] === "number",
+    );
+    if (numField) {
+      parts.push(
+        `${formatIndianNumber(entry.values[numField.id] as number)} ${numField.label}`,
+      );
+    }
+  }
+
+  // Person / main text next
+  for (const f of spec.fields) {
+    if (f.id === moneyField?.id) continue;
+    const v = entry.values[f.id];
+    if (v === undefined) continue;
+    if (f.type === "money" && typeof v === "number") {
+      parts.push(`${f.label} ${formatMoney(v)}`);
+    } else if (f.type === "person" || f.type === "text") {
+      const isUnsure = Boolean(entry.uncertain?.[f.id]);
+      parts.push(isUnsure ? `${String(v)}?` : String(v));
+    } else if (f.type === "number" && typeof v === "number") {
+      if (parts.length < 3) parts.push(formatIndianNumber(v));
+    }
+  }
+
+  if (spec.kind === "balance" && spec.balance && entry.direction) {
+    parts.push(
+      entry.direction === "got" ? spec.balance.got : spec.balance.gave,
+    );
+  }
+
+  const text = parts.join(", ").replace(/—/g, "-").trim();
+  return text ? text.slice(0, MAX_SAY_CHARS) : null;
+}
+
+export interface TextToUseActionResult {
+  ok: true;
+  action: UseAction;
+  costInr: number;
+  chatMs: number;
+  attempts: number;
+}
+
+export interface TextToUseActionFailure {
+  ok: false;
+  code: "MODEL_FAILED";
+  costInr: number;
+  chatMs: number;
+  attempts: number;
+}
+
+export async function textToUseAction(opts: {
+  spec: AppSpec;
+  transcript: string;
+  lang: string | null;
+  names: readonly string[];
+  pending: PendingEntryPayload | null;
+  today: string;
+  client: SarvamClient;
+}): Promise<TextToUseActionResult | TextToUseActionFailure> {
+  const trimmed = opts.transcript.trim();
+  if (!trimmed || !/[\p{L}\p{N}]/u.test(trimmed)) {
+    return {
+      ok: true,
+      action: { do: "unclear", reason: "empty" },
+      costInr: 0,
+      chatMs: 0,
+      attempts: 0,
+    };
+  }
+
+  const userMsg = buildUseUserMessage({
+    spec: opts.spec,
+    transcript: trimmed,
+    lang: opts.lang,
+    names: opts.names,
+    pending: opts.pending,
+    today: opts.today,
+  });
+
+  const messages: ChatMessage[] = [
+    { role: "system", content: buildUseSystemPrompt(opts.pending !== null) },
+    { role: "user", content: userMsg },
+  ];
+
+  let totalCost = 0;
+  let totalChatMs = 0;
+  const maxAttempts = 2;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    let chatRes;
+    try {
+      chatRes = await opts.client.chat({
+        messages,
+        maxTokens: 320,
+        temperature: 0.05,
+        reasoningEffort: "none",
+        responseFormat: { type: "json_object" },
+      });
+    } catch {
+      return {
+        ok: false,
+        code: "MODEL_FAILED",
+        costInr: totalCost,
+        chatMs: totalChatMs,
+        attempts: attempt,
+      };
+    }
+
+    totalCost += chatRes.costInr;
+    totalChatMs += chatRes.durationMs;
+
+    let parsed: unknown;
+    try {
+      parsed = extractJsonObject(chatRes.content);
+    } catch {
+      if (attempt < maxAttempts) {
+        messages.push(
+          { role: "assistant", content: chatRes.content || "{}" },
+          {
+            role: "user",
+            content: "Invalid JSON. Return ONLY one valid JSON action object.",
+          },
+        );
+        continue;
+      }
+      return {
+        ok: true,
+        action: { do: "unclear", reason: "invalid_json" },
+        costInr: totalCost,
+        chatMs: totalChatMs,
+        attempts: attempt,
+      };
+    }
+
+    const checked = validateUseAction(
+      parsed,
+      opts.spec,
+      trimmed,
+      opts.names,
+      opts.pending !== null,
+    );
+    if (checked.ok) {
+      return {
+        ok: true,
+        action: checked.action,
+        costInr: totalCost,
+        chatMs: totalChatMs,
+        attempts: attempt,
+      };
+    }
+
+    if (attempt < maxAttempts) {
+      messages.push(
+        { role: "assistant", content: chatRes.content },
+        {
+          role: "user",
+          content: `Fix this error and return ONLY one valid JSON action: ${checked.error}`,
+        },
+      );
+      continue;
+    }
+
+    // Retry also failed -> fail kindly with unclear instead of guessing
+    return {
+      ok: true,
+      action: {
+        do: "unclear",
+        reason: checked.code === "amount_mismatch" ? "amount_unclear" : "invalid",
+      },
+      costInr: totalCost,
+      chatMs: totalChatMs,
+      attempts: attempt,
+    };
+  }
+
+  return {
+    ok: true,
+    action: { do: "unclear" },
+    costInr: totalCost,
+    chatMs: totalChatMs,
+    attempts: maxAttempts,
+  };
+}
+
+export interface AudioToUseActionResult {
+  transcript: string;
+  lang: string | null;
+  action: UseAction | null;
+  errorCode?: "STT_FAILED" | "MODEL_FAILED";
+  say?: UseSayToken;
+  sttCostInr: number;
+  chatCostInr: number;
+  costInr: number;
+  sttMs: number;
+  chatMs: number;
+  attempts: number;
+}
+
+export async function audioToUseAction(opts: {
+  audio: Uint8Array;
+  mime: string;
+  filename?: string;
+  durationSec?: number;
+  spec: AppSpec;
+  names: readonly string[];
+  pending: PendingEntryPayload | null;
+  today?: string;
+  client: SarvamClient;
+  signingKey?: string;
+  onHeard?: (transcript: string, lang: string | null) => void;
+}): Promise<AudioToUseActionResult> {
+  let sttRes;
+  try {
+    sttRes = await opts.client.transcribe({
+      audio: opts.audio,
+      mime: opts.mime,
+      filename: opts.filename,
+      durationSec: opts.durationSec,
+      mode: "codemix",
+      languageCode: "unknown",
+    });
+  } catch {
+    return {
+      transcript: "",
+      lang: null,
+      action: null,
+      errorCode: "STT_FAILED",
+      sttCostInr: 0,
+      chatCostInr: 0,
+      costInr: 0,
+      sttMs: 0,
+      chatMs: 0,
+      attempts: 0,
+    };
+  }
+
+  const transcript = sttRes.transcript;
+  const lang = sttRes.languageCode;
+  opts.onHeard?.(transcript, lang);
+
+  const today = opts.today && parseLocalDateKey(opts.today)
+    ? opts.today
+    : istDayKey();
+
+  const chatRes = await textToUseAction({
+    spec: opts.spec,
+    transcript,
+    lang,
+    names: opts.names,
+    pending: opts.pending,
+    today,
+    client: opts.client,
+  });
+
+  if (!chatRes.ok) {
+    return {
+      transcript,
+      lang,
+      action: null,
+      errorCode: "MODEL_FAILED",
+      sttCostInr: sttRes.costInr,
+      chatCostInr: chatRes.costInr,
+      costInr: sttRes.costInr + chatRes.costInr,
+      sttMs: sttRes.durationMs,
+      chatMs: chatRes.chatMs,
+      attempts: chatRes.attempts,
+    };
+  }
+
+  let say: UseSayToken | undefined;
+  const speakLang = opts.spec.lang;
+  if (isBulbulLang(speakLang)) {
+    let readback: string | null = null;
+    if (chatRes.action.do === "add" && opts.spec.kind !== "counter") {
+      readback = buildReadbackText(opts.spec, chatRes.action.entries);
+    } else if (chatRes.action.do === "fix" && opts.pending) {
+      const merged: UseEntry = {
+        values: { ...opts.pending.values, ...chatRes.action.values },
+        direction: chatRes.action.direction ?? opts.pending.direction,
+        item: chatRes.action.item ?? opts.pending.item,
+        times: chatRes.action.times ?? opts.pending.times,
+        uncertain: chatRes.action.uncertain,
+      };
+      readback = buildReadbackText(opts.spec, [merged]);
+    }
+    if (readback && readback.length <= MAX_SAY_CHARS) {
+      say = {
+        text: readback,
+        lang: speakLang,
+        token: signSayToken(readback, speakLang, { key: opts.signingKey }),
+      };
+    }
+  }
+
+  return {
+    transcript,
+    lang,
+    action: chatRes.action,
+    ...(say ? { say } : {}),
+    sttCostInr: sttRes.costInr,
+    chatCostInr: chatRes.costInr,
+    costInr: sttRes.costInr + chatRes.costInr,
+    sttMs: sttRes.durationMs,
+    chatMs: chatRes.chatMs,
+    attempts: chatRes.attempts,
+  };
+}
+
+export interface UseRouteDeps {
+  lookupApp: (id: string) => Promise<AppSpec | null>;
+  limits: SpendingLimiter;
+  sarvamClient: SarvamClient;
+  signingKey?: string;
+  getRemoteAddress: (c: Context) => string | undefined;
+  logUse: (
+    costInr: number,
+    durationMs: number,
+    outcome: string,
+    meta?: { audioBytes?: number; namesCount?: number; hasPending?: boolean },
+  ) => void;
+}
+
+/**
+ * Hono handler for `POST /api/use`.
+ * Accepts ONLY multipart/form-data: `audio`, `appId`, optional `names`, optional `pending`, optional `today`, optional `durationSec`.
+ * Never accepts an AppSpec from the client; never logs or stores audio, transcripts, names, or records.
+ */
+export function createUseHandler(deps: UseRouteDeps) {
+  return async (c: Context): Promise<Response> => {
+    const start = performance.now();
+    const rawContentType = c.req.header("content-type") ?? "";
+    const contentType = normalizeMime(rawContentType);
+
+    if (contentType !== "multipart/form-data") {
+      deps.logUse(0, performance.now() - start, "UNSUPPORTED_MEDIA_TYPE");
+      return c.json({ code: "UNSUPPORTED_MEDIA_TYPE" }, 415);
+    }
+
+    let rawBody: Uint8Array;
+    try {
+      rawBody = await readBodyLimited(c.req.raw, MAX_USE_MULTIPART_BYTES);
+    } catch (err) {
+      if (err instanceof BodyTooLargeError) {
+        deps.logUse(0, performance.now() - start, "BODY_TOO_LARGE");
+        return c.json({ code: "BODY_TOO_LARGE" }, 413);
+      }
+      deps.logUse(0, performance.now() - start, "BAD_REQUEST");
+      return c.json({ code: "BAD_REQUEST" }, 400);
+    }
+
+    let form: FormData;
+    try {
+      const synthetic = new Request("http://localhost/api/use", {
+        method: "POST",
+        headers: { "content-type": rawContentType },
+        body: new Uint8Array(rawBody),
+      });
+      form = await synthetic.formData();
+    } catch {
+      deps.logUse(0, performance.now() - start, "INVALID_MULTIPART");
+      return c.json({ code: "INVALID_MULTIPART" }, 400);
+    }
+
+    // Never accept a design from the page
+    if (form.has("spec") || form.has("app")) {
+      deps.logUse(0, performance.now() - start, "DESIGN_NOT_ALLOWED");
+      return c.json({ code: "DESIGN_NOT_ALLOWED" }, 400);
+    }
+
+    const appIdRaw = form.get("appId");
+    const appId = typeof appIdRaw === "string" ? appIdRaw.trim() : "";
+    if (!appId || !isValidAppId(appId)) {
+      deps.logUse(0, performance.now() - start, "INVALID_ID");
+      return c.json({ code: "INVALID_ID" }, 400);
+    }
+
+    const spec = await deps.lookupApp(appId);
+    if (!spec) {
+      deps.logUse(0, performance.now() - start, "NOT_FOUND");
+      return c.json({ code: "NOT_FOUND" }, 404);
+    }
+
+    const audioField = form.get("audio");
+    if (!(audioField instanceof Blob) || audioField.size === 0) {
+      deps.logUse(0, performance.now() - start, "MISSING_AUDIO");
+      return c.json({ code: "MISSING_AUDIO" }, 400);
+    }
+    if (audioField.size > MAX_USE_AUDIO_BYTES) {
+      deps.logUse(0, performance.now() - start, "AUDIO_TOO_LARGE", {
+        audioBytes: audioField.size,
+      });
+      return c.json({ code: "AUDIO_TOO_LARGE" }, 413);
+    }
+
+    const baseMime = normalizeMime(audioField.type);
+    if (!ALLOWED_AUDIO_MIMES.has(baseMime)) {
+      deps.logUse(0, performance.now() - start, "INVALID_AUDIO_TYPE", {
+        audioBytes: audioField.size,
+      });
+      return c.json({ code: "INVALID_AUDIO_TYPE" }, 400);
+    }
+
+    const audioBytes = new Uint8Array(await audioField.arrayBuffer());
+    const audioMime =
+      baseMime === "video/webm"
+        ? "audio/webm"
+        : baseMime === "video/mp4"
+          ? "audio/mp4"
+          : baseMime;
+    const audioFilename =
+      "name" in audioField && typeof audioField.name === "string" && audioField.name
+        ? audioField.name
+        : undefined;
+
+    const durField = form.get("durationSec");
+    if (typeof durField === "string" && durField.trim() !== "") {
+      const parsedDur = Number(durField);
+      if (
+        !Number.isFinite(parsedDur) ||
+        parsedDur <= 0 ||
+        parsedDur > MAX_USE_AUDIO_SECONDS + 1
+      ) {
+        deps.logUse(0, performance.now() - start, "AUDIO_TOO_LONG", {
+          audioBytes: audioBytes.byteLength,
+        });
+        return c.json({ code: "AUDIO_TOO_LONG" }, 400);
+      }
+    }
+
+    // Check WAV exact header duration when applicable
+    if (baseMime.includes("wav") && audioBytes.byteLength >= 44) {
+      const view = new DataView(
+        audioBytes.buffer,
+        audioBytes.byteOffset,
+        audioBytes.byteLength,
+      );
+      const riff =
+        String.fromCharCode(
+          audioBytes[0]!,
+          audioBytes[1]!,
+          audioBytes[2]!,
+          audioBytes[3]!,
+        ) === "RIFF";
+      if (riff) {
+        const byteRate = view.getUint32(28, true);
+        const dataSize = Math.max(0, audioBytes.byteLength - 44);
+        if (byteRate > 0 && dataSize / byteRate > MAX_USE_AUDIO_SECONDS + 0.5) {
+          deps.logUse(0, performance.now() - start, "AUDIO_TOO_LONG", {
+            audioBytes: audioBytes.byteLength,
+          });
+          return c.json({ code: "AUDIO_TOO_LONG" }, 400);
+        }
+      }
+    }
+
+    const namesRaw = form.get("names");
+    if (namesRaw !== null && typeof namesRaw !== "string") {
+      deps.logUse(0, performance.now() - start, "INVALID_NAMES");
+      return c.json({ code: "INVALID_NAMES" }, 400);
+    }
+    const namesCheck = validateNamesInput(namesRaw);
+    if (!namesCheck.ok) {
+      deps.logUse(0, performance.now() - start, "INVALID_NAMES");
+      return c.json({ code: "INVALID_NAMES" }, 400);
+    }
+
+    const pendingRaw = form.get("pending");
+    if (pendingRaw !== null && typeof pendingRaw !== "string") {
+      deps.logUse(0, performance.now() - start, "INVALID_PENDING");
+      return c.json({ code: "INVALID_PENDING" }, 400);
+    }
+    const pendingCheck = validatePendingInput(pendingRaw, spec);
+    if (!pendingCheck.ok) {
+      deps.logUse(0, performance.now() - start, "INVALID_PENDING");
+      return c.json({ code: "INVALID_PENDING" }, 400);
+    }
+
+    const todayRaw = form.get("today");
+    const today =
+      typeof todayRaw === "string" && parseLocalDateKey(todayRaw.trim())
+        ? todayRaw.trim()
+        : istDayKey();
+
+    // Reserve worst-case cost before making any Sarvam calls
+    const visitorId = deps.limits.visitorIdFromRequest(
+      c.req.raw,
+      deps.getRemoteAddress(c),
+    );
+    const reserved = await deps.limits.reserve(
+      visitorId,
+      WORST_CASE_AUDIO_MAKE_INR,
+    );
+    if (!reserved.ok) {
+      deps.logUse(0, performance.now() - start, reserved.code, {
+        audioBytes: audioBytes.byteLength,
+        namesCount: namesCheck.names.length,
+        hasPending: pendingCheck.pending !== null,
+      });
+      return c.json({ code: reserved.code }, 429);
+    }
+
+    const encoder = new TextEncoder();
+    const stream = new ReadableStream<Uint8Array>({
+      async start(controller) {
+        const emit = (payload: Record<string, unknown>) => {
+          controller.enqueue(encoder.encode(`${JSON.stringify(payload)}\n`));
+        };
+
+        let totalCostInr = 0;
+        let outcomeCode = "ERROR";
+
+        try {
+          const result = await audioToUseAction({
+            audio: audioBytes,
+            mime: audioMime,
+            filename: audioFilename,
+            durationSec: MAX_USE_AUDIO_SECONDS, // caller's length cannot be trusted for billing caps
+            spec,
+            names: namesCheck.names,
+            pending: pendingCheck.pending,
+            today,
+            client: deps.sarvamClient,
+            signingKey: deps.signingKey,
+            onHeard: (transcript, lang) => {
+              emit({ type: "heard", transcript, lang });
+            },
+          });
+
+          totalCostInr = result.costInr;
+
+          if (result.errorCode || !result.action) {
+            outcomeCode = result.errorCode ?? "MODEL_FAILED";
+            emit({ type: "error", code: outcomeCode });
+            return;
+          }
+
+          outcomeCode = `use_${result.action.do}`;
+          emit({
+            type: "action",
+            action: result.action,
+            ...(result.say ? { say: result.say } : {}),
+          });
+        } catch {
+          outcomeCode = "SERVER_ERROR";
+          emit({ type: "error", code: "SERVER_ERROR" });
+        } finally {
+          const ok = outcomeCode.startsWith("use_");
+          await reserved.reservation.settle(
+            ok
+              ? totalCostInr
+              : Math.max(totalCostInr, reserved.reservation.reservedInr),
+          );
+          deps.logUse(totalCostInr, performance.now() - start, outcomeCode, {
+            audioBytes: audioBytes.byteLength,
+            namesCount: namesCheck.names.length,
+            hasPending: pendingCheck.pending !== null,
+          });
+          controller.close();
+        }
+      },
+    });
+
+    return new Response(stream, {
+      status: 200,
+      headers: {
+        "Content-Type": "application/x-ndjson; charset=utf-8",
+        "Cache-Control": "no-store, no-cache, must-revalidate",
+        Pragma: "no-cache",
+      },
+    });
+  };
+}

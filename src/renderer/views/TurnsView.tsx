@@ -1,3 +1,4 @@
+import type { JSX } from "preact";
 import { useMemo } from "preact/hooks";
 import type { AppSpec } from "../../spec";
 import type {
@@ -21,6 +22,8 @@ interface TurnsViewProps {
   onAdvanceTurn: () => void;
   onSaveSetting: (settingId: string, value: SettingValue) => Promise<boolean>;
   onEditSetting: (setting: SpecSetting) => void;
+  micSlot?: JSX.Element;
+  wideMicSlot?: JSX.Element;
 }
 
 interface UpcomingTurnRow {
@@ -39,6 +42,8 @@ export function TurnsView({
   onAdvanceTurn,
   onSaveSetting,
   onEditSetting,
+  micSlot,
+  wideMicSlot,
 }: TurnsViewProps) {
   const strings = getStrings(spec.lang);
   const turnsBlock = spec.turns!;
@@ -150,7 +155,7 @@ export function TurnsView({
         customMain={heroTurnBlock}
       />
 
-      <main class={`wu-body ${showDoneDock ? "" : "wu-body--compact"}`}>
+      <main class="wu-body">
         {upcomingRows.length > 0 && (
           <section>
             <h2 class="wu-section-heading">{strings.comingUp}</h2>
@@ -181,12 +186,21 @@ export function TurnsView({
         )}
       </main>
 
-      {showDoneDock && (
+      {(showDoneDock || wideMicSlot || micSlot) && (
         <div class="wu-dock">
-          <button type="button" class="wu-main-btn" onClick={onAdvanceTurn}>
-            <UiIcon name="check" size={24} />
-            <span>{turnsBlock.doneLabel}</span>
-          </button>
+          <div class="wu-dock-row">
+            {showDoneDock ? (
+              <>
+                <button type="button" class="wu-main-btn" onClick={onAdvanceTurn}>
+                  <UiIcon name="check" size={24} />
+                  <span>{turnsBlock.doneLabel}</span>
+                </button>
+                {micSlot}
+              </>
+            ) : (
+              wideMicSlot ?? micSlot
+            )}
+          </div>
         </div>
       )}
     </>

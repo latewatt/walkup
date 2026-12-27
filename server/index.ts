@@ -34,6 +34,7 @@ import {
   textToReply,
   type PreviousTurn,
 } from "./understand.js";
+import { createUseHandler } from "./use.js";
 
 loadWalkupEnv();
 
@@ -783,6 +784,32 @@ export function createServerApp(options: ServerOptions = {}): Hono {
   });
 
   // Per-app web manifest and icon for Add to Home Screen
+  app.post(
+    "/api/use",
+    createUseHandler({
+      lookupApp,
+      limits,
+      sarvamClient,
+      signingKey: options.signingKey,
+      getRemoteAddress: getSocketRemoteAddress,
+      logUse: (costInr, durationMs, outcome, meta) => {
+        const entry: RequestLogEntry = {
+          time: new Date().toISOString(),
+          method: "POST",
+          path: "/api/use",
+          costInr,
+          durationMs: Math.max(0, Math.round(durationMs)),
+          outcome,
+        };
+        const extra = meta
+          ? ` audio_bytes=${meta.audioBytes ?? 0} names_count=${meta.namesCount ?? 0} has_pending=${meta.hasPending ? 1 : 0}`
+          : "";
+        const line = `${entry.time} method=${entry.method} path=${entry.path} cost=${entry.costInr.toFixed(4)} duration_ms=${entry.durationMs}${extra} outcome=${entry.outcome}`;
+        logger(line, entry);
+      },
+    }),
+  );
+
   app.get("/a/:id/manifest.webmanifest", async (c) => {
     const id = c.req.param("id");
     const spec = await lookupApp(id);

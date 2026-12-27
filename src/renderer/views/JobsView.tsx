@@ -1,3 +1,4 @@
+import type { JSX } from "preact";
 import { useMemo, useState } from "preact/hooks";
 import type { AppSpec } from "../../spec";
 import type { AppRecord, SettingValue, SpecField, SpecSetting } from "../types";
@@ -26,6 +27,7 @@ interface JobsViewProps {
   onToggleDone: (record: AppRecord, done: boolean) => void;
   onSaveSetting: (settingId: string, value: SettingValue) => Promise<boolean>;
   onEditSetting: (setting: SpecSetting) => void;
+  micSlot?: JSX.Element;
 }
 
 function getHeadlineField(spec: AppSpec): SpecField | undefined {
@@ -48,6 +50,7 @@ export function JobsView({
   onToggleDone,
   onSaveSetting,
   onEditSetting,
+  micSlot,
 }: JobsViewProps) {
   const strings = getStrings(spec.lang);
   const jobsBlock = spec.jobs!;
@@ -323,17 +326,20 @@ export function JobsView({
       </main>
 
       <div class="wu-dock">
-        <button
-          type="button"
-          class="wu-main-btn"
-          onClick={() => {
-            setEditing(null);
-            setSheetOpen(true);
-          }}
-        >
-          <UiIcon name="plus" size={24} />
-          <span>{spec.action.label}</span>
-        </button>
+        <div class="wu-dock-row">
+          <button
+            type="button"
+            class="wu-main-btn"
+            onClick={() => {
+              setEditing(null);
+              setSheetOpen(true);
+            }}
+          >
+            <UiIcon name="plus" size={24} />
+            <span>{spec.action.label}</span>
+          </button>
+          {micSlot}
+        </div>
       </div>
 
       {sheetOpen && (

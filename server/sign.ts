@@ -28,7 +28,7 @@ const BULBUL_SPEAKER_BY_LANG: Record<string, string | undefined> = {
   "kn-IN": "sahana_kn_customer",
   "ta-IN": "nila_ta_customer",
   "te-IN": "kavitha_te_conversation",
-  "bn-IN": "ananya_bn_conversational",
+  "bn-IN": "shubh_enhi_ads",
   "gu-IN": "shubh_enhi_ads",
   "ml-IN": "shubh_enhi_ads",
   "mr-IN": "shubh_enhi_ads",

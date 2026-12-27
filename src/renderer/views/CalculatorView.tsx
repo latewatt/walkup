@@ -1,3 +1,4 @@
+import type { JSX } from "preact";
 import { useMemo, useRef, useState } from "preact/hooks";
 import type { AppSpec } from "../../spec";
 import type {
@@ -35,6 +36,7 @@ interface CalculatorViewProps {
   onDeleteRecord: (record: AppRecord) => void;
   onSaveSetting: (settingId: string, value: SettingValue) => Promise<boolean>;
   onEditSetting: (setting: SpecSetting) => void;
+  micSlot?: JSX.Element;
 }
 
 export function CalculatorView({
@@ -47,6 +49,7 @@ export function CalculatorView({
   onDeleteRecord,
   onSaveSetting,
   onEditSetting,
+  micSlot,
 }: CalculatorViewProps) {
   const strings = getStrings(spec.lang);
   const rates = spec.calculator!.rates;
@@ -397,14 +400,17 @@ export function CalculatorView({
             {formatMoneyPaise(bill.totalPaise)}
           </span>
         </div>
-        <button type="button" class="wu-main-btn" onClick={handleSaveClick}>
-          <UiIcon name="check" size={24} />
-          <span>
-            {hasItems
-              ? `${spec.action.label} · ${formatMoneyPaise(bill.totalPaise)}`
-              : spec.action.label}
-          </span>
-        </button>
+        <div class="wu-dock-row">
+          <button type="button" class="wu-main-btn" onClick={handleSaveClick}>
+            <UiIcon name="check" size={24} />
+            <span>
+              {hasItems
+                ? `${spec.action.label} · ${formatMoneyPaise(bill.totalPaise)}`
+                : spec.action.label}
+            </span>
+          </button>
+          {micSlot}
+        </div>
       </div>
 
       {pricePrompt && (

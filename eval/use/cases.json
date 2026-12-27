@@ -1,0 +1,389 @@
+[
+  {
+    "id": "u01",
+    "lang": "hi-IN",
+    "category": "add_amount_name",
+    "appKey": "balance_hi",
+    "text": "रमेश ने पाँच सौ रुपये लिए",
+    "names": ["रमेश", "सुरेश", "मोहन"],
+    "expected": {
+      "do": "add",
+      "direction": "gave",
+      "values": { "customer": "रमेश", "amount": 500 }
+    }
+  },
+  {
+    "id": "u02",
+    "lang": "hi-IN",
+    "category": "add_counter",
+    "appKey": "counter.hi",
+    "text": "दो चाय जोड़ो",
+    "names": [],
+    "expected": {
+      "do": "add",
+      "item": "chai",
+      "times": 2
+    }
+  },
+  {
+    "id": "u03",
+    "lang": "hi-IN",
+    "category": "add_calculator",
+    "appKey": "calculator-ironing.hi",
+    "text": "दो शर्ट और एक साड़ी का बिल बनाओ",
+    "names": [],
+    "expected": {
+      "do": "add",
+      "billItems": { "shirt": 2, "saree": 1 },
+      "billTotal": 50
+    }
+  },
+  {
+    "id": "u04",
+    "lang": "hi-IN",
+    "category": "fix_amount",
+    "appKey": "balance_hi",
+    "text": "नहीं, छह सौ रुपये",
+    "names": ["रमेश", "सुरेश"],
+    "pending": {
+      "values": { "customer": "रमेश", "amount": 500 },
+      "direction": "gave"
+    },
+    "expected": {
+      "do": "fix",
+      "values": { "amount": 600 }
+    }
+  },
+  {
+    "id": "u05",
+    "lang": "hi-IN",
+    "category": "ask_total",
+    "appKey": "list.hi",
+    "text": "आज की कुल कमाई कितनी हुई?",
+    "names": [],
+    "expected": {
+      "do": "ask",
+      "answerValue": 1580
+    }
+  },
+  {
+    "id": "u06",
+    "lang": "en-IN",
+    "category": "add_amount_name",
+    "appKey": "list-flatmates.en",
+    "text": "Asha paid 450 rupees for vegetables",
+    "names": ["Asha", "Bala", "Chitra"],
+    "expected": {
+      "do": "add",
+      "values": { "who": "Asha", "amount": 450 }
+    }
+  },
+  {
+    "id": "u07",
+    "lang": "en-IN",
+    "category": "ask_group",
+    "appKey": "list-flatmates.en",
+    "text": "How much does Asha get back?",
+    "names": ["Asha", "Bala", "Chitra"],
+    "expected": {
+      "do": "ask",
+      "answerValue": 300
+    }
+  },
+  {
+    "id": "u08",
+    "lang": "en-IN",
+    "category": "ask_turn",
+    "appKey": "turns-kitchen.en",
+    "text": "Whose turn is it today?",
+    "names": ["Asha", "Bala", "Chitra", "Dev"],
+    "expected": {
+      "do": "ask",
+      "answerValue": "Bala"
+    }
+  },
+  {
+    "id": "u09",
+    "lang": "en-IN",
+    "category": "done_cycle",
+    "appKey": "cycle-plants.en",
+    "text": "I watered Tulsi",
+    "names": ["Tulsi", "Rose", "Aloe vera"],
+    "expected": {
+      "do": "done",
+      "name": "Tulsi"
+    }
+  },
+  {
+    "id": "u10",
+    "lang": "en-IN",
+    "category": "add_formula",
+    "appKey": "formula-split.en",
+    "text": "Split a 1200 rupee bill",
+    "names": [],
+    "expected": {
+      "do": "add",
+      "values": { "bill": 1200 }
+    }
+  },
+  {
+    "id": "u11",
+    "lang": "ta-IN",
+    "category": "add_amount_name",
+    "appKey": "balance.ta",
+    "text": "கார்த்திக் இருநூற்று ஐம்பது ரூபாய் கொடுத்தார்",
+    "names": ["கார்த்திக்", "செல்வி அம்மா", "மணி"],
+    "expected": {
+      "do": "add",
+      "direction": "got",
+      "values": { "customer": "கார்த்திக்", "amount": 250 }
+    }
+  },
+  {
+    "id": "u12",
+    "lang": "ta-IN",
+    "category": "ask_person",
+    "appKey": "balance.ta",
+    "text": "கார்த்திக் எவ்வளவு பாக்கி?",
+    "names": ["கார்த்திக்", "செல்வி அம்மா", "மணி"],
+    "expected": {
+      "do": "ask",
+      "answerValue": 1200
+    }
+  },
+  {
+    "id": "u13",
+    "lang": "ta-IN",
+    "category": "confirm_yes",
+    "appKey": "balance.ta",
+    "text": "ஆம், சேமி",
+    "names": ["கார்த்திக்", "மணி"],
+    "pending": {
+      "values": { "customer": "மணி", "amount": 300 },
+      "direction": "gave"
+    },
+    "expected": {
+      "do": "yes"
+    }
+  },
+  {
+    "id": "u14",
+    "lang": "ta-IN",
+    "category": "undo",
+    "appKey": "balance.ta",
+    "text": "கடைசி பதிவை திரும்ப எடு",
+    "names": ["கார்த்திக்", "மணி"],
+    "expected": {
+      "do": "undo"
+    }
+  },
+  {
+    "id": "u15",
+    "lang": "ta-IN",
+    "category": "fix_amount",
+    "appKey": "balance.ta",
+    "text": "இல்லை, நானூறு ரூபாய்",
+    "names": ["கார்த்திக்", "மணி"],
+    "pending": {
+      "values": { "customer": "மணி", "amount": 300 },
+      "direction": "gave"
+    },
+    "expected": {
+      "do": "fix",
+      "values": { "amount": 400 }
+    }
+  },
+  {
+    "id": "u16",
+    "lang": "te-IN",
+    "category": "add_job",
+    "appKey": "jobs.te",
+    "text": "పద్మ బ్లౌజ్ కుట్టాలి, మూడు వందల యాభై రూపాయలు బాకీ",
+    "names": ["రాము", "పద్మ", "కృష్ణ"],
+    "expected": {
+      "do": "add",
+      "values": { "customer": "పద్మ", "balance_due": 350 }
+    }
+  },
+  {
+    "id": "u17",
+    "lang": "te-IN",
+    "category": "done_job",
+    "appKey": "jobs.te",
+    "text": "రాము ఆర్డర్ కుట్టడం అయింది",
+    "names": ["సునీత గారు", "రాము", "పద్మ"],
+    "expected": {
+      "do": "done",
+      "name": "రాము"
+    }
+  },
+  {
+    "id": "u18",
+    "lang": "te-IN",
+    "category": "ask_due",
+    "appKey": "jobs.te",
+    "text": "ఈరోజు ఏ ఆర్డర్లు ఇవ్వాలి?",
+    "names": ["సునీత గారు", "రాము", "పద్మ"],
+    "expected": {
+      "do": "ask",
+      "answerValue": 2
+    }
+  },
+  {
+    "id": "u19",
+    "lang": "te-IN",
+    "category": "ask_total",
+    "appKey": "jobs.te",
+    "text": "మొత్తం రావాల్సిన బాకీ ఎంత?",
+    "names": ["సునీత గారు", "రాము", "పద్మ"],
+    "expected": {
+      "do": "ask",
+      "answerValue": 2000
+    }
+  },
+  {
+    "id": "u20",
+    "lang": "te-IN",
+    "category": "undo",
+    "appKey": "jobs.te",
+    "text": "చివరిది వెనక్కి తీసుకో",
+    "names": ["రాము", "పద్మ"],
+    "expected": {
+      "do": "undo"
+    }
+  },
+  {
+    "id": "u21",
+    "lang": "kn-IN",
+    "category": "add_calculator",
+    "appKey": "calculator.kn",
+    "text": "ಎರಡು ಮೀಟರ್ ಮಲ್ಲಿಗೆ",
+    "names": [],
+    "expected": {
+      "do": "add",
+      "billItems": { "mallige": 2 },
+      "billTotal": 120
+    }
+  },
+  {
+    "id": "u22",
+    "lang": "kn-IN",
+    "category": "ask_total",
+    "appKey": "calculator.kn",
+    "text": "ಇಂದಿನ ಒಟ್ಟು ಮಾರಾಟ ಎಷ್ಟು?",
+    "names": [],
+    "expected": {
+      "do": "ask",
+      "answerValue": 370
+    }
+  },
+  {
+    "id": "u23",
+    "lang": "kn-IN",
+    "category": "fix_quantity",
+    "appKey": "calculator.kn",
+    "text": "ಇಲ್ಲ, ಮೂರು ಮೀಟರ್",
+    "names": [],
+    "pending": {
+      "values": {},
+      "item": "mallige",
+      "times": 2
+    },
+    "expected": {
+      "do": "fix",
+      "times": 3
+    }
+  },
+  {
+    "id": "u24",
+    "lang": "kn-IN",
+    "category": "confirm_no",
+    "appKey": "calculator.kn",
+    "text": "ಬೇಡ, ರದ್ದು ಮಾಡು",
+    "names": [],
+    "pending": {
+      "values": {},
+      "item": "gulabi",
+      "times": 2
+    },
+    "expected": {
+      "do": "no"
+    }
+  },
+  {
+    "id": "u25",
+    "lang": "kn-IN",
+    "category": "undo",
+    "appKey": "calculator.kn",
+    "text": "ಕೊನೆಯ ಬಿಲ್ ಹಿಂದಕ್ಕೆ ತಗೋ",
+    "names": [],
+    "expected": {
+      "do": "undo"
+    }
+  },
+  {
+    "id": "u26",
+    "lang": "bn-IN",
+    "category": "add_amount_name",
+    "appKey": "balance_bn",
+    "text": "রমেশ পাঁচশো টাকা বাকি নিয়েছে",
+    "names": ["রমেশ", "সুরেশ", "বিমল"],
+    "expected": {
+      "do": "add",
+      "direction": "gave",
+      "values": { "customer": "রমেশ", "amount": 500 }
+    }
+  },
+  {
+    "id": "u27",
+    "lang": "bn-IN",
+    "category": "ask_person",
+    "appKey": "balance_bn",
+    "text": "রমেশের কত টাকা বাকি আছে?",
+    "names": ["রমেশ", "সুরেশ", "বিমল"],
+    "expected": {
+      "do": "ask",
+      "answerValue": 800
+    }
+  },
+  {
+    "id": "u28",
+    "lang": "bn-IN",
+    "category": "fix_name",
+    "appKey": "balance_bn",
+    "text": "রমেশ না, সুরেশ",
+    "names": ["রমেশ", "সুরেশ", "বিমল"],
+    "pending": {
+      "values": { "customer": "রমেশ", "amount": 500 },
+      "direction": "gave"
+    },
+    "expected": {
+      "do": "fix",
+      "values": { "customer": "সুরেশ" }
+    }
+  },
+  {
+    "id": "u29",
+    "lang": "bn-IN",
+    "category": "ask_since",
+    "appKey": "baby_bn",
+    "text": "শেষ খাওয়ানো কতক্ষণ আগে হয়েছিল?",
+    "names": [],
+    "expected": {
+      "do": "ask",
+      "answerMinutes": 130
+    }
+  },
+  {
+    "id": "u30",
+    "lang": "bn-IN",
+    "category": "timer_start",
+    "appKey": "timer_bn",
+    "text": "পাঁচ মিনিটের টাইমার চালু করো",
+    "names": [],
+    "expected": {
+      "do": "add",
+      "item": "৫ মিনিট"
+    }
+  }
+]

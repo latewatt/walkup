@@ -1,0 +1,797 @@
+{
+  "total": 30,
+  "passed": 26,
+  "medianMs": 371,
+  "spendInr": {
+    "tts": 1.686,
+    "stt": 0.5157,
+    "chat": 0.4181,
+    "total": 2.6198
+  },
+  "rows": [
+    {
+      "id": "f01",
+      "lang": "hi-IN",
+      "category": "direction",
+      "appKey": "balance_hi",
+      "kind": "balance",
+      "pass": true,
+      "reason": "ok",
+      "expectedDo": "add",
+      "gotDo": "add",
+      "sttMs": 180,
+      "chatMs": 288,
+      "totalMs": 468,
+      "costInr": 0.031497,
+      "attempts": 1,
+      "transcript": "रमेश को ₹500 उधार दिए।",
+      "action": {
+        "do": "add",
+        "entries": [
+          {
+            "values": {
+              "customer": "रमेश",
+              "amount": 500
+            },
+            "direction": "gave"
+          }
+        ]
+      }
+    },
+    {
+      "id": "f02",
+      "lang": "hi-IN",
+      "category": "direction",
+      "appKey": "balance_hi",
+      "kind": "balance",
+      "pass": true,
+      "reason": "ok",
+      "expectedDo": "add",
+      "gotDo": "add",
+      "sttMs": 139,
+      "chatMs": 296,
+      "totalMs": 435,
+      "costInr": 0.029537,
+      "attempts": 1,
+      "transcript": "रमेश ने ₹500 वापस दिए।",
+      "action": {
+        "do": "add",
+        "entries": [
+          {
+            "values": {
+              "customer": "रमेश",
+              "amount": 500
+            },
+            "direction": "got"
+          }
+        ]
+      }
+    },
+    {
+      "id": "f03",
+      "lang": "hi-IN",
+      "category": "direction",
+      "appKey": "balance_hi",
+      "kind": "balance",
+      "pass": true,
+      "reason": "ok",
+      "expectedDo": "add",
+      "gotDo": "add",
+      "sttMs": 131,
+      "chatMs": 261,
+      "totalMs": 392,
+      "costInr": 0.028195,
+      "attempts": 1,
+      "transcript": "मोहन को मैंने 300 दिए।",
+      "action": {
+        "do": "add",
+        "entries": [
+          {
+            "values": {
+              "customer": "मोहन",
+              "amount": 300
+            },
+            "direction": "gave"
+          }
+        ]
+      }
+    },
+    {
+      "id": "f04",
+      "lang": "hi-IN",
+      "category": "direction",
+      "appKey": "balance_hi",
+      "kind": "balance",
+      "pass": true,
+      "reason": "ok",
+      "expectedDo": "add",
+      "gotDo": "add",
+      "sttMs": 132,
+      "chatMs": 373,
+      "totalMs": 505,
+      "costInr": 0.03205,
+      "attempts": 1,
+      "transcript": "सुरेश से ₹200 मिल गए।",
+      "action": {
+        "do": "add",
+        "entries": [
+          {
+            "values": {
+              "customer": "सुरेश",
+              "amount": 200
+            },
+            "direction": "got"
+          }
+        ]
+      }
+    },
+    {
+      "id": "f05",
+      "lang": "hi-IN",
+      "category": "amount",
+      "appKey": "balance_hi",
+      "kind": "balance",
+      "pass": true,
+      "reason": "ok",
+      "expectedDo": "add",
+      "gotDo": "add",
+      "sttMs": 150,
+      "chatMs": 353,
+      "totalMs": 503,
+      "costInr": 0.03418,
+      "attempts": 1,
+      "transcript": "सुरेश ने 250 का सामान उधार लिया।",
+      "action": {
+        "do": "add",
+        "entries": [
+          {
+            "values": {
+              "customer": "सुरेश",
+              "amount": 250,
+              "item": "सामान"
+            },
+            "direction": "gave"
+          }
+        ]
+      }
+    },
+    {
+      "id": "f06",
+      "lang": "hi-IN",
+      "category": "amount",
+      "appKey": "balance_hi",
+      "kind": "balance",
+      "pass": true,
+      "reason": "ok",
+      "expectedDo": "add",
+      "gotDo": "add",
+      "sttMs": 231,
+      "chatMs": 433,
+      "totalMs": 664,
+      "costInr": 0.032828,
+      "attempts": 1,
+      "transcript": "मोहन ने ₹1500 लौटाए।",
+      "action": {
+        "do": "add",
+        "entries": [
+          {
+            "values": {
+              "customer": "मोहन",
+              "amount": 1500
+            },
+            "direction": "got"
+          }
+        ]
+      }
+    },
+    {
+      "id": "f07",
+      "lang": "hi-IN",
+      "category": "amount",
+      "appKey": "balance_hi",
+      "kind": "balance",
+      "pass": true,
+      "reason": "ok",
+      "expectedDo": "add",
+      "gotDo": "add",
+      "sttMs": 137,
+      "chatMs": 269,
+      "totalMs": 406,
+      "costInr": 0.03019,
+      "attempts": 1,
+      "transcript": "रमेश 350 उधार ले गया।",
+      "action": {
+        "do": "add",
+        "entries": [
+          {
+            "values": {
+              "customer": "रमेश",
+              "amount": 350
+            },
+            "direction": "gave"
+          }
+        ]
+      }
+    },
+    {
+      "id": "f08",
+      "lang": "hi-IN",
+      "category": "new_name",
+      "appKey": "balance_hi",
+      "kind": "balance",
+      "pass": true,
+      "reason": "ok",
+      "expectedDo": "add",
+      "gotDo": "add",
+      "sttMs": 131,
+      "chatMs": 254,
+      "totalMs": 385,
+      "costInr": 0.031497,
+      "attempts": 1,
+      "transcript": "राकेश ने 400 उधार लिए।",
+      "action": {
+        "do": "add",
+        "entries": [
+          {
+            "values": {
+              "customer": "रमेश",
+              "amount": 400
+            },
+            "direction": "gave",
+            "uncertain": {
+              "customer": {
+                "candidate": "रमेश",
+                "spoken": "राकेश"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "f09",
+      "lang": "hi-IN",
+      "category": "missing_amount",
+      "appKey": "balance_hi",
+      "kind": "balance",
+      "pass": false,
+      "reason": "unhandled case",
+      "expectedDo": "unclear",
+      "gotDo": "unclear",
+      "sttMs": 98,
+      "chatMs": 313,
+      "totalMs": 411,
+      "costInr": 0.039608,
+      "attempts": 2,
+      "transcript": "रमेश ने उधार लिया।",
+      "action": {
+        "do": "unclear"
+      }
+    },
+    {
+      "id": "f10",
+      "lang": "hi-IN",
+      "category": "chatter",
+      "appKey": "balance_hi",
+      "kind": "balance",
+      "pass": false,
+      "reason": "unhandled case",
+      "expectedDo": "unclear",
+      "gotDo": "unclear",
+      "sttMs": 113,
+      "chatMs": 140,
+      "totalMs": 253,
+      "costInr": 0.028298,
+      "attempts": 1,
+      "transcript": "अरे भैया, आज बहुत गर्मी है।",
+      "action": {
+        "do": "unclear"
+      }
+    },
+    {
+      "id": "f11",
+      "lang": "hi-IN",
+      "category": "yes",
+      "appKey": "balance_hi",
+      "kind": "balance",
+      "pass": true,
+      "reason": "ok",
+      "expectedDo": "yes",
+      "gotDo": "yes",
+      "sttMs": 115,
+      "chatMs": 179,
+      "totalMs": 294,
+      "costInr": 0.031537,
+      "attempts": 1,
+      "transcript": "हाँ सही है, save कर दो।",
+      "action": {
+        "do": "yes"
+      }
+    },
+    {
+      "id": "f12",
+      "lang": "hi-IN",
+      "category": "fix",
+      "appKey": "balance_hi",
+      "kind": "balance",
+      "pass": true,
+      "reason": "ok",
+      "expectedDo": "fix",
+      "gotDo": "fix",
+      "sttMs": 136,
+      "chatMs": 169,
+      "totalMs": 305,
+      "costInr": 0.041707,
+      "attempts": 1,
+      "transcript": "अरे नहीं, 500 नहीं, 550?",
+      "action": {
+        "do": "fix",
+        "values": {
+          "amount": 550
+        },
+        "direction": "gave"
+      }
+    },
+    {
+      "id": "f13",
+      "lang": "hi-IN",
+      "category": "fix",
+      "appKey": "balance_hi",
+      "kind": "balance",
+      "pass": true,
+      "reason": "ok",
+      "expectedDo": "fix",
+      "gotDo": "fix",
+      "sttMs": 111,
+      "chatMs": 122,
+      "totalMs": 233,
+      "costInr": 0.029832,
+      "attempts": 1,
+      "transcript": "रमेश नहीं, मोहन।",
+      "action": {
+        "do": "fix",
+        "values": {
+          "customer": "मोहन"
+        },
+        "item": "customer"
+      }
+    },
+    {
+      "id": "f14",
+      "lang": "hi-IN",
+      "category": "no",
+      "appKey": "balance_hi",
+      "kind": "balance",
+      "pass": true,
+      "reason": "ok",
+      "expectedDo": "no",
+      "gotDo": "no",
+      "sttMs": 102,
+      "chatMs": 133,
+      "totalMs": 235,
+      "costInr": 0.02827,
+      "attempts": 1,
+      "transcript": "रहने दो, मत लिखो।",
+      "action": {
+        "do": "no"
+      }
+    },
+    {
+      "id": "f15",
+      "lang": "hi-IN",
+      "category": "counter",
+      "appKey": "counter.hi",
+      "kind": "counter",
+      "pass": true,
+      "reason": "ok",
+      "expectedDo": "add",
+      "gotDo": "add",
+      "sttMs": 101,
+      "chatMs": 123,
+      "totalMs": 224,
+      "costInr": 0.02351,
+      "attempts": 1,
+      "transcript": "3 चाय और",
+      "action": {
+        "do": "add",
+        "entries": [
+          {
+            "values": {},
+            "item": "chai",
+            "times": 3
+          }
+        ]
+      }
+    },
+    {
+      "id": "f16",
+      "lang": "hi-IN",
+      "category": "calculator",
+      "appKey": "calculator-ironing.hi",
+      "kind": "calculator",
+      "pass": true,
+      "reason": "ok",
+      "expectedDo": "add",
+      "gotDo": "add",
+      "sttMs": 104,
+      "chatMs": 169,
+      "totalMs": 273,
+      "costInr": 0.028808,
+      "attempts": 1,
+      "transcript": "5 shirt और 3 saree.",
+      "action": {
+        "do": "add",
+        "entries": [
+          {
+            "values": {},
+            "item": "shirt",
+            "times": 5
+          },
+          {
+            "values": {},
+            "item": "saree",
+            "times": 3
+          }
+        ]
+      }
+    },
+    {
+      "id": "f17",
+      "lang": "en-IN",
+      "category": "add",
+      "appKey": "list-flatmates.en",
+      "kind": "list",
+      "pass": true,
+      "reason": "ok",
+      "expectedDo": "add",
+      "gotDo": "add",
+      "sttMs": 140,
+      "chatMs": 285,
+      "totalMs": 425,
+      "costInr": 0.051105,
+      "attempts": 2,
+      "transcript": "Bala spent 1250 on the gas cylinder.",
+      "action": {
+        "do": "add",
+        "entries": [
+          {
+            "values": {
+              "who": "Bala",
+              "amount": 1250,
+              "item": "gas cylinder"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "f18",
+      "lang": "en-IN",
+      "category": "ask",
+      "appKey": "list-flatmates.en",
+      "kind": "list",
+      "pass": false,
+      "reason": "lookup={\"what\":\"group\",\"name\":\"Bala\"} gave value=-300, expected 300",
+      "expectedDo": "ask",
+      "gotDo": "ask",
+      "sttMs": 139,
+      "chatMs": 121,
+      "totalMs": 260,
+      "costInr": 0.035675,
+      "attempts": 1,
+      "transcript": "What is Bala's share? How much does Bala owe?",
+      "action": {
+        "do": "ask",
+        "lookup": {
+          "what": "group",
+          "name": "Bala"
+        }
+      }
+    },
+    {
+      "id": "f19",
+      "lang": "en-IN",
+      "category": "undo",
+      "appKey": "list-flatmates.en",
+      "kind": "list",
+      "pass": true,
+      "reason": "ok",
+      "expectedDo": "undo",
+      "gotDo": "undo",
+      "sttMs": 96,
+      "chatMs": 215,
+      "totalMs": 311,
+      "costInr": 0.0275,
+      "attempts": 1,
+      "transcript": "Oops, remove that last one.",
+      "action": {
+        "do": "undo"
+      }
+    },
+    {
+      "id": "f20",
+      "lang": "en-IN",
+      "category": "done",
+      "appKey": "cycle-plants.en",
+      "kind": "cycle",
+      "pass": true,
+      "reason": "ok",
+      "expectedDo": "done",
+      "gotDo": "done",
+      "sttMs": 103,
+      "chatMs": 110,
+      "totalMs": 213,
+      "costInr": 0.025062,
+      "attempts": 1,
+      "transcript": "Aloe vera has been watered.",
+      "action": {
+        "do": "done",
+        "name": "Aloe vera"
+      }
+    },
+    {
+      "id": "f21",
+      "lang": "en-IN",
+      "category": "add",
+      "appKey": "formula-split.en",
+      "kind": "formula",
+      "pass": true,
+      "reason": "ok",
+      "expectedDo": "add",
+      "gotDo": "add",
+      "sttMs": 130,
+      "chatMs": 490,
+      "totalMs": 620,
+      "costInr": 0.04699,
+      "attempts": 2,
+      "transcript": "The bill came to 2340.",
+      "action": {
+        "do": "add",
+        "entries": [
+          {
+            "values": {
+              "bill": 2340
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "f22",
+      "lang": "ta-IN",
+      "category": "direction",
+      "appKey": "balance.ta",
+      "kind": "balance",
+      "pass": true,
+      "reason": "ok",
+      "expectedDo": "add",
+      "gotDo": "add",
+      "sttMs": 125,
+      "chatMs": 314,
+      "totalMs": 439,
+      "costInr": 0.029702,
+      "attempts": 1,
+      "transcript": "மணி ₹700 கடன் வாங்கினார்.",
+      "action": {
+        "do": "add",
+        "entries": [
+          {
+            "values": {
+              "customer": "மணி",
+              "amount": 700
+            },
+            "direction": "gave"
+          }
+        ]
+      }
+    },
+    {
+      "id": "f23",
+      "lang": "ta-IN",
+      "category": "direction",
+      "appKey": "balance.ta",
+      "kind": "balance",
+      "pass": true,
+      "reason": "ok",
+      "expectedDo": "add",
+      "gotDo": "add",
+      "sttMs": 134,
+      "chatMs": 341,
+      "totalMs": 475,
+      "costInr": 0.031722,
+      "attempts": 1,
+      "transcript": "மணிக்கு ₹150 கடன் கொடுத்தேன்.",
+      "action": {
+        "do": "add",
+        "entries": [
+          {
+            "values": {
+              "customer": "மணி",
+              "amount": 150,
+              "item": "கடன்"
+            },
+            "direction": "gave"
+          }
+        ]
+      }
+    },
+    {
+      "id": "f24",
+      "lang": "ta-IN",
+      "category": "ask",
+      "appKey": "balance.ta",
+      "kind": "balance",
+      "pass": true,
+      "reason": "ok",
+      "expectedDo": "ask",
+      "gotDo": "ask",
+      "sttMs": 125,
+      "chatMs": 206,
+      "totalMs": 331,
+      "costInr": 0.027447,
+      "attempts": 1,
+      "transcript": "செல்வி அம்மா எவ்வளவு தரணும்?",
+      "action": {
+        "do": "ask",
+        "lookup": {
+          "what": "person",
+          "name": "செல்வி அம்மா"
+        }
+      }
+    },
+    {
+      "id": "f25",
+      "lang": "te-IN",
+      "category": "done",
+      "appKey": "jobs.te",
+      "kind": "jobs",
+      "pass": false,
+      "reason": "expected done name=పద్మ, got పద్మ గారు",
+      "expectedDo": "done",
+      "gotDo": "done",
+      "sttMs": 107,
+      "chatMs": 182,
+      "totalMs": 289,
+      "costInr": 0.02833,
+      "attempts": 1,
+      "transcript": "పద్మ గారి పని పూర్తయింది.",
+      "action": {
+        "do": "done",
+        "name": "పద్మ గారు"
+      }
+    },
+    {
+      "id": "f26",
+      "lang": "te-IN",
+      "category": "ask",
+      "appKey": "jobs.te",
+      "kind": "jobs",
+      "pass": true,
+      "reason": "ok",
+      "expectedDo": "ask",
+      "gotDo": "ask",
+      "sttMs": 109,
+      "chatMs": 250,
+      "totalMs": 359,
+      "costInr": 0.02651,
+      "attempts": 1,
+      "transcript": "ఇంకా ఎంత డబ్బు రావాలి?",
+      "action": {
+        "do": "ask",
+        "lookup": {
+          "what": "total",
+          "ref": "రావాల్సిన బాకీ"
+        }
+      }
+    },
+    {
+      "id": "f27",
+      "lang": "kn-IN",
+      "category": "calculator",
+      "appKey": "calculator.kn",
+      "kind": "calculator",
+      "pass": true,
+      "reason": "ok",
+      "expectedDo": "add",
+      "gotDo": "add",
+      "sttMs": 102,
+      "chatMs": 200,
+      "totalMs": 302,
+      "costInr": 0.02299,
+      "attempts": 1,
+      "transcript": "3 meter ಮಲ್ಲಿಗೆ ಕೊಡಿ.",
+      "action": {
+        "do": "add",
+        "entries": [
+          {
+            "values": {},
+            "item": "mallige",
+            "times": 3
+          }
+        ]
+      }
+    },
+    {
+      "id": "f28",
+      "lang": "bn-IN",
+      "category": "direction",
+      "appKey": "balance_bn",
+      "kind": "balance",
+      "pass": true,
+      "reason": "ok",
+      "expectedDo": "add",
+      "gotDo": "add",
+      "sttMs": 112,
+      "chatMs": 290,
+      "totalMs": 402,
+      "costInr": 0.028,
+      "attempts": 1,
+      "transcript": "সুরেশ ₹300 ফেরত দিয়েছে।",
+      "action": {
+        "do": "add",
+        "entries": [
+          {
+            "values": {
+              "customer": "সুরেশ",
+              "amount": 300
+            },
+            "direction": "got"
+          }
+        ]
+      }
+    },
+    {
+      "id": "f29",
+      "lang": "bn-IN",
+      "category": "direction",
+      "appKey": "balance_bn",
+      "kind": "balance",
+      "pass": true,
+      "reason": "ok",
+      "expectedDo": "add",
+      "gotDo": "add",
+      "sttMs": 114,
+      "chatMs": 268,
+      "totalMs": 382,
+      "costInr": 0.025397,
+      "attempts": 1,
+      "transcript": "বিমলকে ₹200 ধার দিলাম।",
+      "action": {
+        "do": "add",
+        "entries": [
+          {
+            "values": {
+              "customer": "বিমল",
+              "amount": 200
+            },
+            "direction": "gave"
+          }
+        ]
+      }
+    },
+    {
+      "id": "f30",
+      "lang": "bn-IN",
+      "category": "ask",
+      "appKey": "balance_bn",
+      "kind": "balance",
+      "pass": true,
+      "reason": "ok",
+      "expectedDo": "ask",
+      "gotDo": "ask",
+      "sttMs": 86,
+      "chatMs": 189,
+      "totalMs": 275,
+      "costInr": 0.025785,
+      "attempts": 1,
+      "transcript": "রমেশ কত টাকা দেবে?",
+      "action": {
+        "do": "ask",
+        "lookup": {
+          "what": "person",
+          "name": "রমেশ"
+        }
+      }
+    }
+  ]
+}

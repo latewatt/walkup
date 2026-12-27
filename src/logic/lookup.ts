@@ -1,0 +1,596 @@
+import type { AppSpec } from "../spec";
+import type { UseLookup } from "../use-types";
+import {
+  computeAll,
+  computeCounterSummary,
+  computePersonBalances,
+  computeTotal,
+  computeTotals,
+  dueList,
+  effectiveSettings,
+  entryMoment,
+  groupRows,
+  isInPeriod,
+  turnOn,
+  withComputed,
+} from "./compute";
+import {
+  formatElapsedMinutes,
+  formatIndianNumber,
+  formatMoneyPaise,
+  fromPaise,
+  toPaise,
+} from "./format";
+import { matchKnownName } from "./names";
+import type { AppState, SpecTotal, TimerPersistedState } from "./types";
+
+export interface LookupAnswer {
+  found: boolean;
+  headline: string;
+  label: string;
+  detail?: string;
+  value: number | string | null;
+  kind:
+    | "money"
+    | "number"
+    | "count"
+    | "days"
+    | "hours"
+    | "name"
+    | "list"
+    | "missing";
+  side?: "they_owe" | "i_owe" | "settled" | "gets_back" | "owes";
+  matchedName?: string;
+  /** Non-null when `what === "due"` lists multiple items */
+  items?: string[];
+  /** Non-null when `what === "turn"` reports who is next */
+  nextName?: string | null;
+  /** Elapsed minutes when kind === "hours" */
+  elapsedMinutes?: number;
+  period?: SpecTotal["period"];
+  totalOp?: SpecTotal["op"];
+}
+
+function findMatchingTotal(
+  spec: AppSpec,
+  ref?: string,
+  period?: SpecTotal["period"],
+): SpecTotal | null {
+  if (spec.totals.length === 0) return null;
+
+  if (ref) {
+    const refLower = ref.trim().toLocaleLowerCase();
+    const byId = spec.totals.find(
+      (t) => t.id && t.id.toLocaleLowerCase() === refLower,
+    );
+    if (byId) return byId;
+    const byLabel = spec.totals.find(
+      (t) => t.label.trim().toLocaleLowerCase() === refLower,
+    );
+    if (byLabel) return byLabel;
+    const byPartial = spec.totals.find((t) =>
+      t.label.trim().toLocaleLowerCase().includes(refLower),
+    );
+    if (byPartial) return byPartial;
+    // Match by plus field id (e.g. "count" or "amount" or "kamai")
+    const byPlus = spec.totals.find((t) =>
+      t.plus.some((p) => p.toLocaleLowerCase() === refLower),
+    );
+    if (byPlus) return byPlus;
+  }
+
+  if (period) {
+    const byPeriod = spec.totals.find((t) => t.period === period);
+    if (byPeriod) return byPeriod;
+  }
+
+  return spec.totals[0] ?? null;
+}
+
+/**
+ * Answers a `{ do: "ask", lookup }` query purely from local state via `src/logic/`.
+ * No records ever leave the phone.
+ */
+export function answerLookup(
+  spec: AppSpec,
+  state: AppState & { timer?: TimerPersistedState },
+  lookup: UseLookup,
+  now: Date = new Date(),
+): LookupAnswer {
+  const eff = effectiveSettings(spec, state);
+
+  // 1. TURN
+  if (lookup.what === "turn" || (spec.kind === "turns" && lookup.what === "total")) {
+    const info = turnOn(spec, state, now);
+    if (!info.current) {
+      return {
+        found: false,
+        headline: "-",
+        label: spec.name,
+        value: null,
+        kind: "missing",
+      };
+    }
+    return {
+      found: true,
+      headline: info.current,
+      label: spec.name,
+      value: info.current,
+      kind: "name",
+      nextName: info.next,
+    };
+  }
+
+  // 2. DUE (jobs or cycle)
+  if (lookup.what === "due") {
+    const items = dueList(spec, state, now);
+    if (lookup.name) {
+      const names = items.map((i) => i.label).filter(Boolean);
+      const match = matchKnownName(lookup.name, names);
+      const target =
+        match.status !== "none"
+          ? items.find((i) => i.label === match.name)
+          : items.find((i) =>
+              i.label.toLocaleLowerCase().includes(lookup.name!.trim().toLocaleLowerCase()),
+            );
+      if (!target) {
+        return {
+          found: false,
+          headline: "-",
+          label: lookup.name,
+          value: null,
+          kind: "missing",
+        };
+      }
+      return {
+        found: true,
+        headline: target.statusText,
+        label: target.label,
+        value: target.daysUntil,
+        kind: target.daysUntil !== null ? "days" : "name",
+        matchedName: target.label,
+      };
+    }
+
+    const dueNow = items.filter((i) => i.dueNow);
+    const dueNames = dueNow.map((i) => i.label).filter(Boolean);
+    return {
+      found: true,
+      headline: formatIndianNumber(dueNow.length, { maxDecimals: 0 }),
+      label: spec.name,
+      value: dueNow.length,
+      kind: dueNames.length > 0 ? "list" : "count",
+      items: dueNames,
+      detail: dueNames.join(", "),
+    };
+  }
+
+  // 3. SINCE (time since latest entry or since total)
+  if (lookup.what === "since") {
+    const sinceTotal =
+      (lookup.ref
+        ? spec.totals.find(
+            (t) =>
+              t.op === "since" &&
+              (t.id === lookup.ref ||
+                t.label.toLocaleLowerCase() === lookup.ref!.toLocaleLowerCase()),
+          )
+        : null) ?? spec.totals.find((t) => t.op === "since");
+
+    if (sinceTotal) {
+      const computed = computeTotal(spec, sinceTotal, state.records, now, {
+        settings: eff,
+      });
+      const elapsedMinutes =
+        computed.unit === "hours" && computed.value !== null
+          ? Math.round(computed.value * 60)
+          : undefined;
+      return {
+        found: computed.value !== null,
+        headline: computed.formatted,
+        label: computed.label,
+        value: computed.value,
+        kind: computed.value === null ? "missing" : computed.unit,
+        ...(elapsedMinutes !== undefined ? { elapsedMinutes } : {}),
+        totalOp: "since",
+      };
+    }
+
+    if (state.records.length > 0) {
+      let latest = state.records[0]!;
+      for (let i = 1; i < state.records.length; i += 1) {
+        if (entryMoment(spec, state.records[i]!) > entryMoment(spec, latest)) {
+          latest = state.records[i]!;
+        }
+      }
+      const mins = Math.max(
+        0,
+        Math.floor((now.getTime() - entryMoment(spec, latest)) / 60_000),
+      );
+      return {
+        found: true,
+        headline: formatElapsedMinutes(mins),
+        label: spec.name,
+        value: Number((mins / 60).toPrecision(6)),
+        kind: "hours",
+        elapsedMinutes: mins,
+      };
+    }
+
+    return {
+      found: false,
+      headline: "-",
+      label: spec.name,
+      value: null,
+      kind: "missing",
+    };
+  }
+
+  // 4. GROUP (grouped list totals / equal share)
+  if (lookup.what === "group" && spec.group) {
+    const rows = groupRows(spec, state, now);
+    if (rows.length === 0) {
+      return {
+        found: false,
+        headline: "-",
+        label: spec.name,
+        value: null,
+        kind: "missing",
+      };
+    }
+
+    if (lookup.name) {
+      const match = matchKnownName(
+        lookup.name,
+        rows.map((r) => r.name),
+      );
+      const row =
+        match.status !== "none"
+          ? rows.find((r) => r.name === match.name)
+          : null;
+      if (!row) {
+        return {
+          found: false,
+          headline: "-",
+          label: lookup.name,
+          value: null,
+          kind: "missing",
+        };
+      }
+
+      if (spec.group.even && row.diff !== null) {
+        const side =
+          row.diff > 0 ? "gets_back" : row.diff < 0 ? "owes" : "settled";
+        const absHeadline =
+          row.unit === "money" && row.diffPaise !== null
+            ? formatMoneyPaise(row.diffPaise, { abs: true })
+            : formatIndianNumber(Math.abs(row.diff), { maxDecimals: 3 });
+        return {
+          found: true,
+          headline: absHeadline,
+          label: row.name,
+          detail: row.formattedTotal,
+          value: row.diff,
+          kind: row.unit,
+          side,
+          matchedName: row.name,
+        };
+      }
+
+      return {
+        found: true,
+        headline: row.formattedTotal,
+        label: row.name,
+        value: row.total,
+        kind: row.unit,
+        matchedName: row.name,
+      };
+    }
+
+    // No name -> report equal share if even, else summary of rows
+    const first = rows[0]!;
+    if (spec.group.even && first.share !== null) {
+      const shareHeadline =
+        first.unit === "money" && first.sharePaise !== null
+          ? formatMoneyPaise(first.sharePaise)
+          : formatIndianNumber(first.share, { maxDecimals: 3 });
+      return {
+        found: true,
+        headline: shareHeadline,
+        label: spec.name,
+        detail: rows
+          .map((r) => `${r.name}: ${r.formattedDiff ?? r.formattedTotal}`)
+          .join(" · "),
+        value: first.share,
+        kind: first.unit,
+      };
+    }
+
+    return {
+      found: true,
+      headline: rows.map((r) => `${r.name} ${r.formattedTotal}`).join(", "),
+      label: spec.name,
+      value: rows.length,
+      kind: "list",
+      items: rows.map((r) => `${r.name}: ${r.formattedTotal}`),
+    };
+  }
+
+  // 5. PERSON (balance / group / jobs / list with person field)
+  if (lookup.what === "person") {
+    const queryName = (lookup.name ?? lookup.ref ?? "").trim();
+
+    if (spec.kind === "balance" && spec.balance) {
+      const people = computePersonBalances(spec, state.records);
+      if (!queryName) {
+        // Fall through to total balance
+        const t = computeTotals(spec, state.records, now, eff)[0];
+        if (!t) {
+          return {
+            found: false,
+            headline: "-",
+            label: spec.name,
+            value: null,
+            kind: "missing",
+          };
+        }
+        return {
+          found: true,
+          headline: t.formatted,
+          label: t.label,
+          value: t.value,
+          kind: "money",
+        };
+      }
+
+      const match = matchKnownName(
+        queryName,
+        people.map((p) => p.name),
+      );
+      const person =
+        match.status !== "none"
+          ? people.find((p) => p.name === match.name)
+          : null;
+
+      if (!person) {
+        return {
+          found: false,
+          headline: formatMoneyPaise(0),
+          label: queryName,
+          value: 0,
+          kind: "money",
+          side: "settled",
+          matchedName: queryName,
+        };
+      }
+
+      const appSide = spec.balance.side ?? "they_owe";
+      const effectiveSide: "they_owe" | "i_owe" | "settled" =
+        person.paise === 0
+          ? "settled"
+          : person.paise > 0
+            ? appSide
+            : appSide === "they_owe"
+              ? "i_owe"
+              : "they_owe";
+
+      return {
+        found: true,
+        headline: formatMoneyPaise(person.paise, { abs: person.paise < 0 }),
+        label: person.name,
+        value: fromPaise(person.paise),
+        kind: "money",
+        side: effectiveSide,
+        matchedName: person.name,
+      };
+    }
+
+    if (spec.kind === "list" && spec.group) {
+      return answerLookup(spec, state, { ...lookup, what: "group" }, now);
+    }
+
+    if (spec.kind === "jobs") {
+      const personField =
+        spec.fields.find((f) => f.type === "person") ?? spec.fields[0];
+      const moneyField = spec.fields.find((f) => f.type === "money");
+      const open = state.records.filter((r) => !r.done);
+      const names = open
+        .map((r) => (personField ? String(r.values[personField.id] ?? "").trim() : ""))
+        .filter(Boolean);
+      const match = queryName ? matchKnownName(queryName, names) : null;
+      const matched =
+        match && match.status !== "none"
+          ? open.filter(
+              (r) =>
+                personField &&
+                String(r.values[personField.id] ?? "").trim() === match.name,
+            )
+          : [];
+      if (matched.length === 0) {
+        return {
+          found: false,
+          headline: "0",
+          label: queryName || spec.name,
+          value: 0,
+          kind: "count",
+          matchedName: queryName || undefined,
+        };
+      }
+      if (moneyField) {
+        let totalPaise = 0;
+        for (const r of matched) {
+          const v = Number(r.values[moneyField.id] ?? 0);
+          if (Number.isFinite(v)) totalPaise += toPaise(v);
+        }
+        return {
+          found: true,
+          headline: formatMoneyPaise(totalPaise),
+          label: match!.name,
+          value: fromPaise(totalPaise),
+          kind: "money",
+          matchedName: match!.name,
+        };
+      }
+      return {
+        found: true,
+        headline: formatIndianNumber(matched.length, { maxDecimals: 0 }),
+        label: match!.name,
+        value: matched.length,
+        kind: "count",
+        matchedName: match!.name,
+      };
+    }
+
+    // Generic list with person field
+    const personField = spec.fields.find((f) => f.type === "person");
+    if (personField && queryName) {
+      const names = Array.from(
+        new Set(
+          state.records
+            .map((r) => String(r.values[personField.id] ?? "").trim())
+            .filter(Boolean),
+        ),
+      );
+      const match = matchKnownName(queryName, names);
+      if (match.status === "none") {
+        return {
+          found: false,
+          headline: "-",
+          label: queryName,
+          value: null,
+          kind: "missing",
+        };
+      }
+      const period = lookup.period ?? "all";
+      const recs = state.records.filter(
+        (r) =>
+          String(r.values[personField.id] ?? "").trim() === match.name &&
+          isInPeriod(entryMoment(spec, r), period, now),
+      );
+      const numField =
+        spec.fields.find((f) => f.type === "money") ??
+        spec.fields.find((f) => f.type === "number");
+      if (numField) {
+        if (numField.type === "money") {
+          let sumPaise = 0;
+          for (const r of recs) {
+            const vals = withComputed(spec, r.values, eff);
+            const v = Number(vals[numField.id] ?? 0);
+            if (Number.isFinite(v)) sumPaise += toPaise(v);
+          }
+          return {
+            found: true,
+            headline: formatMoneyPaise(sumPaise),
+            label: match.name,
+            value: fromPaise(sumPaise),
+            kind: "money",
+            matchedName: match.name,
+          };
+        }
+        let sum = 0;
+        for (const r of recs) {
+          const vals = withComputed(spec, r.values, eff);
+          const v = Number(vals[numField.id] ?? 0);
+          if (Number.isFinite(v)) sum += v;
+        }
+        return {
+          found: true,
+          headline: formatIndianNumber(sum, { maxDecimals: 3 }),
+          label: match.name,
+          value: sum,
+          kind: "number",
+          matchedName: match.name,
+        };
+      }
+      return {
+        found: true,
+        headline: formatIndianNumber(recs.length, { maxDecimals: 0 }),
+        label: match.name,
+        value: recs.length,
+        kind: "count",
+        matchedName: match.name,
+      };
+    }
+  }
+
+  // 6. TOTAL (default)
+  // Counter item-specific lookup
+  if (spec.kind === "counter" && spec.counter && lookup.ref) {
+    const item = spec.counter.items.find(
+      (it) =>
+        it.id.toLocaleLowerCase() === lookup.ref!.trim().toLocaleLowerCase() ||
+        it.label.toLocaleLowerCase() === lookup.ref!.trim().toLocaleLowerCase(),
+    );
+    if (item) {
+      const summary = computeCounterSummary(spec, state.records, now);
+      const bucket = summary.byItem[item.id];
+      const count = bucket?.currentCount ?? 0;
+      return {
+        found: true,
+        headline: formatIndianNumber(count, { maxDecimals: 0 }),
+        label: item.label,
+        value: count,
+        kind: "count",
+      };
+    }
+  }
+
+  // Formula app with no totals -> return primary result
+  if (spec.kind === "formula" && spec.totals.length === 0) {
+    const facts = computeAll(spec, state, now).filter((f) => f.where === "result");
+    const first = facts[0];
+    if (first && first.value !== null) {
+      return {
+        found: true,
+        headline: first.text,
+        label: first.label,
+        value: first.value,
+        kind: first.unit === "money" ? "money" : "number",
+      };
+    }
+  }
+
+  const matchedTotal = findMatchingTotal(spec, lookup.ref, lookup.period);
+  if (matchedTotal) {
+    const effectivePeriod = lookup.period ?? matchedTotal.period;
+    const allComputed = computeTotals(spec, state.records, now, eff);
+    const earlierTotals = new Map<string, number | null>();
+    for (const c of allComputed) {
+      if (c.id) earlierTotals.set(c.id, c.value);
+    }
+
+    const totalSpec: SpecTotal =
+      effectivePeriod !== matchedTotal.period && matchedTotal.op !== "formula"
+        ? { ...matchedTotal, period: effectivePeriod }
+        : matchedTotal;
+
+    const computed = computeTotal(spec, totalSpec, state.records, now, {
+      settings: eff,
+      earlierTotals,
+    });
+
+    const elapsedMinutes =
+      computed.unit === "hours" && computed.value !== null
+        ? Math.round(computed.value * 60)
+        : undefined;
+
+    return {
+      found: computed.value !== null,
+      headline: computed.formatted,
+      label: computed.label,
+      value: computed.value,
+      kind: computed.value === null ? "missing" : computed.unit,
+      ...(elapsedMinutes !== undefined ? { elapsedMinutes } : {}),
+      period: effectivePeriod,
+      totalOp: computed.op,
+    };
+  }
+
+  return {
+    found: false,
+    headline: "-",
+    label: spec.name,
+    value: null,
+    kind: "missing",
+  };
+}

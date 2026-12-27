@@ -1,3 +1,4 @@
+import type { JSX } from "preact";
 import { useEffect, useMemo, useState } from "preact/hooks";
 import type { AppSpec } from "../../spec";
 import type { AppRecord, SettingValue, SpecSetting } from "../types";
@@ -23,6 +24,7 @@ interface CounterViewProps {
   onUndoRecord: (record: AppRecord) => void;
   onSaveSetting: (settingId: string, value: SettingValue) => Promise<boolean>;
   onEditSetting: (setting: SpecSetting) => void;
+  micSlot?: JSX.Element;
 }
 
 export function CounterView({
@@ -33,6 +35,7 @@ export function CounterView({
   onUndoRecord,
   onSaveSetting,
   onEditSetting,
+  micSlot,
 }: CounterViewProps) {
   const strings = getStrings(spec.lang);
   const counter = spec.counter!;
@@ -117,7 +120,10 @@ export function CounterView({
         onEditSetting={onEditSetting}
       />
 
-      <main class="wu-counter-stage">
+      <main
+        class="wu-counter-stage"
+        style={micSlot ? { paddingBottom: "102px" } : undefined}
+      >
         <div class={gridClass}>
           {items.map((item) => {
             const itemTotals = summary.byItem[item.id];
@@ -171,6 +177,12 @@ export function CounterView({
           </button>
         )}
       </main>
+
+      {micSlot && (
+        <div class="wu-dock">
+          <div class="wu-dock-row">{micSlot}</div>
+        </div>
+      )}
     </>
   );
 }
