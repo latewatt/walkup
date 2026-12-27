@@ -1,12 +1,10 @@
-import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
 import { Hono } from "hono";
+import { loadWalkupEnv } from "./sarvam.js";
 
-if (existsSync(".env")) {
-  process.loadEnvFile(".env");
-}
+loadWalkupEnv();
 
 export const app = new Hono();
 
