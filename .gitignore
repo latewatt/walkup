@@ -1,0 +1,14 @@
+node_modules/
+dist/
+.env
+.env.*
+!.env.example
+notes/
+.data/
+.cache/
+eval/audio/
+eval/replies/
+*.log
+.DS_Store
+.vercel/
+.worktrees/
