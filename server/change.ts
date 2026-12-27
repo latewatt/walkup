@@ -109,9 +109,11 @@ MANDATORY PRESERVATION RULES:
    - If changing a calculator rate price or counter item price, update ONLY that rate/item's "price" (keeping its "id", "label", and "unit"/"step").
 6. REMOVING A FIELD / ITEM:
    - Remove ONLY the requested field/item/setting. Also remove any dangling references to it in totals, goal, or group so the updated app stays valid.
-7. IMPOSSIBLE REQUESTS:
+7. TOTAL LABELS MUST MATCH THEIR RECORDS AND PERIOD:
+   - Whenever you change a total's "period" (e.g. today -> week/month/all) or "where" filter (which records it covers), you MUST update that total's "label" in OLD_APP.lang so the label honestly states the new period and filter. Never leave a label saying "Today" on a monthly or all-time total, or an unfiltered label on a filtered total!
+8. IMPOSSIBLE REQUESTS:
    - If the change asks for something Walkup cannot do (sending WhatsApp/SMS, live bank/UPI sync, live external prices, background alarms when closed, GPS, login/accounts), return outcome "cannot" with app: null, question: null, a kind plain "notice" in OLD_APP.lang, and a short "offer" in OLD_APP.lang.
-8. ALWAYS set "question": null when outcome is "app".`;
+9. ALWAYS set "question": null when outcome is "app".`;
 
 export const CHANGE_SYSTEM_PROMPT = `${SYSTEM_PROMPT}\n\n${CHANGE_ADDENDUM}`;
 
@@ -120,6 +122,13 @@ const EXPLICIT_LANG_SWITCH_RE =
 
 const RENAME_INTENT_RE =
   /\b(rename|call it|instead of|change name|change label|replace label)\b|की जगह|नाम बदल|பெயர்|பதிலாக|పేరు|బదులుగా|ಹೆಸರು|ಬದಲು|নাম|বদলে|नाव|ऐवजी|નામ|બદલે/i;
+
+const PERIOD_TODAY_RE =
+  /\b(today|today's|daily)\b|आज|इंदु|ಇಂದು|ಇಂದಿನ|இன்று|இன்றைய|ఈరోజు|আজ|আজকের|आजच|આજ|ഇന്ന്|ਅੱਜ|ଆଜି/i;
+const PERIOD_WEEK_RE =
+  /\b(week|weekly|this week)\b|हफ्त|सप्ताह|ವಾರ|வாரம்|வார|వారం|সপ্তাহ|आठवड|અઠવાડ|ആഴ്ച|ਹਫ਼ਤ|ସପ୍ତାହ/i;
+const PERIOD_MONTH_RE =
+  /\b(month|monthly|this month)\b|महीन|माह|ತಿಂಗಳ|மாத|நெல|నెల|মাস|महिन|મહિન|മാസം|ਮਹੀਨ|ମାସ/i;
 
 function normalizeMime(raw: string): string {
   return raw.split(";")[0]?.trim().toLowerCase() ?? "";
@@ -229,6 +238,68 @@ export function findChangeCheckErrors(
       `app.lang: changed from "${oldSpec.lang}" to "${newSpec.lang}", but the user did not ask to change the app language; keep lang "${oldSpec.lang}" and write labels in that language.`,
     );
   }
+
+  // Ensure every total's label still honestly matches its period and record filter
+  const matchedOldTotals = new Set<number>();
+  newSpec.totals.forEach((nt, idx) => {
+    // 1) Check period word contradictions on any total
+    if (nt.period !== "today" && PERIOD_TODAY_RE.test(nt.label)) {
+      errors.push(
+        `app.totals[${idx}].label ("${nt.label}"): says today/daily, but period is "${nt.period}"; update the label to match period "${nt.period}".`,
+      );
+    } else if (nt.period !== "week" && PERIOD_WEEK_RE.test(nt.label)) {
+      errors.push(
+        `app.totals[${idx}].label ("${nt.label}"): says weekly/week, but period is "${nt.period}"; update the label to match period "${nt.period}".`,
+      );
+    } else if (nt.period !== "month" && PERIOD_MONTH_RE.test(nt.label)) {
+      errors.push(
+        `app.totals[${idx}].label ("${nt.label}"): says monthly/month, but period is "${nt.period}"; update the label to match period "${nt.period}".`,
+      );
+    }
+
+    // 2) Match against old total to catch stale label when period or where-filter changed
+    let oldIdx = -1;
+    if (nt.id) {
+      oldIdx = oldSpec.totals.findIndex(
+        (ot, i) => !matchedOldTotals.has(i) && ot.id === nt.id,
+      );
+    }
+    if (oldIdx < 0) {
+      oldIdx = oldSpec.totals.findIndex(
+        (ot, i) =>
+          !matchedOldTotals.has(i) &&
+          ot.op === nt.op &&
+          JSON.stringify(ot.plus) === JSON.stringify(nt.plus) &&
+          JSON.stringify(ot.minus) === JSON.stringify(nt.minus) &&
+          (ot.field ?? null) === (nt.field ?? null) &&
+          (ot.formula ?? null) === (nt.formula ?? null),
+      );
+    }
+    if (oldIdx < 0 && idx < oldSpec.totals.length && !matchedOldTotals.has(idx)) {
+      const samePos = oldSpec.totals[idx]!;
+      if (samePos.op === nt.op) oldIdx = idx;
+    }
+
+    if (oldIdx >= 0) {
+      matchedOldTotals.add(oldIdx);
+      const ot = oldSpec.totals[oldIdx]!;
+      const sameLabel = ot.label.trim() === nt.label.trim();
+      const periodChanged = ot.period !== nt.period;
+      const whereChanged =
+        JSON.stringify(ot.where ?? null) !== JSON.stringify(nt.where ?? null);
+
+      if (sameLabel && periodChanged) {
+        errors.push(
+          `app.totals[${idx}].label ("${nt.label}"): period changed from "${ot.period}" to "${nt.period}", so the old label no longer matches; update the label in ${oldSpec.lang} to reflect "${nt.period}".`,
+        );
+      }
+      if (sameLabel && whereChanged) {
+        errors.push(
+          `app.totals[${idx}].label ("${nt.label}"): "where" filter changed so this total now covers different records; update the label in ${oldSpec.lang} to describe those records accurately.`,
+        );
+      }
+    }
+  });
 
   // Catch accidental id churn on pure renames so saved records never detach
   if (RENAME_INTENT_RE.test(requestText)) {

@@ -258,10 +258,8 @@ export async function clearAppRecords(appId: string): Promise<void> {
         tx.oncomplete = () => resolve();
         tx.onerror = () => reject(tx.error);
       });
-      notifyTabs(appId);
-      return;
     } catch {
-      // Fall through
+      // Fall through to clear localStorage as well
     }
   }
 
@@ -450,6 +448,11 @@ export async function replaceMeta(appId: string, meta: AppMeta): Promise<AppMeta
         tx.onerror = () => reject(tx.error ?? new Error("IndexedDB write error"));
         tx.onabort = () => reject(tx.error ?? new Error("IndexedDB write aborted"));
       });
+      try {
+        localStorage.removeItem(`${LS_META_PREFIX}${appId}`);
+      } catch {
+        // Ignore
+      }
       notifyTabs(appId);
       return meta;
     } catch (err) {

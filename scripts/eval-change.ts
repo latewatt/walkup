@@ -477,8 +477,13 @@ function scoreChangeResult(
 async function main() {
   loadWalkupEnv();
   const rootDir = process.cwd();
+  const setIdx = process.argv.indexOf("--set");
+  const setFile =
+    setIdx >= 0 && process.argv[setIdx + 1]
+      ? process.argv[setIdx + 1]!
+      : "change.json";
   const allCases = JSON.parse(
-    readFileSync(join(rootDir, "eval", "change.json"), "utf8"),
+    readFileSync(join(rootDir, "eval", setFile), "utf8"),
   ) as ChangeEvalCase[];
   const idsIdx = process.argv.indexOf("--ids");
   const filterIds =

@@ -1,220 +1,25 @@
 {
-  "total": 20,
-  "passed": 19,
-  "voiceTotal": 5,
-  "voicePassed": 5,
-  "chatCalls": 40,
+  "total": 1,
+  "passed": 0,
+  "voiceTotal": 0,
+  "voicePassed": 0,
+  "chatCalls": 22,
   "costInr": {
-    "tts": 0.262,
-    "stt": 0.1634,
-    "chat": 1.6295,
-    "total": 2.0549
+    "tts": 0,
+    "stt": 0,
+    "chat": 0.5115,
+    "total": 0.5115
   },
   "results": [
-    {
-      "id": "c01",
-      "lang": "hi-IN",
-      "category": "add",
-      "voice": true,
-      "pass": true,
-      "useDo": "change",
-      "heard": "toll का भी एक खाना जोड़ो।",
-      "reason": "ok",
-      "costInr": 0.1254
-    },
-    {
-      "id": "c02",
-      "lang": "en-IN",
-      "category": "change_number",
-      "voice": true,
-      "pass": true,
-      "useDo": "change",
-      "heard": "Make the target fifty thousand.",
-      "reason": "ok",
-      "costInr": 0.1236
-    },
-    {
-      "id": "c03",
-      "lang": "hi-IN",
-      "category": "rename",
-      "voice": true,
-      "pass": true,
-      "useDo": "change",
-      "heard": "चाय की जगह अदरक चाय नाम रखो।",
-      "reason": "ok",
-      "costInr": 0.1202
-    },
-    {
-      "id": "c04",
-      "lang": "ta-IN",
-      "category": "loss_remove",
-      "voice": true,
-      "pass": true,
-      "useDo": "change",
-      "heard": "Phone number பெட்டியை நீக்கு.",
-      "reason": "ok",
-      "costInr": 0.1224
-    },
-    {
-      "id": "c05",
-      "lang": "en-IN",
-      "category": "add_turn_person",
-      "voice": true,
-      "pass": true,
-      "useDo": "change",
-      "heard": "Add Priya to the kitchen rotation.",
-      "reason": "ok",
-      "costInr": 0.1179
-    },
-    {
-      "id": "c06",
-      "lang": "hi-IN",
-      "category": "change_price",
-      "voice": false,
-      "pass": true,
-      "useDo": "change",
-      "reason": "ok",
-      "costInr": 0.0931
-    },
-    {
-      "id": "c07",
-      "lang": "kn-IN",
-      "category": "change_price",
-      "voice": false,
-      "pass": true,
-      "useDo": "change",
-      "reason": "ok",
-      "costInr": 0.0921
-    },
-    {
-      "id": "c08",
-      "lang": "kn-IN",
-      "category": "add",
-      "voice": false,
-      "pass": false,
-      "useDo": "add",
-      "reason": "routing mismatch: expected do=change, got do=add",
-      "costInr": 0.0164
-    },
-    {
-      "id": "c09",
-      "lang": "te-IN",
-      "category": "add",
-      "voice": false,
-      "pass": true,
-      "useDo": "change",
-      "reason": "ok",
-      "costInr": 0.096
-    },
-    {
-      "id": "c10",
-      "lang": "te-IN",
-      "category": "remove",
-      "voice": false,
-      "pass": true,
-      "useDo": "change",
-      "reason": "ok",
-      "costInr": 0.0934
-    },
-    {
-      "id": "c11",
-      "lang": "bn-IN",
-      "category": "add",
-      "voice": false,
-      "pass": true,
-      "useDo": "change",
-      "reason": "ok",
-      "costInr": 0.0874
-    },
-    {
-      "id": "c12",
-      "lang": "bn-IN",
-      "category": "rename",
-      "voice": false,
-      "pass": true,
-      "useDo": "change",
-      "reason": "ok",
-      "costInr": 0.0862
-    },
-    {
-      "id": "c13",
-      "lang": "en-IN",
-      "category": "change_number",
-      "voice": false,
-      "pass": true,
-      "useDo": "change",
-      "reason": "ok",
-      "costInr": 0.0859
-    },
-    {
-      "id": "c14",
-      "lang": "en-IN",
-      "category": "change_price",
-      "voice": false,
-      "pass": true,
-      "useDo": "change",
-      "reason": "ok",
-      "costInr": 0.0935
-    },
     {
       "id": "c15",
       "lang": "en-IN",
       "category": "add",
       "voice": false,
-      "pass": true,
+      "pass": false,
       "useDo": "change",
-      "reason": "ok",
-      "costInr": 0.0906
-    },
-    {
-      "id": "c16",
-      "lang": "en-IN",
-      "category": "add",
-      "voice": false,
-      "pass": true,
-      "useDo": "change",
-      "reason": "ok",
-      "costInr": 0.087
-    },
-    {
-      "id": "c17",
-      "lang": "hi-IN",
-      "category": "add",
-      "voice": false,
-      "pass": true,
-      "useDo": "change",
-      "reason": "ok",
-      "costInr": 0.0886
-    },
-    {
-      "id": "c18",
-      "lang": "ta-IN",
-      "category": "rename",
-      "voice": false,
-      "pass": true,
-      "useDo": "change",
-      "reason": "ok",
-      "costInr": 0.0908
-    },
-    {
-      "id": "c19",
-      "lang": "hi-IN",
-      "category": "really_record",
-      "voice": false,
-      "pass": true,
-      "useDo": "add",
-      "reason": "ok (correctly routed as record)",
-      "costInr": 0.0334
-    },
-    {
-      "id": "c20",
-      "lang": "en-IN",
-      "category": "really_record",
-      "voice": false,
-      "pass": true,
-      "useDo": "add",
-      "reason": "ok (correctly routed as record)",
-      "costInr": 0.0327
+      "reason": "unrelated changes: removed=0, renamed=1",
+      "costInr": 0.1746
     }
   ]
 }

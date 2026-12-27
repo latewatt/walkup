@@ -13,7 +13,14 @@ export const CHAT_OUTPUT_INR_PER_1M = 25.0;
 export function loadWalkupEnv(): void {
   const envPath = process.env.WALKUP_ENV || ".env";
   if (existsSync(envPath)) {
-    process.loadEnvFile(envPath);
+    try {
+      process.loadEnvFile(envPath);
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException)?.code;
+      if (code !== "ENOENT" && code !== "EACCES" && code !== "EPERM") {
+        throw err;
+      }
+    }
   }
 }
 

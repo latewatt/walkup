@@ -199,7 +199,8 @@ export function useAppChange({
         removeAppAlias(snap.oldId);
       }
 
-      // Restore old records & meta exactly, and remove temporary migrated copy on newId
+      // Restore old spec cache, records & meta exactly, and remove temporary migrated copy on newId
+      saveCachedSpec(snap.oldId, snap.oldSpec);
       await replaceAppData(snap.oldId, snap.oldRecords, snap.oldMeta);
       if (snap.newId !== snap.oldId) {
         await deleteAppData(snap.newId);
@@ -263,6 +264,7 @@ export function useAppChange({
           pruneHidden: false,
           ratePrices: oldMeta.ratePrices,
           turn: oldMeta.turn,
+          now: new Date(),
         },
       );
 

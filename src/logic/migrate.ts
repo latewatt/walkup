@@ -1,5 +1,6 @@
 import type { AppSpec } from "../spec";
-import { effectiveSettings, withComputed } from "./compute";
+import { effectiveSettings, turnOn, withComputed } from "./compute";
+import { localDateKey } from "./format";
 import type {
   AppRecord,
   FieldValue,
@@ -71,6 +72,8 @@ export interface ApplyChangeOptions {
   ratePrices?: Record<string, number>;
   /** Persisted turn state from AppMeta. */
   turn?: TurnState;
+  /** Reference date for preserving today's turn on turns apps (defaults to now). */
+  now?: Date;
 }
 
 export interface ApplyChangeResult {
@@ -782,24 +785,81 @@ export function applyChange(
     }
   }
 
-  // 3. Migrate turn state if kind remains turns
+  // 3. Migrate turn state if kind remains turns:
+  // Work out whose turn it is today under oldSpec, keep that same person in newSpec,
+  // or if that very person was removed, pass the turn to the next surviving person.
   let nextTurn: TurnState | undefined;
-  if (newSpec.kind === "turns" && newSpec.turns && options.turn) {
-    const eff = effectiveSettings(newSpec, { settings: nextSettings });
-    const people = eff[newSpec.turns.people];
-    const len = Array.isArray(people) ? people.length : 0;
-    const clampedIndex =
-      len > 0 ? ((options.turn.index % len) + len) % len : 0;
-    nextTurn = {
-      startDay: options.turn.startDay,
-      index: clampedIndex,
-    };
+  if (newSpec.kind === "turns" && newSpec.turns) {
+    const now = options.now ?? new Date();
+    const newEff = effectiveSettings(newSpec, { settings: nextSettings });
+    const rawNewPeople = newEff[newSpec.turns.people];
+    const newPeople = Array.isArray(rawNewPeople)
+      ? rawNewPeople.map((p) => p.trim()).filter((p) => p.length > 0)
+      : [];
+
+    if (oldSpec.kind === "turns" && oldSpec.turns && newPeople.length > 0) {
+      const oldInfo = turnOn(
+        oldSpec,
+        { records: [], settings, turn: options.turn },
+        now,
+      );
+      const newIndexByLower = new Map<string, number>();
+      newPeople.forEach((name, idx) => {
+        const key = name.toLocaleLowerCase();
+        if (!newIndexByLower.has(key)) newIndexByLower.set(key, idx);
+      });
+
+      let targetIdx = 0;
+      if (oldInfo.current && oldInfo.index !== null && oldInfo.people.length > 0) {
+        const direct = newIndexByLower.get(oldInfo.current.toLocaleLowerCase());
+        if (direct !== undefined) {
+          targetIdx = direct;
+        } else {
+          // Today's person was removed: pass to the next surviving person in old rotation order
+          const oldLen = oldInfo.people.length;
+          for (let step = 1; step < oldLen; step += 1) {
+            const candidate = oldInfo.people[(oldInfo.index + step) % oldLen]!;
+            const found = newIndexByLower.get(candidate.toLocaleLowerCase());
+            if (found !== undefined) {
+              targetIdx = found;
+              break;
+            }
+          }
+        }
+      }
+
+      nextTurn = {
+        startDay: localDateKey(now),
+        index: targetIdx,
+      };
+    } else if (options.turn) {
+      const len = newPeople.length;
+      nextTurn = {
+        startDay: options.turn.startDay,
+        index: len > 0 ? ((options.turn.index % len) + len) % len : 0,
+      };
+    }
   }
 
-  // 4. Migrate records
+  // 4. Migrate records:
+  // Never rewrite already-saved computed amounts when a setting or price changes.
+  // Recompute ONLY a computed field that is new or whose own formula (or type) changed.
   const oldFields = new Map(oldSpec.fields.map((f) => [f.id, f]));
   const newFields = new Map(newSpec.fields.map((f) => [f.id, f]));
   const nextEffSettings = effectiveSettings(newSpec, { settings: nextSettings });
+
+  const recomputeFieldIds = new Set<string>();
+  for (const newF of newSpec.fields) {
+    if (newF.formula === undefined) continue;
+    const oldF = oldFields.get(newF.id);
+    if (
+      !oldF ||
+      oldF.formula !== newF.formula ||
+      oldF.type !== newF.type
+    ) {
+      recomputeFieldIds.add(newF.id);
+    }
+  }
 
   const builtinIds = new Set<string>(
     newSpec.kind === "calculator"
@@ -817,11 +877,17 @@ export function applyChange(
       const oldF = oldFields.get(key);
 
       if (newF) {
-        // Keep live values only when compatible type and not newly computed
-        const compatible =
-          (!oldF || oldF.type === newF.type) && newF.formula === undefined;
-        if (compatible) {
-          nextValues[key] = val;
+        if (newF.formula !== undefined) {
+          // Keep saved value for unchanged computed field so price/setting changes never rewrite history
+          if (!recomputeFieldIds.has(key)) {
+            nextValues[key] = val;
+          }
+        } else {
+          // Typed field: keep live value only when type is compatible
+          const compatible = !oldF || oldF.type === newF.type;
+          if (compatible) {
+            nextValues[key] = val;
+          }
         }
       } else if (builtinIds.has(key)) {
         nextValues[key] = val;
@@ -831,19 +897,24 @@ export function applyChange(
       }
     }
 
-    const withRecomputed = withComputed(newSpec, nextValues, nextEffSettings);
+    let finalValues: Record<string, FieldValue> = nextValues;
+    if (recomputeFieldIds.size > 0) {
+      const evaluated = withComputed(newSpec, nextValues, nextEffSettings, {
+        keepSaved: true,
+      });
+      finalValues = { ...nextValues };
+      for (const id of recomputeFieldIds) {
+        const computedVal = evaluated[id];
+        if (computedVal !== null && computedVal !== undefined) {
+          finalValues[id] = computedVal;
+        }
+      }
+    }
 
+    // Spread ...rec to preserve every unknown record field (such as sample: true)
     return {
-      id: rec.id,
-      created: rec.created,
-      ...(rec.updated !== undefined ? { updated: rec.updated } : {}),
-      values: withRecomputed,
-      ...(rec.direction !== undefined ? { direction: rec.direction } : {}),
-      ...(rec.done !== undefined ? { done: rec.done } : {}),
-      ...(rec.doneAt !== undefined ? { doneAt: rec.doneAt } : {}),
-      ...(rec.counterItemId !== undefined
-        ? { counterItemId: rec.counterItemId }
-        : {}),
+      ...rec,
+      values: finalValues,
       ...(rec.billItems !== undefined
         ? { billItems: rec.billItems.map((item) => ({ ...item })) }
         : {}),

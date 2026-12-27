@@ -151,7 +151,7 @@ export function JobsView({
   };
 
   const renderJobCard = (rec: AppRecord, isDone: boolean) => {
-    const liveVals = withComputed(spec, rec.values, effSettings);
+    const liveVals = withComputed(spec, rec.values, effSettings, { keepSaved: true });
     const dueStr = String(liveVals[jobsBlock.due] ?? "").trim();
     const headlineVal = headlineField
       ? String(liveVals[headlineField.id] ?? "").trim()

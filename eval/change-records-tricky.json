@@ -1,0 +1,110 @@
+[
+  {
+    "id": "r01",
+    "lang": "en-IN",
+    "category": "record_sounds_like_change",
+    "appKey": "list-savings.en",
+    "voice": false,
+    "text": "Add 300 to savings",
+    "expected": { "useDo": "add" }
+  },
+  {
+    "id": "r02",
+    "lang": "hi-IN",
+    "category": "record_sounds_like_change",
+    "appKey": "list.hi",
+    "voice": false,
+    "text": "डीज़ल 250 जोड़ो",
+    "expected": { "useDo": "add" }
+  },
+  {
+    "id": "r03",
+    "lang": "en-IN",
+    "category": "record_sounds_like_change",
+    "appKey": "jobs.te",
+    "voice": false,
+    "text": "Add a new order for Priya, blouse 400 due tomorrow",
+    "expected": { "useDo": "add" }
+  },
+  {
+    "id": "r04",
+    "lang": "hi-IN",
+    "category": "record_sounds_like_change",
+    "appKey": "counter.hi",
+    "voice": false,
+    "text": "दो चाय और जोड़ो",
+    "expected": { "useDo": "add" }
+  },
+  {
+    "id": "r05",
+    "lang": "hi-IN",
+    "category": "record_sounds_like_change",
+    "appKey": "calculator-ironing.hi",
+    "voice": false,
+    "text": "दो शर्ट और एक पैंट जोड़ो",
+    "expected": { "useDo": "add" }
+  },
+  {
+    "id": "r06",
+    "lang": "en-IN",
+    "category": "record_sounds_like_change",
+    "appKey": "list-milk.en",
+    "voice": false,
+    "text": "Add 12 litres milk",
+    "expected": { "useDo": "add" }
+  },
+  {
+    "id": "r07",
+    "lang": "en-IN",
+    "category": "record_sounds_like_change",
+    "appKey": "cycle-plants.en",
+    "voice": false,
+    "text": "Add jasmine every 3 days",
+    "expected": { "useDo": "add" }
+  },
+  {
+    "id": "r08",
+    "lang": "en-IN",
+    "category": "record_sounds_like_change",
+    "appKey": "formula-split.en",
+    "voice": false,
+    "text": "Put 1500 for the bill",
+    "expected": { "useDo": "add" }
+  },
+  {
+    "id": "r09",
+    "lang": "ta-IN",
+    "category": "record_sounds_like_change",
+    "appKey": "balance.ta",
+    "voice": false,
+    "text": "மணி 300 ரூபாய் கடன் சேர்",
+    "expected": { "useDo": "add" }
+  },
+  {
+    "id": "r10",
+    "lang": "kn-IN",
+    "category": "record_sounds_like_change",
+    "appKey": "calculator.kn",
+    "voice": false,
+    "text": "ಮೂರು ಮೀಟರ್ ಗುಲಾಬಿ ಸೇರಿಸು",
+    "expected": { "useDo": "add" }
+  },
+  {
+    "id": "r11",
+    "lang": "te-IN",
+    "category": "record_sounds_like_change",
+    "appKey": "jobs.te",
+    "voice": false,
+    "text": "పద్మకు కొత్త ఆర్డర్ జాకెట్ 500 బాకీ చేర్చు",
+    "expected": { "useDo": "add" }
+  },
+  {
+    "id": "r12",
+    "lang": "bn-IN",
+    "category": "record_sounds_like_change",
+    "appKey": "list_bn",
+    "voice": false,
+    "text": "নতুন খরচ 400 টাকা যোগ করো",
+    "expected": { "useDo": "add" }
+  }
+]
