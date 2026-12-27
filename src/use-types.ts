@@ -35,6 +35,7 @@ export type UseAction =
   | { do: "undo" }
   | { do: "yes" }
   | { do: "no" }
+  | { do: "change" }
   | {
       do: "fix";
       values: Record<string, string | number | boolean>;

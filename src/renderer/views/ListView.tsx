@@ -43,7 +43,7 @@ interface ListViewProps {
 
 const PAGE_SIZE = 60;
 
-function isFieldFilled(field: SpecField, val: FieldValue): boolean {
+export function isFieldFilled(field: SpecField, val: FieldValue): boolean {
   if (val === null || val === undefined) return false;
   if (field.type === "yesno") return typeof val === "boolean";
   if (typeof val === "number") return Number.isFinite(val);
@@ -266,7 +266,7 @@ export function ListView({
                 <h2 class="wu-section-heading">{group.heading}</h2>
                 <div class="wu-list">
                   {group.items.map((rec) => {
-                    const liveVals = withComputed(spec, rec.values, effSettings);
+                    const liveVals = withComputed(spec, rec.values, effSettings, { keepSaved: true });
                     const filledFields = spec.fields.filter((f) =>
                       isFieldFilled(f, liveVals[f.id]),
                     );

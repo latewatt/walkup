@@ -75,6 +75,19 @@ const VALID_LOOKUP_WHATS = new Set<LookupWhat>([
 
 const VALID_PERIODS = new Set(["today", "week", "month", "all"]);
 const HHMM_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+const CURRENCY_WORD_RE =
+  /₹|\b(rs\.?|inr|rupee|rupees|price|rate)\b|रुपय|रुपए|रुपये|दाम|रेट|ರೂಪಾಯಿ|ದರ|ரூபாய்|விலை|రూపాయ|ధర|টাকা|দাম|रुपया|दर|રૂપિયા|ભાવ|രൂപ|വില|ਰੁਪਏ|ਰੇਟ|ଟଙ୍କା|ଦାମ/i;
+
+function isItemMentionedInTranscript(
+  item: { id: string; label: string },
+  transcript: string,
+): boolean {
+  const byLabel = findTranscriptNameToken(item.label, transcript);
+  if (byLabel.exactInTranscript || byLabel.closestToken !== null) return true;
+  const byId = findTranscriptNameToken(item.id.replace(/_/g, " "), transcript);
+  if (byId.exactInTranscript || byId.closestToken !== null) return true;
+  return false;
+}
 
 function normalizeMime(raw: string): string {
   return raw.split(";")[0]?.trim().toLowerCase() ?? "";
@@ -453,6 +466,7 @@ export function validateUseAction(
   if (doKind === "undo") return { ok: true, action: { do: "undo" } };
   if (doKind === "yes") return { ok: true, action: { do: "yes" } };
   if (doKind === "no") return { ok: true, action: { do: "no" } };
+  if (doKind === "change") return { ok: true, action: { do: "change" } };
   if (doKind === "unclear") return { ok: true, action: { do: "unclear" } };
 
   const allNames = collectAllKnownNames(spec, knownNames);
@@ -851,7 +865,17 @@ export function validateUseAction(
           return {
             ok: false,
             code: "validation",
-            error: `unknown counter item "${itemId}" (valid: ${spec.counter.items.map((i) => i.id).join(", ")})`,
+            error: `unknown counter item "${itemId}" (valid: ${spec.counter.items.map((i) => i.id).join(", ")}). If the user is asking to add a NEW item to the app itself, return {"do":"change"}.`,
+          };
+        }
+        if (
+          !isItemMentionedInTranscript(matchedItem, transcript) &&
+          (spec.counter.items.length > 1 || CURRENCY_WORD_RE.test(transcript))
+        ) {
+          return {
+            ok: false,
+            code: "validation",
+            error: `counter item "${matchedItem.label}" ("${matchedItem.id}") was not spoken in the transcript. Do NOT map an unknown item to a different existing counter item. If the user is adding a NEW item to the app (especially with a price), return {"do":"change"}; otherwise return {"do":"unclear"}.`,
           };
         }
         itemId = matchedItem.id;
@@ -887,7 +911,17 @@ export function validateUseAction(
           return {
             ok: false,
             code: "validation",
-            error: `calculator add requires item from: ${spec.calculator.rates.map((r) => r.id).join(", ")}`,
+            error: `calculator add requires item from: ${spec.calculator.rates.map((r) => r.id).join(", ")}. If the user is asking to add a NEW rate/item to the app itself, return {"do":"change"}.`,
+          };
+        }
+        if (
+          spec.calculator.rates.length > 1 &&
+          !isItemMentionedInTranscript(matchedRate, transcript)
+        ) {
+          return {
+            ok: false,
+            code: "validation",
+            error: `calculator rate "${matchedRate.label}" ("${matchedRate.id}") was not spoken in the transcript. Do NOT map an unknown item to a different existing rate. If the user is adding a NEW rate/item to the app (especially with a rupee price per unit), return {"do":"change"}; otherwise return {"do":"unclear"}.`,
           };
         }
         const times =

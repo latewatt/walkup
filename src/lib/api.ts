@@ -418,3 +418,80 @@ export async function useAppWithAudio(opts: {
     return { ok: false, code: "NETWORK_ERROR" };
   }
 }
+
+export type ChangeResult =
+  | {
+      ok: true;
+      outcome: "app";
+      id: string;
+      url: string;
+      spec: AppSpec;
+      notice: string | null;
+      publicOrigin: string | null;
+    }
+  | {
+      ok: true;
+      outcome: "cannot" | "refuse" | "unclear";
+      notice: string | null;
+      offer?: string;
+    }
+  | {
+      ok: false;
+      code: string;
+      status?: number;
+    };
+
+export async function changeApp(
+  appId: string,
+  text: string,
+): Promise<ChangeResult> {
+  try {
+    const res = await fetch("/api/change", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ appId, text }),
+    });
+    if (!res.ok) {
+      let code = "SERVER_ERROR";
+      try {
+        const j = (await res.json()) as { code?: string };
+        if (typeof j.code === "string") code = j.code;
+      } catch {
+        // Ignore non-JSON body
+      }
+      return { ok: false, code, status: res.status };
+    }
+    const data = (await res.json()) as Record<string, unknown>;
+    if (data.outcome === "app") {
+      const parsed = parseSpec(data.spec);
+      if (!parsed.ok || typeof data.id !== "string") {
+        return { ok: false, code: "MODEL_FAILED" };
+      }
+      return {
+        ok: true,
+        outcome: "app",
+        id: data.id,
+        url: typeof data.url === "string" ? data.url : `/a/${data.id}`,
+        spec: parsed.value,
+        notice: typeof data.notice === "string" ? data.notice : null,
+        publicOrigin:
+          typeof data.publicOrigin === "string" ? data.publicOrigin : null,
+      };
+    }
+    if (
+      data.outcome === "cannot" ||
+      data.outcome === "refuse" ||
+      data.outcome === "unclear"
+    ) {
+      return {
+        ok: true,
+        outcome: data.outcome,
+        notice: typeof data.notice === "string" ? data.notice : null,
+        ...(typeof data.offer === "string" ? { offer: data.offer } : {}),
+      };
+    }
+    return { ok: false, code: "MODEL_FAILED" };
+  } catch {
+    return { ok: false, code: "NETWORK_ERROR" };
+  }
+}

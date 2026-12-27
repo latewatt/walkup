@@ -15,8 +15,11 @@ export function loadWalkupEnv(): void {
   if (existsSync(envPath)) {
     try {
       process.loadEnvFile(envPath);
-    } catch {
-      // Ignore unreadable or symlinked env files in restricted environments
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException)?.code;
+      if (code !== "ENOENT" && code !== "EACCES" && code !== "EPERM") {
+        throw err;
+      }
     }
   }
 }

@@ -16,6 +16,7 @@ import {
   formatComputedTotalValue,
 } from "../display";
 import { InlineMissingSetting, SettingChipsRow } from "./SettingsBar";
+import { ChangeAppHeroButton } from "./AppChangeUI";
 
 interface HeroHeaderProps {
   spec: AppSpec;
@@ -164,6 +165,7 @@ export function HeroHeader({
           <AppIcon name={spec.icon} size={24} />
         </span>
         <h1 class="wu-app-name">{spec.name}</h1>
+        <ChangeAppHeroButton lang={spec.lang} />
       </div>
 
       {customMain}

@@ -258,10 +258,8 @@ export async function clearAppRecords(appId: string): Promise<void> {
         tx.oncomplete = () => resolve();
         tx.onerror = () => reject(tx.error);
       });
-      notifyTabs(appId);
-      return;
     } catch {
-      // Fall through
+      // Fall through to clear localStorage as well
     }
   }
 
@@ -418,6 +416,83 @@ export async function shrinkPhotoFile(
   } finally {
     URL.revokeObjectURL(objectUrl);
   }
+}
+
+/**
+ * Replaces all records and metadata for `appId` (used when migrating records to a changed app or undoing).
+ */
+export async function replaceAppData(
+  appId: string,
+  records: readonly AppRecord[],
+  meta: AppMeta,
+): Promise<void> {
+  await clearAppRecords(appId);
+  for (const rec of records) {
+    await putRecord(appId, rec);
+  }
+  await replaceMeta(appId, meta);
+}
+
+/**
+ * Overwrites AppMeta for `appId` completely (unlike `saveMeta`, which merges patches).
+ */
+export async function replaceMeta(appId: string, meta: AppMeta): Promise<AppMeta> {
+  let idbError: unknown = null;
+  const db = await openDb();
+  if (db) {
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(STORE_META, "readwrite");
+        tx.objectStore(STORE_META).put({ appId, meta } satisfies StoredMetaRow);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error ?? new Error("IndexedDB write error"));
+        tx.onabort = () => reject(tx.error ?? new Error("IndexedDB write aborted"));
+      });
+      try {
+        localStorage.removeItem(`${LS_META_PREFIX}${appId}`);
+      } catch {
+        // Ignore
+      }
+      notifyTabs(appId);
+      return meta;
+    } catch (err) {
+      idbError = err;
+    }
+  }
+
+  try {
+    writeLocalStorageJsonOrThrow(`${LS_META_PREFIX}${appId}`, meta);
+  } catch (lsErr) {
+    throw new StorageWriteError("Could not save settings", lsErr ?? idbError);
+  }
+  notifyTabs(appId);
+  return meta;
+}
+
+/**
+ * Removes all records and metadata for `appId` from device storage.
+ */
+export async function deleteAppData(appId: string): Promise<void> {
+  await clearAppRecords(appId);
+  const db = await openDb();
+  if (db) {
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(STORE_META, "readwrite");
+        tx.objectStore(STORE_META).delete(appId);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+    } catch {
+      // Fall through
+    }
+  }
+  try {
+    localStorage.removeItem(`${LS_META_PREFIX}${appId}`);
+  } catch {
+    // Ignore
+  }
+  notifyTabs(appId);
 }
 
 /** Resets cached DB handle (used in tests). */

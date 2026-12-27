@@ -153,7 +153,7 @@ export function BalanceView({
           <h2 class="wu-section-heading">{strings.history}</h2>
           <div class="wu-list">
             {selectedPerson.records.map((rec) => {
-              const liveVals = withComputed(spec, rec.values, effSettings);
+              const liveVals = withComputed(spec, rec.values, effSettings, { keepSaved: true });
               const isGot = rec.direction === "got";
               const amt = Number(liveVals[balanceBlock.amount] ?? 0);
               const dateStr = formatActivityDate(rec.created);
