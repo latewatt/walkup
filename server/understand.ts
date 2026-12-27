@@ -1,4 +1,4 @@
-import { fitSentences, repairShape } from "./repairs.js";
+import { fitSentences, repairShape, saysToday } from "./repairs.js";
 import {
   computeAll,
   effectiveSettings,
@@ -351,6 +351,19 @@ function makeUniqueAsciiId(base: string, used: Set<string>): string {
   return `${root.slice(0, 18)}_sum`;
 }
 
+/** True when the boxes already work out the money, so a separate list of rates has no use. */
+function worksOutItsOwnMoney(fields: unknown): boolean {
+  return (
+    Array.isArray(fields) &&
+    fields.some((f) => {
+      const { type, formula } = (f ?? {}) as { type?: unknown; formula?: unknown };
+      return (
+        type === "money" && typeof formula === "string" && !/\b(?:amount|quantity)\b/.test(formula)
+      );
+    })
+  );
+}
+
 /**
  * Strips the model's internal `plan` object and applies unambiguous structural
  * repairs before `parseReply` (never modifying numbers, names, or labels):
@@ -399,7 +412,20 @@ export function normalizeReplyInput(raw: unknown): unknown {
   const app = reply.app;
   if (app !== null && typeof app === "object" && !Array.isArray(app)) {
     const appObj = app as Record<string, unknown>;
+    for (const key of ["question", "notice"]) {
+      if (key in appObj) {
+        if (reply[key] == null && typeof appObj[key] === "string") reply[key] = appObj[key];
+        delete appObj[key];
+      }
+    }
+    const blanks = () =>
+      Array.isArray(appObj.settings)
+        ? appObj.settings.filter((x) => (x as { value?: unknown } | null)?.value == null).length
+        : 0;
+    const asked = blanks();
     repairShape(appObj, (label) => LABEL_SHARE_RE.test(label));
+    // The question was about a blank that is gone
+    if (asked > 0 && blanks() === 0 && appObj.kind !== "balance") reply.question = null;
     const kind = typeof appObj.kind === "string" ? appObj.kind : "";
 
     cleanUserTextField(appObj, "name");
@@ -411,7 +437,7 @@ export function normalizeReplyInput(raw: unknown): unknown {
     // Repair kind "calculator" when there is no calculator block and computed fields are present
     if (
       kind === "calculator" &&
-      appObj.calculator === undefined &&
+      (appObj.calculator === undefined || worksOutItsOwnMoney(appObj.fields)) &&
       Array.isArray(appObj.fields) &&
       appObj.fields.some(
         (f) =>
@@ -1668,8 +1694,6 @@ const LABEL_TODAY_OR_OVERDUE_RE =
   /(?:\btoday(?:'s)?\b|\boverdue\b|\bdue\s+(?:now|today|by|back)\b|\bpast\s+due\b|आज|अभी\s*देय|समय\s*बीत|तारीख\s*बीत|उशीर|இன்று|இன்றைய|இப்போது|தேதி\s*கடந்த|தாமதம்|ఈరోజు|నేటి|గడువు\s*దాటి|ఆలస్యం|ಇಂದು|ಇಂದಿನ|ಇವತ್ತು|ತಡ|আজ|আজকের|এখন|সময়\s*পেরিয়ে|দেরি|આજે|આજ|મોડું|ഇന്ന്|ഇന്നത്തെ|ഇതുവരെ|സമയം\s*കഴിഞ്ഞു|വൈകി|ਅੱਜ|ਸਮਾਂ\s*ਲੰਘ|ਦੇਰੀ|ଆଜି|ସମୟ\s*ଗଡ଼ି|ଡେରି|آج|تاخیر)/iu;
 const LABEL_DUE_NOW_ELIGIBLE_RE =
   /(?:\bdue\b|\boverdue\b|\btoday(?:'s)?\b|\bnow\b|\blate\b|आज|अभी|देय|देने|तारीख\s*बीत|समय\s*बीत|उशीर|द्यायचे|இன்று|இன்றைய|இப்போது|நிலுவை|கொடுக்க\s*வேண்டிய|தர\s*வேண்டிய|மாற்ற\s*வேண்டிய|செய்ய\s*வேண்டிய|தேதி\s*கடந்த|ఈరోజు|నేటి|గడువు|బకాయి|ఇవ్వాల్సిన|చేయాల్సిన|ಇಂದು|ಇಂದಿನ|ಇವತ್ತು|ತಡ|ಕೊಡಬೇಕಾದ|ಮಾಡಬೇಕಾದ|আজ|আজকের|এখন|বকেয়া|দিতে\s*হবে|করতে\s*হবে|આજે|આજ|આપવાના|કરવાનું|ഇന്ന്|ഇന്നത്തെ|ഇതുവരെ|നൽകേണ്ട|ചെയ്യേണ്ട|കുടിശ്ശിക|ਅੱਜ|ਦੇਣੇ|ਕਰਨਾ|ଆଜି|ଦେବାର|କରିବାର|آج)/iu;
-const LABEL_TODAY_ONLY_RE =
-  /(?:\btoday(?:'s)?\b|आज(?:\s+क[ाीे])?|இன்று|இன்றைய|ఈరోజు|నేటి|ಇಂದು|ಇಂದಿನ|ಇವತ್ತು|আজ(?:কের)?|આજે|આજ(?:નો|ની|નું)?|ഇന്ന്|ഇന്നത്തെ|ਅੱਜ|ଆଜି|آج)/iu;
 const LABEL_TURN_RE =
   /(?:\bturn\b|\bturns\b|बारी|पाळी|ಸರದಿ|முறை|వంతు|পালা|વારો|ഊഴം|ਵਾਰੀ)/iu;
 
@@ -1933,7 +1957,7 @@ export function findFreeCheckErrors(
         }
       }
       if (
-        LABEL_TODAY_ONLY_RE.test(label) &&
+        saysToday(label) &&
         total.period !== "today" &&
         (op === "sum" || op === "count" || op === "average" || op === "max" || op === "min")
       ) {
@@ -2489,7 +2513,7 @@ Always put "plan" as the FIRST key of your JSON:
    - "side": "i_owe" when the user owes others (buying from suppliers on credit, borrowing). "gave" raises what I owe; "got" lowers it.
    - Write clear "gave"/"got" button labels for that direction. If it is unclear who owes whom, pick a sensible "side" and ask in "question".
 9. **Fixed per-unit rate billing** (billing per piece, per metre, per kg, per hour):
-   Use kind "calculator" ONLY when billing fixed unit rates (qty x rate). Keep fields: [] unless an extra non-item detail is needed. Built-in summable ids: "amount" (money), "quantity" (number). Never use "calculator" for variable daily earnings/expenses.
+   Use kind "calculator" ONLY when billing fixed unit rates (qty x rate). When the amount is worked out from sizes typed each time (length x width x rate, weight x days x rate), use kind "list": the sizes are number fields, the area and the cost are fields with a "formula", the rate is a setting. Keep fields: [] unless an extra non-item detail is needed. Built-in summable ids: "amount" (money), "quantity" (number). Never use "calculator" for variable daily earnings/expenses.
 10. **Tallying identical fixed taps** (identical units, laps, prayers or rounds even when there is a target, or fixed-price sales):
    Use kind "counter", fields: [], "counter": { "items": [{ "id", "label", "step", "price": number|null }], "reset": "daily"|"never" }. Put any stated per-tap price directly in "counter.items[i].price" (NOT in "settings"). Built-in summable ids: "count" (number) and "amount" (money, ONLY when >= 1 item has non-null price).
 11. **Timing, repeating intervals, or counting down to a clock time** (countdown for N minutes, repeating buzzer every N minutes/hours, countdown until 11:42 or 5:30 pm):

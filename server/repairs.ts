@@ -62,6 +62,16 @@ export function fitSentences(text: string, max: number): string | null {
   return end > 0 ? head.slice(0, end + 1).trim() : null;
 }
 
+const LABEL_TODAY_ONLY_RE =
+  /(?:\btoday(?:'s)?\b|आज(?:\s+क[ाीे])?|இன்று|இன்றைய|ఈరోజు|నేటి|ಇಂದು|ಇಂದಿನ|ಇವತ್ತು|আজ(?:কের)?|આજે|આજ(?:નો|ની|નું)?|ഇന്ന്|ഇന്നത്തെ|ਅੱਜ|ଆଜି|آج)/iu;
+// "Up to today" covers everything so far, which is the opposite of "today"
+const LABEL_UP_TO_TODAY_RE =
+  /(?:\b(?:till|until|up\s*to|as\s+of)\s+today\b|आज\s*(?:तक|पर्यंत)|आजपर्यंत|இன்று\s*வரை|ఈరోజు\s*వరకు|నేటి\s*వరకు|ಇಂದಿನವರೆಗೆ|ಇಂದಿನ\s*ವರೆಗೆ|আজ\s*পর্যন্ত|আজকে?\s*পর্যন্ত|આજ\s*સુધી|ഇന്ന്\s*വരെ|ഇന്നുവരെ|ਅੱਜ\s*ਤੱਕ|ଆଜି\s*(?:ପର୍ଯ୍ୟନ୍ତ|ଯାଏ))/iu;
+
+export function saysToday(label: string): boolean {
+  return LABEL_TODAY_ONLY_RE.test(label) && !LABEL_UP_TO_TODAY_RE.test(label);
+}
+
 export function repairShape(app: Obj, isPerPersonLabel: (label: string) => boolean): void {
   // A person asked for with every entry is a field. Settings have no "person" type.
   if (Array.isArray(app.settings) && Array.isArray(app.fields)) {
@@ -69,6 +79,13 @@ export function repairShape(app: Obj, isPerPersonLabel: (label: string) => boole
       isObj(app.balance) ? app.balance.person : null,
       isObj(app.group) ? app.group.by : null,
     ]);
+    // The money that changes hands is written each time, it is not one fixed amount
+    const amount = isObj(app.balance) ? app.balance.amount : null;
+    const fixed = objects(app.settings).find((s) => s.id === amount && s.value == null);
+    if (fixed && !objects(app.fields).some((f) => f.id === amount)) {
+      app.settings = objects(app.settings).filter((s) => s !== fixed);
+      app.fields = [...objects(app.fields), { id: fixed.id, label: fixed.label, type: "money" }];
+    }
     const moved = objects(app.settings).filter(
       (s) =>
         s.value == null && (s.type === "person" || (s.type === "text" && perEntry.has(s.id))),
@@ -80,12 +97,78 @@ export function repairShape(app: Obj, isPerPersonLabel: (label: string) => boole
       ),
     );
     if (moved.length > 0) {
-      app.settings = app.settings.filter((s) => !moved.includes(s as Obj));
+      app.settings = objects(app.settings).filter((s) => !moved.includes(s));
       app.fields = [
         ...moved.map((s) => ({ id: s.id, label: s.label, type: s.type === "text" && !perEntry.has(s.id) ? "text" : "person" })),
-        ...app.fields,
+        ...objects(app.fields),
       ];
     }
+  }
+
+  // The price of the one thing being counted was written as a setting that nothing can use
+  if (app.kind === "counter" && isObj(app.counter) && Array.isArray(app.settings)) {
+    const items = objects(app.counter.items);
+    const prices = objects(app.settings).filter(
+      (s) =>
+        s.type === "money" &&
+        typeof s.value === "number" &&
+        /(?:^|_)(?:price|rate|cost|fare)(?:_|$)/.test(String(s.id)),
+    );
+    const [item, price] = [items[0], prices[0]];
+    if (
+      items.length === 1 &&
+      prices.length === 1 &&
+      item &&
+      price &&
+      (item.price == null || item.price === price.value)
+    ) {
+      item.price = price.value;
+      app.settings = app.settings.filter((s) => s !== price);
+      if (isObj(app.goal) && app.goal.target === price.id) delete app.goal;
+    }
+  }
+
+  // A total named "today's ..." is today's. Jobs and cycles have their own rule for due dates.
+  if (app.kind !== "jobs" && app.kind !== "cycle") {
+    for (const t of objects(app.totals)) {
+      if (
+        t.period === "all" &&
+        ["sum", "count", "average", "max", "min"].includes(String(t.op)) &&
+        typeof t.label === "string" &&
+        saysToday(t.label)
+      ) {
+        t.period = "today";
+      }
+    }
+  }
+
+  // "Total minus the paid tick" means the money on rows not ticked
+  const boxes = objects(app.fields);
+  const money = boxes.filter((f) => f.type === "money");
+  for (const t of objects(app.totals)) {
+    const minus = Array.isArray(t.minus) ? t.minus : [];
+    const tick = boxes.find((f) => f.type === "yesno" && minus.length === 1 && f.id === minus[0]);
+    const plus = Array.isArray(t.plus) ? t.plus : [];
+    if (t.op === "sum" && tick && t.where == null && (plus.length > 0 || money.length === 1)) {
+      if (plus.length === 0) t.plus = [money[0]!.id];
+      delete t.minus;
+      t.where = { field: tick.id, is: false };
+    }
+  }
+
+  // A blank number nothing uses only asks the person for something we would ignore
+  if (Array.isArray(app.settings)) {
+    const { settings, ...rest } = app;
+    const used = JSON.stringify(rest);
+    app.settings = (settings as unknown[]).filter(
+      (s) =>
+        !(
+          isObj(s) &&
+          s.value == null &&
+          (s.type === "money" || s.type === "number") &&
+          !new RegExp(`(?<![A-Za-z0-9_])${String(s.id).replace(/\W/g, "")}(?![A-Za-z0-9_])`).test(used)
+        ),
+    );
   }
 
   if (isObj(app.calculator)) {

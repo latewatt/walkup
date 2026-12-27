@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fitSentences } from "../server/repairs";
+import { fitSentences, saysToday } from "../server/repairs";
 import { findFreeCheckErrors, normalizeReplyInput } from "../server/understand";
 import { parseReply } from "../src/spec";
 
@@ -21,6 +21,41 @@ const person = { id: "who", label: "Who", type: "person" };
 const sold = { id: "sold", label: "Sold", type: "money" };
 
 describe("shape repairs", () => {
+  it("gives the one thing counted its price, and keeps a target that only looks similar", () => {
+    const counter = { items: [{ id: "taps", label: "Coconut", step: 1, price: null }], reset: "never" };
+    const totals = [{ id: "earned", label: "Today's earnings", op: "sum", period: "all" }];
+    const priced = appOf({
+      kind: "counter", counter, totals, fields: [],
+      settings: [{ id: "price_per_coconut", label: "Price", type: "money", value: 50 }],
+      goal: { of: "earned", target: "price_per_coconut" },
+    });
+    expect(priced.counter?.items[0]?.price).toBe(50);
+    expect(priced.settings).toEqual([]);
+    expect(priced.goal).toBeUndefined();
+    expect(priced.totals[0]?.period).toBe("today");
+    const target = normalizeReplyInput({
+      outcome: "app",
+      app: { kind: "counter", counter, totals, settings: [{ id: "day_target", label: "Target", type: "money", value: 5000 }] },
+    }) as { app: { counter: { items: Array<{ price: unknown }> } } };
+    expect(target.app.counter.items[0]?.price).toBeNull();
+  });
+
+  it("reads money minus a paid tick as the unpaid rows, and drops a blank price nothing uses", () => {
+    const app = appOf({
+      kind: "list",
+      settings: [{ id: "usual_price", label: "Price", type: "money", value: null }],
+      fields: [person, sold, { id: "paid", label: "Paid", type: "yesno" }],
+      totals: [{ id: "pending", label: "Still unpaid", op: "sum", minus: ["paid"], period: "all" }],
+    });
+    expect(app.totals[0]).toMatchObject({ plus: ["sold"], where: { field: "paid", is: false } });
+    expect(app.settings).toEqual([]);
+  });
+
+  it("knows today from up to today", () => {
+    for (const l of ["Today's sales", "आज की कमाई", "இன்றைய மொத்த விற்பனை"]) expect(saysToday(l)).toBe(true);
+    for (const l of ["Total up to today", "आज तक की कमाई", "இன்று வரை மொத்தம்", "Total"]) expect(saysToday(l)).toBe(false);
+  });
+
   it("moves a per-person table out of a total, and drops the total it would mislabel", () => {
     const app = appOf({
       kind: "list",
