@@ -11,6 +11,10 @@ export default defineConfig({
         target: `http://127.0.0.1:${apiPort}`,
         changeOrigin: true,
       },
+      "^/a/[^/]+/(manifest\\.webmanifest|icon\\.svg)$": {
+        target: `http://127.0.0.1:${apiPort}`,
+        changeOrigin: true,
+      },
     },
   },
 });

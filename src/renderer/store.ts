@@ -20,6 +20,23 @@ const LS_RECORDS_PREFIX = "walkup:records:";
 const LS_META_PREFIX = "walkup:meta:";
 
 let dbPromise: Promise<IDBDatabase | null> | null = null;
+let persistRequested = false;
+
+function requestPersistentStorageOnce(): void {
+  if (persistRequested) return;
+  persistRequested = true;
+  try {
+    if (
+      typeof navigator !== "undefined" &&
+      navigator.storage &&
+      typeof navigator.storage.persist === "function"
+    ) {
+      void navigator.storage.persist().catch(() => {});
+    }
+  } catch {
+    // Ignore storage persistence errors on unsupported browsers
+  }
+}
 
 export class StorageWriteError extends Error {
   constructor(message = "Failed to save data to device storage", cause?: unknown) {
@@ -175,6 +192,7 @@ export async function putRecord(appId: string, record: AppRecord): Promise<void>
         tx.onabort = () => reject(tx.error ?? new Error("IndexedDB write aborted"));
       });
       notifyTabs(appId);
+      requestPersistentStorageOnce();
       return;
     } catch (err) {
       idbError = err;
@@ -192,6 +210,7 @@ export async function putRecord(appId: string, record: AppRecord): Promise<void>
     throw new StorageWriteError("Could not save record", lsErr ?? idbError);
   }
   notifyTabs(appId);
+  requestPersistentStorageOnce();
 }
 
 export async function deleteRecord(appId: string, recordId: string): Promise<void> {

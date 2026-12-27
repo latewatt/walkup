@@ -177,7 +177,7 @@ export interface ChatResult {
 export interface SpeakInput {
   text: string;
   languageCode: string;
-  speaker: string;
+  speaker?: string;
   speechSampleRate?: number;
 }
 
@@ -216,11 +216,18 @@ export interface SarvamClientOptions {
   onSpend?: (event: SpendEvent) => void;
 }
 
+function cleanAudioMime(mime: string): string {
+  const base = mime.split(";")[0]?.trim().toLowerCase() ?? "";
+  if (base === "video/webm") return "audio/webm";
+  if (base === "video/mp4") return "audio/mp4";
+  return base || "audio/wav";
+}
+
 function extensionForMime(mime: string): string {
-  const lower = mime.toLowerCase();
+  const lower = cleanAudioMime(mime);
   if (lower.includes("wav")) return "wav";
-  if (lower.includes("ogg") || lower.includes("opus")) return "ogg";
   if (lower.includes("webm")) return "webm";
+  if (lower.includes("ogg") || lower.includes("opus")) return "ogg";
   if (lower.includes("mp4") || lower.includes("m4a")) return "m4a";
   if (lower.includes("mpeg") || lower.includes("mp3")) return "mp3";
   if (lower.includes("aac")) return "aac";
@@ -362,14 +369,15 @@ export function createSarvamClient(options: SarvamClientOptions = {}): SarvamCli
       const costInr = sttCostInr(audioDurationSec);
       assertBudget(costInr);
 
-      const ext = extensionForMime(input.mime);
+      const cleanMime = cleanAudioMime(input.mime);
+      const ext = extensionForMime(cleanMime);
       const filename = input.filename ?? `audio.${ext}`;
       const start = performance.now();
 
       const response = await requestWithRetry("/speech-to-text", (apiKey, signal) => {
         const form = new FormData();
         const bytes = new Uint8Array(input.audio);
-        const blob = new Blob([bytes], { type: input.mime });
+        const blob = new Blob([bytes], { type: cleanMime });
         form.append("file", blob, filename);
         form.append("model", "saaras:v4");
         form.append("mode", input.mode ?? "codemix");
@@ -486,13 +494,15 @@ export function createSarvamClient(options: SarvamClientOptions = {}): SarvamCli
       assertBudget(costInr);
 
       const start = performance.now();
-      const bodyPayload = {
+      const bodyPayload: Record<string, unknown> = {
         text: input.text,
         language_code: input.languageCode,
         model: "bulbul:v4-flash",
-        speaker: input.speaker,
         speech_sample_rate: input.speechSampleRate ?? 16_000,
       };
+      if (input.speaker) {
+        bodyPayload.speaker = input.speaker;
+      }
 
       const response = await requestWithRetry("/text-to-speech", (apiKey, signal) => ({
         method: "POST",

@@ -1,0 +1,204 @@
+import { useEffect, useState } from "preact/hooks";
+import type { JSX } from "preact";
+import type { AppSpec } from "../spec";
+import { AppView, pickTheme } from "../renderer";
+import { UiIcon } from "../renderer/icons";
+import { fetchAppById } from "../lib/api";
+import { findSavedExample } from "../lib/examples";
+import { getMomentCopy } from "../lib/i18n";
+import { loadCachedSpec, saveCachedSpec } from "../lib/specCache";
+import { ShareSheet } from "./ShareSheet";
+
+export interface AppPageProps {
+  appId: string;
+  publicOrigin: string | null;
+  onGoHome: () => void;
+}
+
+type LoadState =
+  | { status: "loading" }
+  | { status: "ready"; spec: AppSpec; publicOrigin: string | null }
+  | { status: "not_found" }
+  | { status: "offline" };
+
+function applyAppDocumentHead(id: string, spec: AppSpec): void {
+  if (typeof document === "undefined") return;
+  const theme = pickTheme(spec.icon, spec.name, spec.kind);
+  document.title = spec.name;
+
+  const themeMeta = document.querySelector('meta[name="theme-color"]');
+  if (themeMeta) {
+    themeMeta.setAttribute("content", theme.primary);
+  }
+  const manifestLink = document.querySelector('link[rel="manifest"]');
+  if (manifestLink) {
+    manifestLink.setAttribute("href", `/a/${id}/manifest.webmanifest`);
+  }
+  const appleIcon = document.querySelector('link[rel="apple-touch-icon"]');
+  if (appleIcon) {
+    appleIcon.setAttribute("href", `/a/${id}/icon.svg`);
+  }
+}
+
+export function AppPage({ appId, publicOrigin, onGoHome }: AppPageProps) {
+  const [state, setState] = useState<LoadState>(() => {
+    const builtin = findSavedExample(appId);
+    if (builtin) {
+      saveCachedSpec(appId, builtin.spec);
+      return { status: "ready", spec: builtin.spec, publicOrigin };
+    }
+    const cached = loadCachedSpec(appId);
+    if (cached) {
+      return { status: "ready", spec: cached, publicOrigin };
+    }
+    return { status: "loading" };
+  });
+  const [shareOpen, setShareOpen] = useState(false);
+
+  useEffect(() => {
+    const builtin = findSavedExample(appId);
+    if (builtin) {
+      saveCachedSpec(appId, builtin.spec);
+      setState({ status: "ready", spec: builtin.spec, publicOrigin });
+      return;
+    }
+
+    const cached = loadCachedSpec(appId);
+    if (cached) {
+      setState({ status: "ready", spec: cached, publicOrigin });
+      return;
+    }
+
+    let cancelled = false;
+    setState({ status: "loading" });
+
+    void fetchAppById(appId).then((res) => {
+      if (cancelled) return;
+      if (res.ok) {
+        saveCachedSpec(res.id, res.spec);
+        setState({
+          status: "ready",
+          spec: res.spec,
+          publicOrigin: res.publicOrigin ?? publicOrigin,
+        });
+      } else if (res.status === 0) {
+        setState({ status: "offline" });
+      } else {
+        setState({ status: "not_found" });
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [appId, publicOrigin]);
+
+  useEffect(() => {
+    if (state.status === "ready") {
+      applyAppDocumentHead(appId, state.spec);
+    }
+  }, [appId, state]);
+
+  if (state.status === "loading") {
+    const copy = getMomentCopy("en-IN");
+    return (
+      <main class="wm-page wm-page--centered">
+        <div class="wm-spinner wm-spinner--dark" aria-hidden="true" />
+        <p class="wm-muted-line">{copy.loadingApp}</p>
+      </main>
+    );
+  }
+
+  if (state.status === "not_found" || state.status === "offline") {
+    const copy = getMomentCopy("en-IN");
+    return (
+      <main class="wm-page wm-page--centered" data-testid="unknown-app-page">
+        <div class="wm-notfound-card">
+          <h1 class="wm-notfound-title">{copy.unknownAppTitle}</h1>
+          <p class="wm-notfound-body">
+            {state.status === "offline"
+              ? copy.offlineUnavailable
+              : copy.unknownAppBody}
+          </p>
+          <button
+            type="button"
+            class="wm-big-cta"
+            onClick={onGoHome}
+            data-testid="make-new-app-btn"
+          >
+            <svg
+              width="24"
+              height="24"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth={2.2}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <rect x="9" y="2.5" width="6" height="11" rx="3" />
+              <path d="M5 10.5a7 7 0 0 0 14 0" />
+              <path d="M12 17.5V21" />
+              <path d="M8.5 21h7" />
+            </svg>
+            <span>{copy.makeYourOwn}</span>
+          </button>
+        </div>
+      </main>
+    );
+  }
+
+  const copy = getMomentCopy(state.spec.lang);
+  const theme = pickTheme(state.spec.icon, state.spec.name, state.spec.kind);
+  const barStyle = {
+    "--app-primary": theme.primary,
+    "--app-primary-dark": theme.primaryDark,
+    "--app-primary-tint": theme.primaryTint,
+    "--app-primary-border": theme.primaryBorder,
+    "--app-on-primary": theme.onPrimary,
+  } as JSX.CSSProperties;
+
+  return (
+    <div class="wm-app-stage" style={barStyle} data-testid="standalone-app-stage">
+      <div class="wm-top-utility wm-hide-when-installed">
+        <button type="button" class="wm-util-btn" onClick={onGoHome}>
+          <UiIcon name="back" size={18} />
+          <span>{copy.newApp}</span>
+        </button>
+        <button
+          type="button"
+          class="wm-util-btn wm-util-btn--primary"
+          onClick={() => setShareOpen(true)}
+        >
+          <svg
+            width="18"
+            height="18"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth={2.2}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <rect x="6" y="2.5" width="12" height="19" rx="2.5" />
+            <path d="M10.5 18h3" />
+          </svg>
+          <span>{copy.openOnPhone}</span>
+        </button>
+      </div>
+
+      <AppView spec={state.spec} appId={appId} />
+
+      {shareOpen && (
+        <ShareSheet
+          appId={appId}
+          spec={state.spec}
+          publicOrigin={state.publicOrigin ?? publicOrigin}
+          onClose={() => setShareOpen(false)}
+        />
+      )}
+    </div>
+  );
+}

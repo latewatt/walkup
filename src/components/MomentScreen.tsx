@@ -1,0 +1,799 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
+import type { JSX } from "preact";
+import type { AppSpec, Reply } from "../spec";
+import { AppView, pickTheme } from "../renderer";
+import { AppIcon, UiIcon } from "../renderer/icons";
+import {
+  makeFromAudio,
+  makeFromText,
+  type MakeResult,
+  type PreviousPayload,
+  type SayTokens,
+} from "../lib/api";
+import {
+  MIN_RECORD_MS,
+  playSpokenAudio,
+  stopSpokenAudio,
+  unlockAudioSession,
+  VoiceRecorder,
+  type RecordedClip,
+} from "../lib/audio";
+import { SAVED_EXAMPLES, type SavedExample } from "../lib/examples";
+import {
+  getMomentCopy,
+  messageForErrorCode,
+  ROTATING_PROMPTS,
+} from "../lib/i18n";
+import { saveCachedSpec } from "../lib/specCache";
+import { MicButton, type MicVisualState } from "./MicButton";
+import { ShareSheet } from "./ShareSheet";
+
+export interface MomentScreenProps {
+  publicOrigin: string | null;
+  onNavigate: (path: string) => void;
+  initialBanner?: string | null;
+}
+
+type Phase =
+  | "idle"
+  | "asking_permission"
+  | "listening"
+  | "thinking"
+  | "question"
+  | "building"
+  | "ready";
+
+interface QuestionState {
+  question: string;
+  draftApp: AppSpec;
+  draftId: string;
+  originalRequest: string;
+  lang: string;
+  sayToken?: { token: string; lang: string };
+  notice: string | null;
+  noticeToken?: { token: string; lang: string };
+  publicOrigin: string | null;
+}
+
+interface ReadyAppState {
+  id: string;
+  spec: AppSpec;
+  notice: string | null;
+  noticeToken?: { token: string; lang: string };
+  publicOrigin: string | null;
+}
+
+export function MomentScreen({
+  publicOrigin,
+  onNavigate,
+  initialBanner = null,
+}: MomentScreenProps) {
+  const [phase, setPhase] = useState<Phase>("idle");
+  const [promptIdx, setPromptIdx] = useState(0);
+  const [uiLang, setUiLang] = useState<string>("en-IN");
+  const [level, setLevel] = useState(0);
+  const [countdown, setCountdown] = useState<number | null>(null);
+  const [heardText, setHeardText] = useState<string>("");
+  const [statusMessage, setStatusMessage] = useState<string | null>(initialBanner);
+  const [statusTone, setStatusTone] = useState<"info" | "warn">("info");
+  const [statusToken, setStatusToken] = useState<{ token: string; lang: string } | null>(null);
+  const [typingOpen, setTypingOpen] = useState(false);
+  const [typedText, setTypedText] = useState("");
+  const [speaking, setSpeaking] = useState(false);
+  const [questionState, setQuestionState] = useState<QuestionState | null>(null);
+  const [readyApp, setReadyApp] = useState<ReadyAppState | null>(null);
+  const [noticeDismissed, setNoticeDismissed] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
+  const [revealKey, setRevealKey] = useState(0);
+
+  const recorderRef = useRef<VoiceRecorder | null>(null);
+  const exampleTimerRef = useRef<number | null>(null);
+  const lastTranscriptRef = useRef<string>("");
+  const effectiveOriginRef = useRef<string | null>(publicOrigin);
+  effectiveOriginRef.current = publicOrigin;
+
+  const copy = useMemo(() => getMomentCopy(uiLang), [uiLang]);
+
+  // Rotate the first-screen prompt smoothly across Indian scripts
+  useEffect(() => {
+    if (phase !== "idle" || typingOpen) return;
+    const reduced =
+      typeof window !== "undefined" &&
+      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    const intervalMs = reduced ? 5200 : 3200;
+    const id = window.setInterval(() => {
+      setPromptIdx((idx) => (idx + 1) % ROTATING_PROMPTS.length);
+    }, intervalMs);
+    return () => window.clearInterval(id);
+  }, [phase, typingOpen]);
+
+  // Cleanup recorder and audio on unmount
+  useEffect(() => {
+    return () => {
+      recorderRef.current?.cancel();
+      stopSpokenAudio();
+      if (exampleTimerRef.current !== null) {
+        window.clearTimeout(exampleTimerRef.current);
+      }
+    };
+  }, []);
+
+  const speakIfSigned = useCallback(
+    (text: string | null, tokenInfo?: { token: string; lang: string } | null) => {
+      if (!text || !tokenInfo) return;
+      void playSpokenAudio(text, tokenInfo.lang, tokenInfo.token, setSpeaking);
+    },
+    [],
+  );
+
+  const openBuiltApp = useCallback(
+    (
+      id: string,
+      spec: AppSpec,
+      notice: string | null,
+      noticeToken?: { token: string; lang: string },
+      originOverride?: string | null,
+    ) => {
+      saveCachedSpec(id, spec);
+      setUiLang(spec.lang);
+      setQuestionState(null);
+      setTypingOpen(false);
+      setNoticeDismissed(false);
+      setRevealKey((k) => k + 1);
+      setReadyApp({
+        id,
+        spec,
+        notice,
+        noticeToken,
+        publicOrigin: originOverride ?? effectiveOriginRef.current,
+      });
+      setPhase("ready");
+      if (notice && noticeToken) {
+        speakIfSigned(notice, noticeToken);
+      }
+    },
+    [speakIfSigned],
+  );
+
+  const handleMakeResult = useCallback(
+    (res: MakeResult, isFollowUp: boolean, fallbackTranscript: string) => {
+      if (!res.ok) {
+        stopSpokenAudio();
+        setPhase(isFollowUp && questionState ? "question" : "idle");
+        setStatusMessage(messageForErrorCode(res.code, uiLang));
+        setStatusTone("warn");
+        setStatusToken(null);
+        return;
+      }
+
+      const reply: Reply = res.reply;
+      const detectedLang = reply.app?.lang ?? uiLang;
+      if (reply.app?.lang) setUiLang(reply.app.lang);
+
+      if (reply.outcome === "refuse" || reply.outcome === "unclear") {
+        setQuestionState(null);
+        setPhase("idle");
+        setHeardText("");
+        const msg =
+          reply.notice ||
+          (reply.outcome === "unclear"
+            ? getMomentCopy(detectedLang).heardNothing
+            : getMomentCopy(detectedLang).errGeneric);
+        setStatusMessage(msg);
+        setStatusTone("info");
+        const token = res.sayTokens?.notice ?? null;
+        setStatusToken(token);
+        if (token) {
+          speakIfSigned(msg, token);
+        }
+        return;
+      }
+
+      if (reply.outcome === "app" && reply.app && res.id) {
+        saveCachedSpec(res.id, reply.app);
+        const tokens: SayTokens = res.sayTokens ?? {};
+
+        // Never more than one question: only ask on turn 1
+        if (!isFollowUp && reply.question) {
+          const qState: QuestionState = {
+            question: reply.question,
+            draftApp: reply.app,
+            draftId: res.id,
+            originalRequest: lastTranscriptRef.current || fallbackTranscript,
+            lang: reply.app.lang,
+            sayToken: tokens.question,
+            notice: reply.notice,
+            noticeToken: tokens.notice,
+            publicOrigin: res.publicOrigin,
+          };
+          setQuestionState(qState);
+          setStatusMessage(null);
+          setStatusToken(null);
+          setTypingOpen(false);
+          setTypedText("");
+          setPhase("question");
+          if (tokens.question) {
+            speakIfSigned(reply.question, tokens.question);
+          }
+          return;
+        }
+
+        openBuiltApp(
+          res.id,
+          reply.app,
+          reply.notice,
+          tokens.notice,
+          res.publicOrigin,
+        );
+      }
+    },
+    [openBuiltApp, questionState, speakIfSigned, uiLang],
+  );
+
+  const submitClip = useCallback(
+    async (clip: RecordedClip) => {
+      if (clip.durationSec * 1000 < MIN_RECORD_MS || clip.blob.size < 200) {
+        setPhase(questionState ? "question" : "idle");
+        setStatusMessage(copy.tooShort);
+        setStatusTone("warn");
+        setStatusToken(null);
+        return;
+      }
+
+      const previous: PreviousPayload | null = questionState
+        ? {
+            question: questionState.question,
+            app: questionState.draftApp,
+            request: questionState.originalRequest,
+          }
+        : null;
+
+      setPhase("thinking");
+      setStatusMessage(null);
+      setStatusToken(null);
+      setHeardText("");
+
+      const res = await makeFromAudio(
+        clip.blob,
+        clip.mime,
+        clip.durationSec,
+        previous,
+        {
+          onHeard: (transcript, lang) => {
+            if (lang) setUiLang(lang);
+            if (transcript.trim()) {
+              setHeardText(transcript.trim());
+              if (!previous) {
+                lastTranscriptRef.current = transcript.trim();
+              }
+            }
+          },
+        },
+      );
+
+      handleMakeResult(res, Boolean(previous), lastTranscriptRef.current);
+    },
+    [copy.tooShort, handleMakeResult, questionState],
+  );
+
+  const startRecording = useCallback(async () => {
+    stopSpokenAudio();
+    setStatusMessage(null);
+    setStatusToken(null);
+    setCountdown(null);
+    setLevel(0);
+    setPhase("asking_permission");
+
+    const recorder = new VoiceRecorder();
+    recorderRef.current = recorder;
+
+    const started = await recorder.start({
+      onLevel: (lvl) => setLevel(lvl),
+      onCountdown: (sec) => setCountdown(sec),
+      onAutoStop: (clip) => {
+        setLevel(0);
+        setCountdown(null);
+        void submitClip(clip);
+      },
+    });
+
+    if (!started.ok) {
+      recorderRef.current = null;
+      setPhase(questionState ? "question" : "idle");
+      if (started.error === "permission_denied") {
+        setStatusMessage(copy.permissionDenied);
+        setTypingOpen(true);
+      } else if (started.error === "no_microphone") {
+        setStatusMessage(copy.noMicrophone);
+        setTypingOpen(true);
+      } else {
+        setStatusMessage(copy.errGeneric);
+      }
+      setStatusTone("warn");
+      return;
+    }
+
+    setPhase("listening");
+  }, [copy.errGeneric, copy.noMicrophone, copy.permissionDenied, questionState, submitClip]);
+
+  const stopRecording = useCallback(async () => {
+    const recorder = recorderRef.current;
+    if (!recorder) return;
+    recorderRef.current = null;
+    setLevel(0);
+    setCountdown(null);
+    setPhase("thinking");
+    const clip = await recorder.stop();
+    if (!clip) {
+      setPhase(questionState ? "question" : "idle");
+      return;
+    }
+    await submitClip(clip);
+  }, [questionState, submitClip]);
+
+  const submitTyped = useCallback(
+    async (ev?: JSX.TargetedEvent<HTMLFormElement>) => {
+      ev?.preventDefault();
+      unlockAudioSession();
+      stopSpokenAudio();
+
+      const text = typedText.trim();
+      if (!text) return;
+
+      const previous: PreviousPayload | null = questionState
+        ? {
+            question: questionState.question,
+            app: questionState.draftApp,
+            request: questionState.originalRequest,
+          }
+        : null;
+
+      if (!previous) {
+        lastTranscriptRef.current = text;
+      }
+
+      setTypingOpen(false);
+      setTypedText("");
+      setHeardText(text);
+      setStatusMessage(null);
+      setStatusToken(null);
+      setPhase("thinking");
+
+      const res = await makeFromText(
+        text,
+        previous ? previous.app.lang : null,
+        previous,
+        {
+          onHeard: (transcript, lang) => {
+            if (lang) setUiLang(lang);
+            if (transcript.trim()) setHeardText(transcript.trim());
+          },
+        },
+      );
+
+      handleMakeResult(res, Boolean(previous), text);
+    },
+    [handleMakeResult, questionState, typedText],
+  );
+
+  const handleSkipQuestion = useCallback(() => {
+    if (!questionState) return;
+    stopSpokenAudio();
+    openBuiltApp(
+      questionState.draftId,
+      questionState.draftApp,
+      questionState.notice,
+      questionState.noticeToken,
+      questionState.publicOrigin,
+    );
+  }, [openBuiltApp, questionState]);
+
+  // Saved example: plays the whole moment locally with ZERO Sarvam calls and ZERO credits
+  const runSavedExample = useCallback(
+    (example: SavedExample) => {
+      unlockAudioSession();
+      stopSpokenAudio();
+      if (exampleTimerRef.current !== null) {
+        window.clearTimeout(exampleTimerRef.current);
+      }
+
+      setUiLang(example.spec.lang);
+      setStatusMessage(null);
+      setStatusToken(null);
+      setTypingOpen(false);
+      setQuestionState(null);
+      setHeardText(example.requestLine);
+      setPhase("building");
+
+      const reduced =
+        typeof window !== "undefined" &&
+        window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+      const delayMs = reduced ? 60 : 520;
+
+      exampleTimerRef.current = window.setTimeout(() => {
+        openBuiltApp(example.id, example.spec, null);
+      }, delayMs);
+    },
+    [openBuiltApp],
+  );
+
+  const resetToFirstScreen = useCallback(() => {
+    stopSpokenAudio();
+    recorderRef.current?.cancel();
+    recorderRef.current = null;
+    if (exampleTimerRef.current !== null) {
+      window.clearTimeout(exampleTimerRef.current);
+      exampleTimerRef.current = null;
+    }
+    setReadyApp(null);
+    setQuestionState(null);
+    setHeardText("");
+    setStatusMessage(null);
+    setStatusToken(null);
+    setTypingOpen(false);
+    setTypedText("");
+    setShareOpen(false);
+    setPhase("idle");
+  }, []);
+
+  // ==================== READY: BUILT APP VIEW ====================
+  if (phase === "ready" && readyApp) {
+    const appCopy = getMomentCopy(readyApp.spec.lang);
+    const theme = pickTheme(
+      readyApp.spec.icon,
+      readyApp.spec.name,
+      readyApp.spec.kind,
+    );
+    const barStyle = {
+      "--app-primary": theme.primary,
+      "--app-primary-dark": theme.primaryDark,
+      "--app-primary-tint": theme.primaryTint,
+      "--app-primary-border": theme.primaryBorder,
+      "--app-on-primary": theme.onPrimary,
+    } as JSX.CSSProperties;
+
+    return (
+      <div class="wm-app-stage" style={barStyle} data-testid="built-app-stage">
+        <div class="wm-top-utility">
+          <button
+            type="button"
+            class="wm-util-btn"
+            onClick={resetToFirstScreen}
+          >
+            <UiIcon name="back" size={18} />
+            <span>{appCopy.newApp}</span>
+          </button>
+          <button
+            type="button"
+            class="wm-util-btn wm-util-btn--primary"
+            data-testid="open-on-phone-btn"
+            onClick={() => setShareOpen(true)}
+          >
+            <svg
+              width="18"
+              height="18"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth={2.2}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <rect x="6" y="2.5" width="12" height="19" rx="2.5" />
+              <path d="M10.5 18h3" />
+            </svg>
+            <span>{appCopy.openOnPhone}</span>
+          </button>
+        </div>
+
+        {readyApp.notice && !noticeDismissed && (
+          <div
+            class="wm-notice-banner"
+            role="status"
+            data-testid="app-notice-banner"
+          >
+            <p class="wm-notice-text">{readyApp.notice}</p>
+            <div class="wm-notice-actions">
+              {readyApp.noticeToken && (
+                <button
+                  type="button"
+                  class="wm-chip-btn"
+                  onClick={() =>
+                    speakIfSigned(readyApp.notice, readyApp.noticeToken)
+                  }
+                >
+                  {speaking ? appCopy.speaking : appCopy.listenAgain}
+                </button>
+              )}
+              <button
+                type="button"
+                class="wm-icon-x"
+                aria-label={appCopy.close}
+                onClick={() => {
+                  stopSpokenAudio();
+                  setNoticeDismissed(true);
+                }}
+              >
+                <UiIcon name="close" size={18} />
+              </button>
+            </div>
+          </div>
+        )}
+
+        <div key={revealKey} class="wm-reveal-wrap">
+          <AppView spec={readyApp.spec} appId={readyApp.id} />
+        </div>
+
+        {shareOpen && (
+          <ShareSheet
+            appId={readyApp.id}
+            spec={readyApp.spec}
+            publicOrigin={readyApp.publicOrigin ?? publicOrigin}
+            onClose={() => setShareOpen(false)}
+            onOpenLink={(path) => onNavigate(path)}
+          />
+        )}
+      </div>
+    );
+  }
+
+  // ==================== QUESTION / FIRST SCREEN ====================
+  const activePrompt = ROTATING_PROMPTS[promptIdx] ?? ROTATING_PROMPTS[0]!;
+  const micVisualState: MicVisualState =
+    phase === "asking_permission"
+      ? "asking_permission"
+      : phase === "listening"
+        ? "listening"
+        : phase === "thinking" || phase === "building"
+          ? "thinking"
+          : "idle";
+
+  const isQuestionView =
+    questionState !== null &&
+    (phase === "question" ||
+      phase === "listening" ||
+      phase === "asking_permission" ||
+      phase === "thinking");
+
+  const statusLine = (() => {
+    if (phase === "asking_permission") return copy.askingPermission;
+    if (phase === "listening") {
+      return countdown !== null ? copy.secondsLeft(countdown) : copy.tapToStop;
+    }
+    if (phase === "thinking") return copy.thinking;
+    if (phase === "building") return copy.building;
+    return copy.holdOrTap;
+  })();
+
+  return (
+    <main class="wm-page" data-phase={phase}>
+      <div class="wm-center">
+        {isQuestionView && questionState ? (
+          <section class="wm-question-panel" data-testid="question-panel">
+            {heardText && (
+              <div class="wm-heard-pill" data-testid="heard-transcript">
+                “{heardText}”
+              </div>
+            )}
+            <h1 class="wm-question-text" lang={questionState.lang}>
+              {questionState.question}
+            </h1>
+            <div class="wm-question-meta">
+              {questionState.sayToken && (
+                <button
+                  type="button"
+                  class="wm-chip-btn"
+                  onClick={() =>
+                    speakIfSigned(questionState.question, questionState.sayToken)
+                  }
+                >
+                  <svg
+                    width="18"
+                    height="18"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth={2.2}
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="M11 5 6 9H3v6h3l5 4V5Z" />
+                    <path d="M15.5 8.5a5 5 0 0 1 0 7" />
+                    <path d="M18.5 6a8.5 8.5 0 0 1 0 12" />
+                  </svg>
+                  <span>{speaking ? copy.speaking : copy.listenAgain}</span>
+                </button>
+              )}
+              <button
+                type="button"
+                class="wm-skip-btn"
+                data-testid="skip-question-btn"
+                onClick={handleSkipQuestion}
+              >
+                {copy.skip}
+              </button>
+            </div>
+          </section>
+        ) : (
+          <header class="wm-prompt-wrap">
+            {heardText && (phase === "thinking" || phase === "building") ? (
+              <div class="wm-heard-card" data-testid="heard-transcript">
+                “{heardText}”
+              </div>
+            ) : (
+              <h1
+                key={activePrompt.lang}
+                lang={activePrompt.lang}
+                class="wm-prompt-line"
+                data-testid="rotating-prompt"
+              >
+                {activePrompt.text}
+              </h1>
+            )}
+          </header>
+        )}
+
+        {statusMessage && (
+          <div
+            class={`wm-status-card ${
+              statusTone === "warn" ? "wm-status-card--warn" : ""
+            }`}
+            role="status"
+            data-testid="status-card"
+          >
+            <p class="wm-status-card-text">{statusMessage}</p>
+            {statusToken && (
+              <button
+                type="button"
+                class="wm-chip-btn"
+                onClick={() => speakIfSigned(statusMessage, statusToken)}
+              >
+                {speaking ? copy.speaking : copy.listenAgain}
+              </button>
+            )}
+          </div>
+        )}
+
+        {typingOpen ? (
+          <form class="wm-type-card" onSubmit={submitTyped}>
+            <textarea
+              class="wm-type-input"
+              rows={3}
+              maxLength={500}
+              value={typedText}
+              placeholder={
+                isQuestionView
+                  ? copy.typeAnswerPlaceholder
+                  : copy.typePlaceholder
+              }
+              autoFocus
+              data-testid="type-input"
+              onInput={(ev) => setTypedText(ev.currentTarget.value)}
+              onKeyDown={(ev) => {
+                if (ev.key === "Enter" && !ev.shiftKey) {
+                  ev.preventDefault();
+                  void submitTyped();
+                }
+              }}
+            />
+            <div class="wm-type-actions">
+              <button
+                type="button"
+                class="wm-btn-ghost"
+                onClick={() => {
+                  setTypingOpen(false);
+                  setTypedText("");
+                }}
+              >
+                {copy.cancel}
+              </button>
+              <button
+                type="submit"
+                class="wm-btn-primary"
+                disabled={!typedText.trim()}
+                data-testid="type-submit"
+              >
+                {copy.send}
+              </button>
+            </div>
+          </form>
+        ) : (
+          <div class="wm-mic-block">
+            <MicButton
+              state={micVisualState}
+              level={level}
+              countdown={countdown}
+              ariaLabel={statusLine}
+              spacebarEnabled={!typingOpen}
+              onUnlockAudio={unlockAudioSession}
+              onStartRecording={() => {
+                void startRecording();
+              }}
+              onStopRecording={() => {
+                void stopRecording();
+              }}
+            />
+
+            <div class="wm-mic-footer">
+              {phase !== "idle" && (
+                <span class="wm-mic-caption" aria-live="polite">
+                  {statusLine}
+                </span>
+              )}
+              {(phase === "idle" || phase === "question") && (
+                <button
+                  type="button"
+                  class="wm-kbd-btn"
+                  aria-label={copy.typeInstead}
+                  title={copy.typeInstead}
+                  data-testid="keyboard-toggle"
+                  onClick={() => {
+                    unlockAudioSession();
+                    stopSpokenAudio();
+                    setTypingOpen(true);
+                  }}
+                >
+                  <svg
+                    width="22"
+                    height="22"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth={2}
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <rect x="2.5" y="5.5" width="19" height="13" rx="2.5" />
+                    <path d="M6.5 9.5h.01M10 9.5h.01M13.5 9.5h.01M17 9.5h.01" />
+                    <path d="M6.5 13h.01M10 13h.01M13.5 13h.01M17 13h.01" />
+                    <path d="M8 16h8" />
+                  </svg>
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {phase === "idle" && !typingOpen && (
+        <section class="wm-examples" aria-label="Examples">
+          {SAVED_EXAMPLES.map((ex) => {
+            const theme = pickTheme(ex.spec.icon, ex.spec.name, ex.spec.kind);
+            const cardStyle = {
+              "--ex-color": theme.primary,
+              "--ex-tint": theme.primaryTint,
+              "--ex-border": theme.primaryBorder,
+            } as JSX.CSSProperties;
+            return (
+              <button
+                key={ex.id}
+                type="button"
+                class="wm-example-card"
+                style={cardStyle}
+                lang={ex.spec.lang}
+                data-testid={`example-${ex.id}`}
+                onClick={() => runSavedExample(ex)}
+              >
+                <span class="wm-example-icon">
+                  <AppIcon name={ex.spec.icon} size={22} />
+                </span>
+                <span class="wm-example-text">
+                  <span class="wm-example-title">{ex.title}</span>
+                  <span class="wm-example-sub">{ex.subtitle}</span>
+                </span>
+                <UiIcon
+                  name="chevronRight"
+                  size={20}
+                  class="wm-example-arrow"
+                />
+              </button>
+            );
+          })}
+        </section>
+      )}
+    </main>
+  );
+}

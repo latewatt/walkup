@@ -1,0 +1,227 @@
+import { parseReply, parseSpec, type AppSpec, type Reply } from "../spec";
+
+export interface SayTokenInfo {
+  token: string;
+  lang: string;
+}
+
+export interface SayTokens {
+  question?: SayTokenInfo;
+  notice?: SayTokenInfo;
+}
+
+export interface PreviousPayload {
+  question: string;
+  app: AppSpec;
+  request?: string;
+}
+
+export interface MakeReplyEvent {
+  reply: Reply;
+  id: string | null;
+  url: string | null;
+  publicOrigin: string | null;
+  sayTokens: SayTokens;
+}
+
+export type MakeResult =
+  | ({ ok: true } & MakeReplyEvent)
+  | { ok: false; code: string; status?: number };
+
+export interface MakeCallbacks {
+  onHeard?: (transcript: string, lang: string | null) => void;
+}
+
+async function consumeMakeResponse(
+  res: Response,
+  callbacks?: MakeCallbacks,
+): Promise<MakeResult> {
+  if (!res.ok) {
+    let code = "SERVER_ERROR";
+    try {
+      const json = (await res.json()) as { code?: string };
+      if (typeof json.code === "string") code = json.code;
+    } catch {
+      // Ignore non-JSON error body
+    }
+    return { ok: false, code, status: res.status };
+  }
+
+  if (!res.body) {
+    return { ok: false, code: "SERVER_ERROR" };
+  }
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let finalResult: MakeResult | null = null;
+
+  const processLine = (line: string) => {
+    const trimmed = line.trim();
+    if (!trimmed) return;
+    let parsed: Record<string, unknown>;
+    try {
+      parsed = JSON.parse(trimmed) as Record<string, unknown>;
+    } catch {
+      return;
+    }
+
+    if (parsed.type === "heard") {
+      const transcript =
+        typeof parsed.transcript === "string" ? parsed.transcript : "";
+      const lang = typeof parsed.lang === "string" ? parsed.lang : null;
+      callbacks?.onHeard?.(transcript, lang);
+    } else if (parsed.type === "reply") {
+      const checked = parseReply(parsed.reply);
+      if (!checked.ok) {
+        finalResult = { ok: false, code: "MODEL_FAILED" };
+        return;
+      }
+      finalResult = {
+        ok: true,
+        reply: checked.value,
+        id: typeof parsed.id === "string" ? parsed.id : null,
+        url: typeof parsed.url === "string" ? parsed.url : null,
+        publicOrigin:
+          typeof parsed.publicOrigin === "string" ? parsed.publicOrigin : null,
+        sayTokens:
+          parsed.sayTokens && typeof parsed.sayTokens === "object"
+            ? (parsed.sayTokens as SayTokens)
+            : {},
+      };
+    } else if (parsed.type === "error") {
+      const code =
+        typeof parsed.code === "string" ? parsed.code : "SERVER_ERROR";
+      finalResult = { ok: false, code };
+    }
+  };
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let idx = buffer.indexOf("\n");
+      while (idx >= 0) {
+        const line = buffer.slice(0, idx);
+        buffer = buffer.slice(idx + 1);
+        processLine(line);
+        idx = buffer.indexOf("\n");
+      }
+    }
+    buffer += decoder.decode();
+    if (buffer.trim()) {
+      processLine(buffer);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  return finalResult ?? { ok: false, code: "SERVER_ERROR" };
+}
+
+function extensionForMime(mime: string): string {
+  const lower = mime.toLowerCase();
+  if (lower.includes("mp4") || lower.includes("m4a")) return "m4a";
+  if (lower.includes("ogg")) return "ogg";
+  if (lower.includes("wav")) return "wav";
+  return "webm";
+}
+
+export async function makeFromAudio(
+  blob: Blob,
+  mime: string,
+  durationSec: number,
+  previous: PreviousPayload | null,
+  callbacks?: MakeCallbacks,
+): Promise<MakeResult> {
+  const form = new FormData();
+  const cleanBlob = blob.type ? blob : new Blob([blob], { type: mime });
+  form.append("audio", cleanBlob, `speech.${extensionForMime(mime)}`);
+  form.append("durationSec", String(Math.round(durationSec * 10) / 10));
+  if (previous) {
+    form.append("previous", JSON.stringify(previous));
+  }
+
+  try {
+    const res = await fetch("/api/make", {
+      method: "POST",
+      body: form,
+    });
+    return await consumeMakeResponse(res, callbacks);
+  } catch {
+    return { ok: false, code: "NETWORK_ERROR" };
+  }
+}
+
+export async function makeFromText(
+  text: string,
+  lang: string | null,
+  previous: PreviousPayload | null,
+  callbacks?: MakeCallbacks,
+): Promise<MakeResult> {
+  try {
+    const res = await fetch("/api/make", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        text,
+        ...(lang ? { lang } : {}),
+        ...(previous ? { previous } : {}),
+      }),
+    });
+    return await consumeMakeResponse(res, callbacks);
+  } catch {
+    return { ok: false, code: "NETWORK_ERROR" };
+  }
+}
+
+export async function fetchAppById(
+  id: string,
+): Promise<
+  | { ok: true; id: string; spec: AppSpec; publicOrigin: string | null }
+  | { ok: false; status: number; code: string }
+> {
+  try {
+    const res = await fetch(`/api/apps/${encodeURIComponent(id)}`);
+    if (!res.ok) {
+      let code = "NOT_FOUND";
+      try {
+        const j = (await res.json()) as { code?: string };
+        if (typeof j.code === "string") code = j.code;
+      } catch {
+        // Ignore
+      }
+      return { ok: false, status: res.status, code };
+    }
+    const data = (await res.json()) as {
+      id?: string;
+      spec?: unknown;
+      publicOrigin?: string | null;
+    };
+    const parsed = parseSpec(data.spec);
+    if (!parsed.ok) {
+      return { ok: false, status: 500, code: "INVALID_SPEC" };
+    }
+    return {
+      ok: true,
+      id: data.id ?? id,
+      spec: parsed.value,
+      publicOrigin:
+        typeof data.publicOrigin === "string" ? data.publicOrigin : null,
+    };
+  } catch {
+    return { ok: false, status: 0, code: "NETWORK_ERROR" };
+  }
+}
+
+export async function fetchPublicOrigin(): Promise<string | null> {
+  try {
+    const res = await fetch("/api/config");
+    if (!res.ok) return null;
+    const data = (await res.json()) as { publicOrigin?: string | null };
+    return typeof data.publicOrigin === "string" ? data.publicOrigin : null;
+  } catch {
+    return null;
+  }
+}
