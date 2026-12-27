@@ -81,6 +81,29 @@ describe("shape repairs", () => {
     expect(findFreeCheckErrors(r.value, "who owes me").join()).toContain("given and money returned together");
   });
 
+  it("shows what is unpaid as an amount, not a negative one", () => {
+    const app = appOf({
+      kind: "list",
+      settings: [{ id: "farmer", label: "Farmer", type: "text", value: null }],
+      fields: [{ id: "rent", label: "Rent", type: "money" }, { id: "paid", label: "Paid", type: "yesno" }],
+      totals: [{ label: "Unpaid", op: "sum", minus: ["rent"], where: { field: "paid", is: false }, period: "all" }],
+    });
+    expect(app.totals[0]).toMatchObject({ plus: ["rent"], minus: [] });
+    expect(app.fields[0]).toMatchObject({ id: "farmer", type: "text" });
+  });
+
+  it("adds up what an earlier sum adds up", () => {
+    const app = appOf({
+      kind: "list",
+      fields: [sold, { id: "cost", label: "Cost", type: "money" }],
+      totals: [
+        { id: "today", label: "Today", op: "sum", plus: ["sold"], minus: ["cost"], period: "today" },
+        { id: "ever", label: "So far", op: "sum", plus: ["today"], period: "all" },
+      ],
+    });
+    expect(app.totals[1]).toMatchObject({ plus: ["sold"], minus: ["cost"], period: "all" });
+  });
+
   it("merges two money boxes into one amount with two buttons", () => {
     const app = appOf({
       kind: "balance",

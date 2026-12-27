@@ -374,13 +374,32 @@ describe("Task 12 free checks and 105B check before showing", () => {
     ).toEqual([]);
   });
 
+  it("shows a design the model stands by when only the checking call objects", async () => {
+    const { client } = makeMockClient({
+      chatHandler: (_input, idx) =>
+        JSON.stringify(idx % 2 === 0 ? VALID_SAVINGS_APP : { ok: false, why: "looks wrong" }),
+    });
+    const res = await textToReply(
+      "I want to save 20000 for a phone, show how much is left",
+      null,
+      null,
+      { client },
+    );
+    expect(res.checkRejections).toBe(2);
+    expect(res.ok && res.reply.outcome).toBe("app");
+  });
+
   it("emits draft, runs compact check call, retries once on rejection, and caps at 4 calls", async () => {
     const drafts: string[] = [];
     const { client, chatCalls } = makeMockClient({
       chatHandler: (_input, idx) => {
         if (idx === 0) return JSON.stringify(VALID_SAVINGS_APP);
         if (idx === 1) return JSON.stringify({ ok: false, why: "missing something" });
-        if (idx === 2) return JSON.stringify(VALID_SAVINGS_APP);
+        if (idx === 2) {
+          const changed = structuredClone(VALID_SAVINGS_APP);
+          changed.app!.totals = changed.app!.totals.slice(0, -1);
+          return JSON.stringify(changed);
+        }
         return JSON.stringify({ ok: false, why: "still wrong" });
       },
     });

@@ -49,10 +49,16 @@ export function repairShape(app: Obj, isPerPersonLabel: (label: string) => boole
       (s) =>
         s.value == null && (s.type === "person" || (s.type === "text" && perEntry.has(s.id))),
     );
+    // A blank text setting feeds no calculation, so it was meant to be written each time
+    moved.push(
+      ...objects(app.settings).filter(
+        (s) => s.value == null && s.type === "text" && !moved.includes(s),
+      ),
+    );
     if (moved.length > 0) {
       app.settings = app.settings.filter((s) => !moved.includes(s as Obj));
       app.fields = [
-        ...moved.map((s) => ({ id: s.id, label: s.label, type: "person" })),
+        ...moved.map((s) => ({ id: s.id, label: s.label, type: s.type === "text" && !perEntry.has(s.id) ? "text" : "person" })),
         ...app.fields,
       ];
     }
@@ -155,6 +161,27 @@ export function repairShape(app: Obj, isPerPersonLabel: (label: string) => boole
       gave.label = label;
       app.fields = app.fields.filter((f) => f !== got);
     }
+  }
+
+  // A total built on earlier sums is the sum of what they add up
+  const sums = new Map<unknown, Obj>();
+  for (const t of objects(app.totals)) {
+    if (t.op !== "sum") continue;
+    const plus = Array.isArray(t.plus) ? t.plus : [];
+    const minus = Array.isArray(t.minus) ? t.minus : [];
+    const parts = (ids: unknown[], side: "plus" | "minus") =>
+      ids.flatMap((id) => (typeOf(id) ? [] : ((sums.get(id)?.[side] as unknown[]) ?? [])));
+    if (plus.length > 0 && minus.length === 0 && plus.every((id) => sums.has(id) && !typeOf(id))) {
+      t.plus = parts(plus, "plus");
+      t.minus = parts(plus, "minus");
+    } else if (plus.length === 0 && minus.length > 0) {
+      // "Still unpaid" is an amount, never a negative one. A yes/no box is a filter, not a number.
+      if (minus.every(isNumeric)) [t.plus, t.minus] = [minus, []];
+      else if (isObj(t.where) && minus.length === 1 && minus[0] === t.where.field && numericIds.length === 1) {
+        [t.plus, t.minus] = [[numericIds[0]], []];
+      }
+    }
+    if (t.id !== undefined && !isObj(t.where)) sums.set(t.id, t);
   }
 
   // The per-person table belongs beside the totals, not inside one of them.

@@ -1732,6 +1732,15 @@ function collectDesignNumbers(spec: AppSpec): Set<number> {
 }
 
 // Guard against unnecessary "cannot" when the core request can be built with our kinds.
+/** True when two designs calculate the same things, whatever the wording. */
+function sameWorkings(a: AppSpec, b: AppSpec): boolean {
+  const bare = (spec: AppSpec) =>
+    JSON.stringify({ ...spec, name: "", icon: "", action: null }, (key, value) =>
+      ["label", "doneLabel", "gave", "got"].includes(key) ? undefined : value,
+    );
+  return bare(a) === bare(b);
+}
+
 /** Names nobody said are left blank, so the app asks for them instead. */
 function blankUnstatedNames(reply: Reply, requestText: string): Reply {
   const script = inferExpectedScriptFromTranscript(requestText);
@@ -2766,6 +2775,9 @@ export async function textToReply(
     };
   };
 
+  // The first design, when it passed our own checks and only the checking call objected
+  let challenged: Reply | null = null;
+
   for (let attempt = 1; attempt <= 2; attempt += 1) {
     if (totalCalls >= MAX_MODEL_CALLS) break;
     designAttempts = attempt;
@@ -2865,6 +2877,11 @@ export async function textToReply(
         continue;
       }
 
+      // The retry lost a number the person stated, so the first design was the better one
+      if (challenged && freeErrors.some((e) => e.startsWith("missing stated number"))) {
+        return makeOk(challenged);
+      }
+
       // Attempt 2 salvage:
       if (priceErrors.length > 0) {
         candidate = stripInventedPrices(candidate, text, previous);
@@ -2941,12 +2958,23 @@ export async function textToReply(
       // Check rejected the design
       checkRejections += 1;
       if (attempt === 1 && totalCalls < MAX_MODEL_CALLS) {
+        if (allFreeErrors.length === 0) challenged = candidate;
         messages.push({ role: "assistant", content: chatRes.content });
         messages.push({
           role: "user",
           content: buildRetryMessage([`App check rejected design: ${checkRes.why}`]),
         });
         continue;
+      }
+
+      // The checking call is wrong more often than right. When the model stands by the same
+      // design and our own checks pass, show it.
+      if (
+        challenged?.app &&
+        allFreeErrors.length === 0 &&
+        sameWorkings(challenged.app, candidate.app)
+      ) {
+        return makeOk(candidate);
       }
 
       // Still rejected after retry -> honest "cannot" with notice & offer in right language
