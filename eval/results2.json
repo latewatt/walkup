@@ -1,693 +1,278 @@
 {
-  "runId": "v2-20261228-042854",
-  "generatedAt": "2026-12-27T23:00:56.666Z",
-  "mode": "text",
+  "runId": "v2-20261228-044222",
+  "generatedAt": "2026-12-27T23:13:08.712Z",
+  "mode": "spoken",
   "runs": 1,
   "stoppedByBudget": false,
   "budgetLimitInr": 25,
-  "totalCostInr": 1.9641,
+  "totalCostInr": 2.9531,
   "costBreakdownInr": {
     "tts": 0,
-    "stt": 0,
-    "chat": 1.9641
+    "stt": 2.205,
+    "chat": 0.7481
   },
   "overall": {
-    "total": 25,
-    "pass": 23,
-    "fail": 2,
-    "passRate": 92,
-    "medianSeconds": 0.88,
-    "slowestSeconds": 1.72
+    "total": 9,
+    "pass": 8,
+    "fail": 1,
+    "passRate": 88.9,
+    "medianSeconds": 7.64,
+    "slowestSeconds": 20.4
   },
   "sets": [
     {
-      "set": "main",
-      "total": 25,
-      "pass": 23,
-      "fail": 2,
-      "passRate": 92,
-      "medianSeconds": 0.88,
-      "slowestSeconds": 1.72,
-      "costInr": 1.9641
+      "set": "known",
+      "total": 9,
+      "pass": 8,
+      "fail": 1,
+      "passRate": 88.9,
+      "medianSeconds": 7.64,
+      "slowestSeconds": 20.4,
+      "costInr": 5.8465
     }
   ],
   "rows": [
     {
-      "set": "main",
+      "set": "known",
       "run": 1,
-      "id": "a-01",
+      "id": "k-1",
       "lang": "en-IN",
-      "who": "work",
-      "request": "I paint walls on contract. For each room I note the length and width in feet, and I charge 18 rupees per square foot. Show me the cost for each room and my total earnings.",
+      "who": "desk",
+      "request": "count how many days since I last smoked",
       "expectedOutcomes": [
         "app"
       ],
       "needsNotice": false,
       "outcome": "app",
       "kind": "list",
-      "appName": "Wall Painting Earnings",
+      "appName": "Days Since Last Smoke",
       "notice": null,
       "offer": null,
       "pass": true,
       "failures": [],
       "checked": [
         {
-          "as": "cost for the first room",
-          "expected": 2160,
+          "as": "days since last smoked",
+          "expected": 6,
           "actual": null,
-          "label": "Total earnings",
-          "ok": true
-        },
-        {
-          "as": "cost for the second room",
-          "expected": 2268,
-          "actual": null,
-          "label": "Cost for this room",
-          "ok": true
-        },
-        {
-          "as": "total painting earnings",
-          "expected": 4428,
-          "actual": null,
-          "label": "Total earnings",
+          "label": "Days since last smoked",
           "ok": true
         }
       ],
-      "seconds": 1.05,
-      "costInr": 0.074735,
-      "attempts": 1
+      "seconds": 5.5,
+      "costInr": 0.62428,
+      "attempts": 1,
+      "transcript": "Count how many days since I last smoked.",
+      "detectedLang": "en-IN"
     },
     {
-      "set": "main",
+      "set": "known",
       "run": 1,
-      "id": "a-02",
+      "id": "k-2",
       "lang": "en-IN",
       "who": "desk",
-      "request": "quick discount calculator, I type the original price and the discount percentage and it shows the final price right away",
-      "expectedOutcomes": [
-        "app"
-      ],
-      "needsNotice": false,
-      "outcome": "app",
-      "kind": "formula",
-      "appName": "Quick Discount",
-      "notice": null,
-      "offer": null,
-      "pass": true,
-      "failures": [],
-      "checked": [
-        {
-          "as": "final price after discount",
-          "expected": 2040,
-          "actual": null,
-          "label": "Final price",
-          "ok": true
-        }
-      ],
-      "seconds": 0.73,
-      "costInr": 0.070335,
-      "attempts": 1
-    },
-    {
-      "set": "main",
-      "run": 1,
-      "id": "a-03",
-      "lang": "en-IN",
-      "who": "desk",
-      "request": "bike trip petrol cost calculator: my bike gives 45 km per litre, I enter the trip distance in km and set the petrol price per litre in rupees when it changes, show the trip fuel cost",
-      "expectedOutcomes": [
-        "app"
-      ],
-      "needsNotice": false,
-      "outcome": "app",
-      "kind": "formula",
-      "appName": "Bike Trip Petrol Cost",
-      "notice": null,
-      "offer": null,
-      "pass": true,
-      "failures": [],
-      "checked": [
-        {
-          "as": "trip fuel cost",
-          "expected": 324,
-          "actual": null,
-          "label": "Trip fuel cost (Rs)",
-          "ok": true
-        }
-      ],
-      "seconds": 0.93,
-      "costInr": 0.07355,
-      "attempts": 1
-    },
-    {
-      "set": "main",
-      "run": 1,
-      "id": "a-04",
-      "lang": "en-IN",
-      "who": "desk",
-      "request": "Rohan, Priya, Kabir and Sneha are on a Goa trip. Whenever someone pays I log who paid and the amount, and want to see each person's total and how much each gets back or owes if split equally.",
+      "request": "I want to save 20000 for a phone, show how much is left",
       "expectedOutcomes": [
         "app"
       ],
       "needsNotice": false,
       "outcome": "app",
       "kind": "list",
-      "appName": "Goa Trip Split",
+      "appName": "Phone Savings",
       "notice": null,
       "offer": null,
       "pass": true,
       "failures": [],
       "checked": [
         {
-          "as": "how much Rohan gets back",
-          "expected": 1300,
+          "as": "amount left to save",
+          "expected": 12300,
           "actual": null,
-          "label": "Rohan gets back",
-          "ok": true
-        },
-        {
-          "as": "how much Kabir owes",
-          "expected": 900,
-          "actual": null,
-          "label": "Equal share",
+          "label": "Left to save",
           "ok": true
         }
       ],
-      "seconds": 0.81,
-      "costInr": 0.07233,
-      "attempts": 1
+      "seconds": 8.03,
+      "costInr": 0.875005,
+      "attempts": 1,
+      "transcript": "I want to save 20000 for a phone. Show how much is left.",
+      "detectedLang": "en-IN"
     },
     {
-      "set": "main",
+      "set": "known",
       "run": 1,
-      "id": "a-05",
+      "id": "k-3",
       "lang": "en-IN",
-      "who": "work",
-      "request": "I run a small bakery and buy flour and butter on credit from wholesalers. I need to track how much I owe each supplier when I take stock and when I pay them back.",
+      "who": "desk",
+      "request": "split the dinner bill between me and my 4 friends",
       "expectedOutcomes": [
         "app"
       ],
       "needsNotice": false,
       "outcome": "app",
-      "kind": "balance",
-      "appName": "Bakery Credit Tracker",
+      "kind": "formula",
+      "appName": "Dinner Bill Split",
+      "notice": null,
+      "offer": null,
+      "pass": false,
+      "failures": [
+        "step 2: expected to see 370 as \"what each person pays\", but result:Share per person=null (money)"
+      ],
+      "checked": [],
+      "seconds": 20.4,
+      "costInr": 1.076035,
+      "attempts": 1,
+      "transcript": "Split the dinner bill between me and my 4 friends.",
+      "detectedLang": "en-IN"
+    },
+    {
+      "set": "known",
+      "run": 1,
+      "id": "k-4",
+      "lang": "en-IN",
+      "who": "desk",
+      "request": "convert dollars to rupees",
+      "expectedOutcomes": [
+        "app"
+      ],
+      "needsNotice": false,
+      "outcome": "app",
+      "kind": "formula",
+      "appName": "Dollar to Rupee",
       "notice": null,
       "offer": null,
       "pass": true,
       "failures": [],
       "checked": [
         {
-          "as": "amount I owe Sharma Traders",
-          "expected": 1900,
+          "as": "amount in rupees",
+          "expected": 3010,
           "actual": null,
-          "label": "Sharma Traders",
-          "ok": true
-        },
-        {
-          "as": "total amount I owe suppliers",
-          "expected": 4000,
-          "actual": null,
-          "label": "Total owed to suppliers",
+          "label": "Rupees",
           "ok": true
         }
       ],
-      "seconds": 0.94,
-      "costInr": 0.0724,
-      "attempts": 1
+      "seconds": 5.12,
+      "costInr": 0.31363,
+      "attempts": 1,
+      "transcript": "Convert dollars to rupees.",
+      "detectedLang": "en-IN"
     },
     {
-      "set": "main",
+      "set": "known",
       "run": 1,
-      "id": "a-06",
+      "id": "k-5",
       "lang": "en-IN",
       "who": "desk",
-      "request": "Three of us flatmates, Vikram, Arjun and Neil, take turns buying the 20L water jar. It does not happen daily, just move to the next person whenever someone marks it bought.",
+      "request": "who is on kitchen duty today in our hostel, 4 people take turns",
       "expectedOutcomes": [
         "app"
       ],
       "needsNotice": false,
       "outcome": "app",
       "kind": "turns",
-      "appName": "Water Jar Turn",
+      "appName": "Hostel Kitchen Duty",
       "notice": null,
       "offer": null,
       "pass": true,
       "failures": [],
       "checked": [],
-      "seconds": 1.09,
-      "costInr": 0.135015,
-      "attempts": 2
+      "seconds": 15.28,
+      "costInr": 0.76134,
+      "attempts": 1,
+      "transcript": "Who is on kitchen duty today in our hostel. Four people take turns.",
+      "detectedLang": "en-IN"
     },
     {
-      "set": "main",
+      "set": "known",
       "run": 1,
-      "id": "a-07",
-      "lang": "en-IN",
-      "who": "desk",
-      "request": "keep my family birthdays and tell me how many days are left until the next birthday",
-      "expectedOutcomes": [
-        "app"
-      ],
-      "needsNotice": false,
-      "outcome": "app",
-      "kind": "list",
-      "appName": "Family Birthdays",
-      "notice": null,
-      "offer": null,
-      "pass": true,
-      "failures": [],
-      "checked": [
-        {
-          "as": "days until the next birthday",
-          "expected": 8,
-          "actual": null,
-          "label": "Days until next birthday",
-          "ok": true
-        },
-        {
-          "as": "days until the next birthday",
-          "expected": 25,
-          "actual": null,
-          "label": "Days until next birthday",
-          "ok": true
-        }
-      ],
-      "seconds": 0.78,
-      "costInr": 0.070815,
-      "attempts": 1
-    },
-    {
-      "set": "main",
-      "run": 1,
-      "id": "a-08",
-      "lang": "en-IN",
-      "who": "desk",
-      "request": "show me live IPL cricket scores and alert me whenever a wicket falls",
-      "expectedOutcomes": [
-        "cannot"
-      ],
-      "needsNotice": false,
-      "outcome": "cannot",
-      "kind": null,
-      "appName": null,
-      "notice": "This app cannot fetch live cricket scores or send real-time alerts when a wicket falls.",
-      "offer": "Track daily runs scored in a local match and show the total",
-      "pass": true,
-      "failures": [],
-      "checked": [],
-      "seconds": 0.33,
-      "costInr": 0.05986,
-      "attempts": 1
-    },
-    {
-      "set": "main",
-      "run": 1,
-      "id": "a-09",
+      "id": "k-6",
       "lang": "en-IN",
       "who": "work",
-      "request": "I roast peanuts on a cart and have to stir the pan every 4 minutes so they don't burn. Give me a repeating buzzer.",
-      "expectedOutcomes": [
-        "app"
-      ],
-      "needsNotice": true,
-      "outcome": "app",
-      "kind": "timer",
-      "appName": "Peanut Stir Timer",
-      "notice": "This timer only rings while the app stays open. It cannot run in the background.",
-      "offer": null,
-      "pass": true,
-      "failures": [],
-      "checked": [],
-      "seconds": 0.74,
-      "costInr": 0.067795,
-      "attempts": 1
-    },
-    {
-      "set": "main",
-      "run": 1,
-      "id": "a-10",
-      "lang": "hi-IN",
-      "who": "work",
-      "request": "मेरा सैलून है, इस महीने 35000 रुपये कमाने का टारगेट रखा है। रोज़ की कमाई लिखूँ और दिखे कि कुल कितना हुआ और टारगेट पूरा होने में कितना बाकी है।",
-      "expectedOutcomes": [
-        "app"
-      ],
-      "needsNotice": false,
-      "outcome": "app",
-      "kind": "list",
-      "appName": "सैलून कमाई",
-      "notice": null,
-      "offer": null,
-      "pass": true,
-      "failures": [],
-      "checked": [
-        {
-          "as": "total earned so far",
-          "expected": 16500,
-          "actual": null,
-          "label": "कुल कमाई",
-          "ok": true
-        },
-        {
-          "as": "amount left to reach target",
-          "expected": 18500,
-          "actual": null,
-          "label": "टारगेट में बाकी",
-          "ok": true
-        }
-      ],
-      "seconds": 0.96,
-      "costInr": 0.07314,
-      "attempts": 1
-    },
-    {
-      "set": "main",
-      "run": 1,
-      "id": "a-11",
-      "lang": "hi-IN",
-      "who": "work",
-      "request": "मैं सिलाई का काम करता हूँ। ग्राहक का नाम, क्या सिलना है और देने की तारीख लिखनी है। आज या उससे पहले कितने ऑर्डर देने बाकी हैं वो गिनती दिखनी चाहिए, और पूरा होने पर टिक कर सकूँ।",
-      "expectedOutcomes": [
-        "app"
-      ],
-      "needsNotice": false,
-      "outcome": "app",
-      "kind": "jobs",
-      "appName": "सिलाई ऑर्डर",
-      "notice": null,
-      "offer": null,
-      "pass": true,
-      "failures": [],
-      "checked": [
-        {
-          "as": "orders due now",
-          "expected": 3,
-          "actual": null,
-          "label": "आज या उससे पहले देने बाकी ऑर्डर",
-          "ok": true
-        },
-        {
-          "as": "orders due now after finishing one",
-          "expected": 2,
-          "actual": null,
-          "label": "आज या उससे पहले देने बाकी ऑर्डर",
-          "ok": true
-        }
-      ],
-      "seconds": 0.85,
-      "costInr": 0.07256,
-      "attempts": 1
-    },
-    {
-      "set": "main",
-      "run": 1,
-      "id": "a-12",
-      "lang": "hi-IN",
-      "who": "desk",
-      "request": "मेरी ट्रेन का लाइव स्टेटस और पीएनआर कन्फर्म हुआ या नहीं, ये चेक करने वाला ऐप बना दो।",
-      "expectedOutcomes": [
-        "cannot"
-      ],
-      "needsNotice": false,
-      "outcome": "cannot",
-      "kind": null,
-      "appName": null,
-      "notice": "इस ऐप में लाइव ट्रेन स्टेटस या पीएनआर की जानकारी चेक नहीं की जा सकती।",
-      "offer": "ट्रेन का समय और स्टेशन की जानकारी लिखकर रखने वाला ऐप बना दो",
-      "pass": true,
-      "failures": [],
-      "checked": [],
-      "seconds": 0.33,
-      "costInr": 0.059545,
-      "attempts": 1
-    },
-    {
-      "set": "main",
-      "run": 1,
-      "id": "a-13",
-      "lang": "hi-IN",
-      "who": "desk",
-      "request": "bhai roz subah apna weight kg mein likhna hai, mujhe latest weight, sabse kam, sabse zyada aur average dikhna chahiye",
-      "expectedOutcomes": [
-        "app"
-      ],
-      "needsNotice": false,
-      "outcome": "app",
-      "kind": "list",
-      "appName": "वजन रिकॉर्ड",
-      "notice": null,
-      "offer": null,
-      "pass": true,
-      "failures": [],
-      "checked": [
-        {
-          "as": "latest weight",
-          "expected": 76,
-          "actual": null,
-          "label": "सबसे नया वजन",
-          "ok": true
-        },
-        {
-          "as": "lowest weight",
-          "expected": 74,
-          "actual": null,
-          "label": "सबसे कम वजन",
-          "ok": true
-        },
-        {
-          "as": "highest weight",
-          "expected": 82,
-          "actual": null,
-          "label": "सबसे ज्यादा वजन",
-          "ok": true
-        },
-        {
-          "as": "average weight",
-          "expected": 77.5,
-          "actual": null,
-          "label": "औसत वजन",
-          "ok": true
-        }
-      ],
-      "seconds": 0.72,
-      "costInr": 0.07096,
-      "attempts": 1
-    },
-    {
-      "set": "main",
-      "run": 1,
-      "id": "a-14",
-      "lang": "hi-IN",
-      "who": "work",
-      "request": "yaar meri nariyal pani ki dukaan hai, ek nariyal 50 rupaye ka hai. Har nariyal pe ek baar tap karun aur aaj ki kul kamai dikhe",
-      "expectedOutcomes": [
-        "app"
-      ],
-      "needsNotice": false,
-      "outcome": "app",
-      "kind": "counter",
-      "appName": "नारियल पानी कमाई",
-      "notice": null,
-      "offer": null,
-      "pass": true,
-      "failures": [],
-      "checked": [
-        {
-          "as": "today's coconut earnings",
-          "expected": 350,
-          "actual": null,
-          "label": "बिका नारियल amount",
-          "ok": true
-        },
-        {
-          "as": "next day's coconut earnings",
-          "expected": 200,
-          "actual": null,
-          "label": "बिका नारियल amount",
-          "ok": true
-        }
-      ],
-      "seconds": 0.83,
-      "costInr": 0.07096,
-      "attempts": 1
-    },
-    {
-      "set": "main",
-      "run": 1,
-      "id": "a-15",
-      "lang": "kn-IN",
-      "who": "work",
-      "request": "ನನ್ನ ಬೇಕರಿಯಲ್ಲಿ ಓವನ್, ಮಿಕ್ಸರ್, ಫ್ರಿಡ್ಜ್ ಎಲ್ಲಾ ಎಷ್ಟು ದಿನಕ್ಕೊಮ್ಮೆ ಕ್ಲೀನ್ ಮಾಡ್ಬೇಕು ಅಂತ ಮರೆತುಹೋಗುತ್ತೆ. ಪ್ರತಿ ಮೆಷಿನ್ ಹೆಸರು, ಎಷ್ಟು ದಿನಕ್ಕೊಮ್ಮೆ, ಕೊನೆ ಸಲ ಯಾವಾಗ ಮಾಡಿದ್ದು ಬರೆದಿಡ್ಬೇಕು. ಇವತ್ತು ಯಾವುದು ಬಾಕಿ ಇದೆ ಮತ್ತು ಒಟ್ಟು ಎಷ್ಟು ಬಾಕಿ ಇವೆ ಅಂತ ತೋರಿಸ್ಬೇಕು.",
+      "request": "I sell plants and forget which ones need watering today",
       "expectedOutcomes": [
         "app"
       ],
       "needsNotice": false,
       "outcome": "app",
       "kind": "cycle",
-      "appName": "ಬೇಕರಿ ಮೆಷಿನ್ ಸ್ವಚ್ಛತೆ",
+      "appName": "Plant Watering",
       "notice": null,
       "offer": null,
       "pass": true,
       "failures": [],
-      "checked": [
-        {
-          "as": "machines due for cleaning today",
-          "expected": 2,
-          "actual": null,
-          "label": "ಇವತ್ತು ಬಾಕಿ ಇರುವ ಮೆಷಿನ್ ಗಳು",
-          "ok": true
-        }
-      ],
-      "seconds": 0.98,
-      "costInr": 0.07363,
-      "attempts": 1
-    },
-    {
-      "set": "main",
-      "run": 1,
-      "id": "a-16",
-      "lang": "kn-IN",
-      "who": "desk",
-      "request": "ನಮ್ಮ ಫ್ಲಾಟ್‌ನಲ್ಲಿ ಕಿರಣ್, ದೀಪಾ ಮತ್ತು ಸುರೇಶ್ ಪ್ರತಿ ವಾರ ಒಬ್ಬೊಬ್ಬರು ಕಸ ಹಾಕೋ ಡ್ಯೂಟಿ ತಗೋತೀವಿ. ಈ ವಾರ ಯಾರ ಸರದಿ ಅಂತ ತೋರಿಸೋ ಆ್ಯಪ್ ಬೇಕು.",
-      "expectedOutcomes": [
-        "app"
-      ],
-      "needsNotice": false,
-      "outcome": "app",
-      "kind": "turns",
-      "appName": "ಕಸ ಡ್ಯೂಟಿ ಸರದಿ",
-      "notice": null,
-      "offer": null,
-      "pass": false,
-      "failures": [
-        "step 1: expected turn \"ಕಿರಣ್\", got \"Kiran\""
-      ],
       "checked": [],
-      "seconds": 1.19,
-      "costInr": 0.13433,
-      "attempts": 2
+      "seconds": 17.86,
+      "costInr": 1.19307,
+      "attempts": 1,
+      "transcript": "I sell plants and forget which ones need watering today.",
+      "detectedLang": "en-IN"
     },
     {
-      "set": "main",
+      "set": "known",
       "run": 1,
-      "id": "a-17",
-      "lang": "ta-IN",
-      "who": "work",
-      "request": "என் கடையில் மூணு பசங்க வேலை செய்றாங்க: கார்த்திக், பாலா, செந்தில். தினமும் யார் எவ்ளோ சேல்ஸ் பண்ணாங்கன்னு பதிஞ்சு, ஆளுக்கு மொத்தம் எவ்ளோ சேல்ஸ் ஆச்சுன்னு பார்க்கணும்.",
-      "expectedOutcomes": [
-        "app"
-      ],
-      "needsNotice": false,
-      "outcome": "app",
-      "kind": "list",
-      "appName": "கடையில் விற்பனை",
-      "notice": null,
-      "offer": null,
-      "pass": true,
-      "failures": [],
-      "checked": [
-        {
-          "as": "total sales by Karthik",
-          "expected": 4150,
-          "actual": null,
-          "label": "கார்த்திக்",
-          "ok": true
-        },
-        {
-          "as": "total sales by Senthil",
-          "expected": 1600,
-          "actual": null,
-          "label": "செந்தில்",
-          "ok": true
-        }
-      ],
-      "seconds": 0.92,
-      "costInr": 0.072845,
-      "attempts": 1
-    },
-    {
-      "set": "main",
-      "run": 1,
-      "id": "a-18",
-      "lang": "ta-IN",
+      "id": "k-7",
+      "lang": "en-IN",
       "who": "desk",
-      "request": "என் தேர்வுக்கு இன்னும் எத்தனை நாள் இருக்குன்னு காட்டணும், தேர்வு தேதியை நான் ஆப்புல போட்டுப்பேன். கூடவே தினமும் எத்தனை மணி நேரம் படிச்சேன்னு எழுதி மொத்த மணி நேரமும் பார்க்கணும்.",
+      "request": "track my baby's feeding times",
       "expectedOutcomes": [
         "app"
       ],
       "needsNotice": false,
       "outcome": "app",
       "kind": "list",
-      "appName": "தேர்வு தயாரிப்பு",
+      "appName": "Baby Feeding Tracker",
       "notice": null,
       "offer": null,
       "pass": true,
       "failures": [],
       "checked": [
         {
-          "as": "days left until exam",
-          "expected": 19,
+          "as": "hours since last feeding",
+          "expected": 5,
           "actual": null,
-          "label": "தேர்வு வரை உள்ள நாட்கள்",
-          "ok": true
-        },
-        {
-          "as": "total hours studied",
-          "expected": 8,
-          "actual": null,
-          "label": "மொத்த மணி நேரம்",
+          "label": "Hours since last feeding",
           "ok": true
         }
       ],
-      "seconds": 0.78,
-      "costInr": 0.071095,
-      "attempts": 1
+      "seconds": 5.11,
+      "costInr": 0.31439,
+      "attempts": 1,
+      "transcript": "Track my baby's feeding times.",
+      "detectedLang": "en-IN"
     },
     {
-      "set": "main",
+      "set": "known",
       "run": 1,
-      "id": "a-19",
-      "lang": "te-IN",
-      "who": "work",
-      "request": "నాది కూరగాయల హోల్‌సేల్ దుకాణం. చిల్లర వ్యాపారులు అరువు తీసుకుని తర్వాత డబ్బులు ఇస్తారు. ఎవరి దగ్గర ఎంత బాకీ ఉందో, మొత్తం ఎంత రావాలో చూడాలి.",
+      "id": "k-8",
+      "lang": "en-IN",
+      "who": "desk",
+      "request": "remind me to drink water every hour",
       "expectedOutcomes": [
         "app"
       ],
-      "needsNotice": false,
+      "needsNotice": true,
       "outcome": "app",
-      "kind": "balance",
-      "appName": "కూరగాయల బకాయిలు",
-      "notice": null,
+      "kind": "timer",
+      "appName": "Water Reminder",
+      "notice": "This app will ring while it stays open. It cannot run in the background.",
       "offer": null,
       "pass": true,
       "failures": [],
-      "checked": [
-        {
-          "as": "amount Raju owes",
-          "expected": 1750,
-          "actual": null,
-          "label": "రాజు",
-          "ok": true
-        },
-        {
-          "as": "total amount owed to me",
-          "expected": 3650,
-          "actual": null,
-          "label": "మొత్తం రావాల్సిన బకాయి",
-          "ok": true
-        }
-      ],
-      "seconds": 0.9,
-      "costInr": 0.07214,
-      "attempts": 1
+      "checked": [],
+      "seconds": 7.64,
+      "costInr": 0.37833,
+      "attempts": 1,
+      "transcript": "Remind me to drink water every hour.",
+      "detectedLang": "en-IN"
     },
     {
-      "set": "main",
+      "set": "known",
       "run": 1,
-      "id": "a-20",
-      "lang": "te-IN",
-      "who": "work",
-      "request": "మా ఊర్లో రేపు వర్షం పడుతుందా లేదా అని లైవ్ వాతావరణం చెప్పే యాప్ చేయండి, పంటకు నీళ్ళు పెట్టాలా వద్దా తెలుసుకోవాలి.",
+      "id": "k-9",
+      "lang": "en-IN",
+      "who": "desk",
+      "request": "make me a quiz about Indian history",
       "expectedOutcomes": [
         "cannot"
       ],
@@ -695,184 +280,16 @@
       "outcome": "cannot",
       "kind": null,
       "appName": null,
-      "notice": "లైవ్ వాతావరణ సమాచారం ఈ యాప్ ద్వారా పొందలేము. పంటకు నీళ్ళు పెట్టాలా వద్దా అనేది మీ స్థానిక వాతావరణ నివేదిక ఆధారంగా నిర్ణయించుకోండి.",
-      "offer": "పంటకు ఎప్పుడు నీళ్ళు పెట్టాలో గుర్తుచేసే యాప్ తయారు చేయండి",
+      "notice": "This app cannot create interactive quizzes or store questions and answers for a quiz.",
+      "offer": "Track daily quiz scores for a group of friends",
       "pass": true,
       "failures": [],
       "checked": [],
-      "seconds": 0.38,
-      "costInr": 0.06019,
-      "attempts": 1
-    },
-    {
-      "set": "main",
-      "run": 1,
-      "id": "a-21",
-      "lang": "mr-IN",
-      "who": "work",
-      "request": "मी कापसाचा दलाल आहे. वजन क्विंटलमध्ये आणि भाव रुपये प्रति क्विंटल टाकला की एकूण रक्कम आणि माझं 2 टक्के कमिशन लगेच दिसायला हवं.",
-      "expectedOutcomes": [
-        "app"
-      ],
-      "needsNotice": false,
-      "outcome": "app",
-      "kind": "formula",
-      "appName": "कापूस दलाली",
-      "notice": null,
-      "offer": null,
-      "pass": true,
-      "failures": [],
-      "checked": [
-        {
-          "as": "total bill amount",
-          "expected": 108000,
-          "actual": null,
-          "label": "एकूण रक्कम",
-          "ok": true
-        },
-        {
-          "as": "2 percent commission",
-          "expected": 2160,
-          "actual": null,
-          "label": "माझं कमिशन",
-          "ok": true
-        }
-      ],
-      "seconds": 0.88,
-      "costInr": 0.072475,
-      "attempts": 1
-    },
-    {
-      "set": "main",
-      "run": 1,
-      "id": "a-22",
-      "lang": "bn-IN",
-      "who": "desk",
-      "request": "বাবার চোখের ড্রপ কখন দিলাম সেটা সময় লিখে রাখতে চাই, আর শেষবার ড্রপ দেওয়ার পর কত ঘণ্টা হয়েছে সেটা যেন সামনেই দেখায়।",
-      "expectedOutcomes": [
-        "app"
-      ],
-      "needsNotice": false,
-      "outcome": "app",
-      "kind": "list",
-      "appName": "চোখের ড্রপ লগ",
-      "notice": null,
-      "offer": null,
-      "pass": true,
-      "failures": [],
-      "checked": [
-        {
-          "as": "hours since last eye drops",
-          "expected": 6,
-          "actual": null,
-          "label": "শেষ ড্রপের পর ঘণ্টা",
-          "ok": true
-        }
-      ],
-      "seconds": 0.69,
-      "costInr": 0.06842,
-      "attempts": 1
-    },
-    {
-      "set": "main",
-      "run": 1,
-      "id": "a-23",
-      "lang": "gu-IN",
-      "who": "work",
-      "request": "મારી નાસ્તાની લારી છે. રોજની આવક અને માલનો ખર્ચ લખવો છે, મહિનામાં 40000 ચોખ્ખો નફો કરવાનો ટાર્ગેટ છે, તો અત્યાર સુધી કેટલો નફો થયો અને ટાર્ગેટમાં કેટલા બાકી છે એ બતાવો.",
-      "expectedOutcomes": [
-        "app"
-      ],
-      "needsNotice": false,
-      "outcome": "app",
-      "kind": "list",
-      "appName": "નાસ્તાની લારી નફો",
-      "notice": null,
-      "offer": null,
-      "pass": true,
-      "failures": [],
-      "checked": [
-        {
-          "as": "total net profit so far",
-          "expected": 9200,
-          "actual": null,
-          "label": "અત્યાર સુધીનો નફો",
-          "ok": true
-        },
-        {
-          "as": "amount left to reach profit target",
-          "expected": 30800,
-          "actual": null,
-          "label": "ટાર્ગેટમાં બાકી",
-          "ok": true
-        }
-      ],
-      "seconds": 1.16,
-      "costInr": 0.07824,
-      "attempts": 1
-    },
-    {
-      "set": "main",
-      "run": 1,
-      "id": "a-24",
-      "lang": "ml-IN",
-      "who": "desk",
-      "request": "വീട്ടിലെ ഗ്യാസ് സിലിണ്ടർ എപ്പോഴാണ് മാറിയതെന്ന് ഓർക്കാൻ പറ്റുന്നില്ല. മാറ്റിയ തീയതിയും വിലയും എഴുതി വയ്ക്കണം, അവസാനം മാറിയിട്ട് എത്ര ദിവസമായി എന്നും ശരാശരി വിലയും കാണിക്കണം.",
-      "expectedOutcomes": [
-        "app"
-      ],
-      "needsNotice": false,
-      "outcome": "app",
-      "kind": "list",
-      "appName": "ഗ്യാസ് സിലിണ്ടർ രേഖ",
-      "notice": null,
-      "offer": null,
-      "pass": true,
-      "failures": [],
-      "checked": [
-        {
-          "as": "days since last gas cylinder",
-          "expected": 9,
-          "actual": null,
-          "label": "അവസാനം മാറിയിട്ട് ദിവസങ്ങൾ",
-          "ok": true
-        },
-        {
-          "as": "average gas cylinder price",
-          "expected": 910,
-          "actual": null,
-          "label": "ശരാശരി വില",
-          "ok": true
-        }
-      ],
-      "seconds": 0.9,
-      "costInr": 0.072795,
-      "attempts": 1
-    },
-    {
-      "set": "main",
-      "run": 1,
-      "id": "a-25",
-      "lang": "pa-IN",
-      "who": "work",
-      "request": "ਮੇਰਾ ਟਰੈਕਟਰ ਕਿਰਾਏ 'ਤੇ ਚੱਲਦਾ ਹੈ। ਕਿਸਾਨ ਦਾ ਨਾਮ, ਕਿਰਾਏ ਦੀ ਰਕਮ ਤੇ ਪੈਸੇ ਮਿਲੇ ਜਾਂ ਨਹੀਂ ਲਿਖਣਾ ਹੈ। ਕਿੰਨੇ ਪੈਸੇ ਹਾਲੇ ਬਾਕੀ ਨੇ ਤੇ ਕੁੱਲ ਕਿੰਨੀ ਕਮਾਈ ਹੋਈ, ਦੋਵੇਂ ਦਿਸਣੇ ਚਾਹੀਦੇ ਨੇ।",
-      "expectedOutcomes": [
-        "app"
-      ],
-      "needsNotice": false,
-      "outcome": "cannot",
-      "kind": null,
-      "appName": null,
-      "notice": "ਇਹ ਕੰਮ ਇਸ ਐਪ ਵਿੱਚ ਆਪਣੇ ਆਪ ਨਹੀਂ ਹੋ ਸਕਦਾ।",
-      "offer": "ਰੋਜ਼ ਦਾ ਹਿਸਾਬ ਲਿਖ ਕੇ ਕੁੱਲ ਦਿਖਾਉਣ ਵਾਲਾ ਐਪ ਬਣਾ ਦਿਓ",
-      "pass": false,
-      "failures": [
-        "wrong outcome: got \"cannot\", expected app"
-      ],
-      "checked": [],
-      "seconds": 1.72,
-      "costInr": 0.14392,
-      "attempts": 2
+      "seconds": 5.48,
+      "costInr": 0.3104,
+      "attempts": 1,
+      "transcript": "Make me a quiz about Indian history.",
+      "detectedLang": "en-IN"
     }
   ]
 }
