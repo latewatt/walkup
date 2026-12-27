@@ -17,6 +17,8 @@ export interface VoicePendingState {
   entries: UseEntry[];
   say?: UseSayToken;
   heard?: string;
+  demoAudioUrl?: string;
+  isGeneratedVoice?: boolean;
 }
 
 export interface VoiceConfirmOverlayProps {
@@ -54,7 +56,24 @@ export function VoiceConfirmOverlay({
   let directionBadge: { text: string; ok: boolean } | null = null;
   const detailLines: Array<{ label: string; value: string; fieldId?: string }> = [];
 
-  if (spec.kind === "calculator" && spec.calculator) {
+  if (spec.kind === "counter" && spec.counter) {
+    let totalAdded = 0;
+    for (const e of pending.entries) {
+      const item =
+        spec.counter.items.find((it) => it.id === e.item) ??
+        spec.counter.items[0];
+      if (!item) continue;
+      const times = Math.max(1, Math.min(100, Math.round(e.times ?? 1)));
+      const addedCount = item.step * times;
+      totalAdded += addedCount;
+      detailLines.push({
+        label: item.label,
+        value: `+${formatIndianNumber(addedCount, { maxDecimals: 0 })}`,
+      });
+    }
+    headlineText = `+${formatIndianNumber(totalAdded || 1, { maxDecimals: 0 })}`;
+    headlineLabel = spec.name;
+  } else if (spec.kind === "calculator" && spec.calculator) {
     const quantities: Record<string, number> = {};
     for (const e of pending.entries) {
       if (e.item) {
@@ -176,9 +195,16 @@ export function VoiceConfirmOverlay({
     >
       <div class="wu-voice-card">
         <div class="wu-voice-card-top">
-          <span class="wu-voice-card-kicker">{headlineLabel || spec.name}</span>
+          <div class="wu-voice-kicker-group">
+            <span class="wu-voice-card-kicker">{headlineLabel || spec.name}</span>
+            {pending.isGeneratedVoice && (
+              <span class="wu-voice-gen-pill" data-testid="generated-voice-label">
+                {strings.generatedVoice}
+              </span>
+            )}
+          </div>
           <div class="wu-voice-top-actions">
-            {pending.say && (
+            {(pending.say || pending.demoAudioUrl) && (
               <button
                 type="button"
                 class={`wu-voice-icon-btn ${speaking ? "wu-voice-icon-btn--active" : ""}`}
@@ -291,6 +317,8 @@ export interface VoiceAnswerState {
   spokenText?: string;
   wasSpoken: boolean;
   uncertainQuestion?: string;
+  demoAudioUrl?: string;
+  isGeneratedVoice?: boolean;
 }
 
 export interface VoiceAnswerOverlayProps {
@@ -320,11 +348,18 @@ export function VoiceAnswerOverlay({
     >
       <div class="wu-voice-card">
         <div class="wu-voice-card-top">
-          <span class="wu-voice-card-kicker">
-            {answer.uncertainQuestion
-              ? `${answer.uncertainQuestion} · ${answer.label}`
-              : answer.label}
-          </span>
+          <div class="wu-voice-kicker-group">
+            <span class="wu-voice-card-kicker">
+              {answer.uncertainQuestion
+                ? `${answer.uncertainQuestion} · ${answer.label}`
+                : answer.label}
+            </span>
+            {answer.isGeneratedVoice && (
+              <span class="wu-voice-gen-pill" data-testid="generated-voice-label">
+                {strings.generatedVoice}
+              </span>
+            )}
+          </div>
           <div class="wu-voice-top-actions">
             {answer.wasSpoken && onReplayLocal && (
               <button

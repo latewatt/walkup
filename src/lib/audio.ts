@@ -844,3 +844,169 @@ export async function playSpokenAudio(
     onState?.(false);
   }
 }
+
+export type DemoAudioOutcome = "played" | "blocked" | "stopped";
+
+/**
+ * Fetches and plays a pre-generated static audio file under `/demo/...`.
+ * Never calls `/api/say`. Fetches lazily when called and caches the blob URL.
+ * Returns `"blocked"` if autoplay/audio is unavailable so callers can still advance with text.
+ */
+export async function playDemoAudioUrl(
+  url: string,
+  opts?: {
+    signal?: AbortSignal;
+    maxWaitMs?: number;
+    onState?: (speaking: boolean) => void;
+  },
+): Promise<DemoAudioOutcome> {
+  if (opts?.signal?.aborted) return "stopped";
+  stopSpokenAudio();
+
+  const controller = new AbortController();
+  activeAbort = controller;
+  const onExternalAbort = () => {
+    controller.abort();
+    stopSpokenAudio();
+  };
+  opts?.signal?.addEventListener("abort", onExternalAbort, { once: true });
+
+  const mime = url.endsWith(".mp3") ? "audio/mpeg" : "audio/wav";
+  const maxWaitMs = opts?.maxWaitMs ?? 12_000;
+
+  try {
+    let blobUrl = blobUrlCache.get(url);
+    let arrayBuf: ArrayBuffer | null = null;
+
+    if (!blobUrl) {
+      const res = await fetch(url, { signal: controller.signal });
+      if (!res.ok) return "blocked";
+      arrayBuf = await res.arrayBuffer();
+      if (controller.signal.aborted) return "stopped";
+      const blob = new Blob([arrayBuf], { type: mime });
+      blobUrl = URL.createObjectURL(blob);
+      blobUrlCache.set(url, blobUrl);
+    }
+
+    if (controller.signal.aborted) return "stopped";
+
+    const el = getSharedAudioElement();
+    if (el) {
+      el.muted = false;
+      el.src = blobUrl;
+      opts?.onState?.(true);
+      try {
+        const result = await new Promise<DemoAudioOutcome>((resolve, reject) => {
+          let settled = false;
+          const finish = (outcome: DemoAudioOutcome) => {
+            if (settled) return;
+            settled = true;
+            window.clearTimeout(safetyTimer);
+            el.onended = null;
+            el.onerror = null;
+            controller.signal.removeEventListener("abort", onAbortPlay);
+            resolve(outcome);
+          };
+          const onAbortPlay = () => finish("stopped");
+          controller.signal.addEventListener("abort", onAbortPlay, { once: true });
+
+          const safetyTimer = window.setTimeout(() => {
+            finish("played");
+          }, maxWaitMs);
+
+          el.onended = () => finish("played");
+          el.onerror = () => {
+            if (settled) return;
+            settled = true;
+            window.clearTimeout(safetyTimer);
+            el.onended = null;
+            el.onerror = null;
+            controller.signal.removeEventListener("abort", onAbortPlay);
+            reject(new Error("Audio playback error"));
+          };
+          const playPromise = el.play();
+          if (playPromise && typeof playPromise.catch === "function") {
+            playPromise.catch((err) => {
+              if (settled) return;
+              settled = true;
+              window.clearTimeout(safetyTimer);
+              el.onended = null;
+              el.onerror = null;
+              controller.signal.removeEventListener("abort", onAbortPlay);
+              reject(err);
+            });
+          }
+        });
+        try {
+          el.pause();
+          el.removeAttribute("src");
+          el.load();
+          lastPlaybackStoppedAt = Date.now();
+        } catch {
+          // Ignore
+        }
+        opts?.onState?.(false);
+        return result;
+      } catch {
+        opts?.onState?.(false);
+        if (controller.signal.aborted) return "stopped";
+        // Fall through to AudioContext playback if <audio>.play() failed
+      }
+    }
+
+    const ctx = getAudioContext();
+    if (ctx && !controller.signal.aborted) {
+      if (!arrayBuf) {
+        const res = await fetch(url, { signal: controller.signal });
+        if (!res.ok) return "blocked";
+        arrayBuf = await res.arrayBuffer();
+      }
+      if (controller.signal.aborted) return "stopped";
+      const running = await resumeContextWithTimeout(ctx, 250);
+      if (!running) return "blocked";
+      const decoded = await ctx.decodeAudioData(arrayBuf.slice(0));
+      if (controller.signal.aborted) return "stopped";
+      const result = await new Promise<DemoAudioOutcome>((resolve) => {
+        let settled = false;
+        const finish = (outcome: DemoAudioOutcome) => {
+          if (settled) return;
+          settled = true;
+          window.clearTimeout(safetyTimer);
+          controller.signal.removeEventListener("abort", onAbortBuf);
+          activeBufferSource = null;
+          lastPlaybackStoppedAt = Date.now();
+          opts?.onState?.(false);
+          resolve(outcome);
+        };
+        const src = ctx.createBufferSource();
+        src.buffer = decoded;
+        src.connect(ctx.destination);
+        activeBufferSource = src;
+        opts?.onState?.(true);
+        const onAbortBuf = () => {
+          try {
+            src.stop();
+          } catch {
+            // Ignore
+          }
+          finish("stopped");
+        };
+        controller.signal.addEventListener("abort", onAbortBuf, { once: true });
+        const safetyTimer = window.setTimeout(() => finish("played"), maxWaitMs);
+        src.onended = () => finish("played");
+        src.start(0);
+      });
+      return result;
+    }
+
+    return "blocked";
+  } catch {
+    opts?.onState?.(false);
+    return controller.signal.aborted ? "stopped" : "blocked";
+  } finally {
+    opts?.signal?.removeEventListener("abort", onExternalAbort);
+    if (activeAbort === controller) {
+      activeAbort = null;
+    }
+  }
+}

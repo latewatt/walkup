@@ -66,6 +66,9 @@ export interface MomentCopy {
   errTooLong: string;
   errGeneric: string;
   secondsLeft: (n: number) => string;
+  demoStop: string;
+  demoPlaying: string;
+  generatedVoice: string;
 }
 
 const COPY: Record<UiLang, MomentCopy> = {
@@ -114,6 +117,9 @@ const COPY: Record<UiLang, MomentCopy> = {
     errTooLong: "That recording was too long. Please keep it under 28 seconds.",
     errGeneric: "Something went wrong. Please try again.",
     secondsLeft: (n) => `${n}s left`,
+    demoStop: "Stop",
+    demoPlaying: "Playing example",
+    generatedVoice: "Generated voice",
   },
   hi: {
     holdOrTap: "बोलने के लिए दबाएँ",
@@ -160,6 +166,9 @@ const COPY: Record<UiLang, MomentCopy> = {
     errTooLong: "रिकॉर्डिंग ज़्यादा लंबी हो गई। 28 सेकंड के अंदर बोलें।",
     errGeneric: "कुछ गड़बड़ हो गई। कृपया फिर कोशिश करें।",
     secondsLeft: (n) => `${n} सेकंड बाकी`,
+    demoStop: "रोकें",
+    demoPlaying: "उदाहरण चल रहा है",
+    generatedVoice: "बनाई गई आवाज़",
   },
   kn: {
     holdOrTap: "ಮಾತಾಡಲು ಒತ್ತಿ",
@@ -206,6 +215,9 @@ const COPY: Record<UiLang, MomentCopy> = {
     errTooLong: "ರೆಕಾರ್ಡಿಂಗ್ ತುಂಬಾ ಉದ್ದವಾಯಿತು. 28 ಸೆಕೆಂಡ್ ಒಳಗೆ ಹೇಳಿ.",
     errGeneric: "ಏನೋ ತೊಂದರೆಯಾಯಿತು. ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.",
     secondsLeft: (n) => `${n} ಸೆಕೆಂಡ್ ಬಾಕಿ`,
+    demoStop: "ನಿಲ್ಲಿಸಿ",
+    demoPlaying: "ಉದಾಹರಣೆ ನಡೆಯುತ್ತಿದೆ",
+    generatedVoice: "ತಯಾರಿಸಿದ ಧ್ವನಿ",
   },
   ta: {
     holdOrTap: "பேச அழுத்தவும்",
@@ -252,6 +264,9 @@ const COPY: Record<UiLang, MomentCopy> = {
     errTooLong: "பதிவு மிக நீளமாக இருந்தது. 28 நொடிகளுக்குள் பேசுங்கள்.",
     errGeneric: "ஏதோ தவறு நடந்துவிட்டது. மீண்டும் முயற்சிக்கவும்.",
     secondsLeft: (n) => `${n} நொடி மீதம்`,
+    demoStop: "நிறுத்து",
+    demoPlaying: "உதாரணம் இயங்குகிறது",
+    generatedVoice: "உருவாக்கப்பட்ட குரல்",
   },
   te: {
     holdOrTap: "మాట్లాడటానికి నొక్కండి",
@@ -298,6 +313,9 @@ const COPY: Record<UiLang, MomentCopy> = {
     errTooLong: "రికార్డింగ్ చాలా పొడవుగా ఉంది. 28 సెకన్లలోపు చెప్పండి.",
     errGeneric: "ఏదో పొరపాటు జరిగింది. మళ్ళీ ప్రయత్నించండి.",
     secondsLeft: (n) => `${n} సెకన్లు మిగిలాయి`,
+    demoStop: "ఆపు",
+    demoPlaying: "ఉదాహరణ నడుస్తోంది",
+    generatedVoice: "తయారు చేసిన గొంతు",
   },
   bn: {
     holdOrTap: "বলতে চাপুন",
@@ -344,6 +362,9 @@ const COPY: Record<UiLang, MomentCopy> = {
     errTooLong: "রেকর্ডিং বেশি বড় হয়েছে। ২৮ সেকেন্ডের মধ্যে বলুন।",
     errGeneric: "কিছু সমস্যা হয়েছে। আবার চেষ্টা করুন।",
     secondsLeft: (n) => `${n} সেকেন্ড বাকি`,
+    demoStop: "থামান",
+    demoPlaying: "উদাহরণ চলছে",
+    generatedVoice: "তৈরি করা কণ্ঠ",
   },
   mr: {
     holdOrTap: "बोलण्यासाठी दाबा",
@@ -390,6 +411,9 @@ const COPY: Record<UiLang, MomentCopy> = {
     errTooLong: "रेकॉर्डिंग खूप मोठे झाले. २८ सेकंदांपेक्षा कमी बोला.",
     errGeneric: "काहीतरी बिघडले. कृपया पुन्हा प्रयत्न करा.",
     secondsLeft: (n) => `${n} सेकंद बाकी`,
+    demoStop: "थांबवा",
+    demoPlaying: "उदाहरण सुरू आहे",
+    generatedVoice: "तयार केलेला आवाज",
   },
   gu: {
     holdOrTap: "બોલવા માટે દબાવો",
@@ -436,6 +460,9 @@ const COPY: Record<UiLang, MomentCopy> = {
     errTooLong: "રેકોર્ડિંગ બહુ લાંબું થઈ ગયું. ૨૮ સેકન્ડમાં બોલો.",
     errGeneric: "કંઈક ગરબડ થઈ. કૃપા કરીને ફરી પ્રયત્ન કરો.",
     secondsLeft: (n) => `${n} સેકન્ડ બાકી`,
+    demoStop: "રોકો",
+    demoPlaying: "ઉદાહરણ ચાલી રહ્યું છે",
+    generatedVoice: "બનાવેલો અવાજ",
   },
   ml: {
     holdOrTap: "സംസാരിക്കാൻ അമർത്തുക",
@@ -482,6 +509,9 @@ const COPY: Record<UiLang, MomentCopy> = {
     errTooLong: "റെക്കോർഡിംഗ് വളരെ നീണ്ടുപോയി. 28 സെക്കൻഡിനുള്ളിൽ പറയുക.",
     errGeneric: "എന്തോ പിശക് സംഭവിച്ചു. വീണ്ടും ശ്രമിക്കുക.",
     secondsLeft: (n) => `${n} സെക്കൻഡ് ബാക്കി`,
+    demoStop: "നിർത്തുക",
+    demoPlaying: "ഉദാഹരണം കാണിക്കുന്നു",
+    generatedVoice: "നിർമ്മിച്ച ശബ്ദം",
   },
   pa: {
     holdOrTap: "ਬੋਲਣ ਲਈ ਦਬਾਓ",
@@ -528,6 +558,9 @@ const COPY: Record<UiLang, MomentCopy> = {
     errTooLong: "ਰਿਕਾਰਡਿੰਗ ਬਹੁਤ ਲੰਬੀ ਹੋ ਗਈ। 28 ਸਕਿੰਟਾਂ ਦੇ ਅੰਦਰ ਬੋਲੋ।",
     errGeneric: "ਕੁਝ ਗੜਬੜ ਹੋ ਗਈ। ਕਿਰਪਾ ਕਰਕੇ ਮੁੜ ਕੋਸ਼ਿਸ਼ ਕਰੋ।",
     secondsLeft: (n) => `${n} ਸਕਿੰਟ ਬਾਕੀ`,
+    demoStop: "ਰੋਕੋ",
+    demoPlaying: "ਉਦਾਹਰਨ ਚੱਲ ਰਹੀ ਹੈ",
+    generatedVoice: "ਬਣਾਈ ਗਈ ਆਵਾਜ਼",
   },
   od: {
     holdOrTap: "କହିବାକୁ ଦବାନ୍ତୁ",
@@ -574,6 +607,9 @@ const COPY: Record<UiLang, MomentCopy> = {
     errTooLong: "ରେକର୍ଡିଂ ବହୁତ ଲମ୍ବା ହେଲା। ୨୮ ସେକେଣ୍ଡ ଭିତରେ କୁହନ୍ତୁ।",
     errGeneric: "କିଛି ଅସୁବିଧା ହେଲା। ଦୟାକରି ପୁଣି ଚେଷ୍ଟା କରନ୍ତୁ।",
     secondsLeft: (n) => `${n} ସେକେଣ୍ଡ ବାକି`,
+    demoStop: "ରୋକନ୍ତୁ",
+    demoPlaying: "ଉଦାହରଣ ଚାଲୁଛି",
+    generatedVoice: "ତିଆରି ହୋଇଥିବା ସ୍ୱର",
   },
 };
 

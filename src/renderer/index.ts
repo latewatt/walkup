@@ -1,4 +1,8 @@
-export { AppView, type AppViewProps } from "./AppView";
+export {
+  AppView,
+  type AppViewProps,
+  type AppViewDemoBridge,
+} from "./AppView";
 export { pickTheme, THEMES, type AppTheme } from "./theme";
 export { normalizeLang, formatMoney, formatMoneyPaise, formatIndianNumber } from "./format";
 export { getStrings, STRINGS, type StringKey, type UiLang } from "./strings";
