@@ -47,6 +47,8 @@ export interface LookupAnswer {
   nextName?: string | null;
   /** Elapsed minutes when kind === "hours" */
   elapsedMinutes?: number;
+  /** True when answering how much remains to reach `spec.goal` */
+  goalLeft?: boolean;
   period?: SpecTotal["period"];
   totalOp?: SpecTotal["op"];
 }
@@ -514,6 +516,29 @@ export function answerLookup(
   }
 
   // 6. TOTAL (default)
+  // Goal remaining lookup (e.g. "how many left" on a counter/savings goal)
+  if (
+    spec.goal &&
+    lookup.ref &&
+    /^(left|remaining|goal_left|बाकी)$/i.test(lookup.ref.trim())
+  ) {
+    const goalFacts = computeAll(spec, state, now).filter(
+      (f) => f.where === "goal",
+    );
+    const leftFact = goalFacts[1];
+    const goalTotal = spec.totals.find((t) => t.id === spec.goal!.of);
+    if (leftFact && typeof leftFact.value === "number") {
+      return {
+        found: true,
+        headline: leftFact.text,
+        label: goalTotal?.label ?? spec.name,
+        value: leftFact.value,
+        kind: leftFact.unit === "money" ? "money" : "count",
+        goalLeft: true,
+      };
+    }
+  }
+
   // Counter item-specific lookup
   if (spec.kind === "counter" && spec.counter && lookup.ref) {
     const item = spec.counter.items.find(

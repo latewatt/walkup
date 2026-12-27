@@ -26,6 +26,8 @@ export interface AppRecord {
   counterItemId?: string;
   /** Used when spec.kind === "calculator" */
   billItems?: CalculatorLineItem[];
+  /** True for browser-only sample records created by the interactive examples */
+  sample?: boolean;
 }
 
 export interface TurnState {

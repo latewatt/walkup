@@ -1,0 +1,40 @@
+{
+  "v": 1,
+  "kind": "calculator",
+  "name": "இஸ்திரி கடை பில்",
+  "lang": "ta-IN",
+  "icon": "iron",
+  "settings": [],
+  "fields": [],
+  "action": {
+    "label": "பில் சேர்"
+  },
+  "totals": [
+    {
+      "id": "total_sales",
+      "label": "இன்றைய மொத்த விற்பனை",
+      "op": "sum",
+      "plus": [
+        "amount"
+      ],
+      "minus": [],
+      "period": "all"
+    }
+  ],
+  "calculator": {
+    "rates": [
+      {
+        "id": "shirt_rate",
+        "label": "சட்டை",
+        "unit": "துணி",
+        "price": 10
+      },
+      {
+        "id": "saree_rate",
+        "label": "சேலை",
+        "unit": "துணி",
+        "price": 40
+      }
+    ]
+  }
+}

@@ -129,6 +129,17 @@ export function formatLookupAnswerForScreen(
     };
   }
 
+  // Goal remaining
+  if (ans.goalLeft) {
+    const label = `${ans.label} · ${s.left}`;
+    return {
+      headline: ans.headline,
+      label,
+      spokenText: `${ans.headline} ${s.left}`,
+      uncertainQuestion,
+    };
+  }
+
   // Money or general total
   const spokenHeadline =
     ans.kind === "money" && typeof ans.value === "number"

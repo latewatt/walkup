@@ -7,6 +7,7 @@ import { getMomentCopy } from "../lib/i18n";
 
 interface DraftPreviewProps {
   spec: AppSpec;
+  topBar?: JSX.Element | null;
 }
 
 /**
@@ -15,7 +16,7 @@ interface DraftPreviewProps {
  * into the final checked app has zero layout jump. Under prefers-reduced-motion, plays
  * a simple opacity fade instead of staggered entrance.
  */
-export function DraftPreview({ spec }: DraftPreviewProps) {
+export function DraftPreview({ spec, topBar }: DraftPreviewProps) {
   const theme = pickTheme(spec.icon, spec.name, spec.kind);
   const copy = getMomentCopy(spec.lang);
   const htmlLang = normalizeLang(spec.lang);
@@ -86,6 +87,7 @@ export function DraftPreview({ spec }: DraftPreviewProps) {
       aria-busy="true"
       data-testid="draft-preview"
     >
+      {topBar}
       <div class="wm-top-utility wm-draft-utility">
         <span class="wm-draft-status-pill">
           <span class="wm-spinner wm-spinner--tiny" aria-hidden="true" />

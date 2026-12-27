@@ -148,7 +148,11 @@ export type StringKey =
   | "changeLossTitle"
   | "changeLossBody"
   | "keepAsItWas"
-  | "applyAnyway";
+  | "applyAnyway"
+  | "samplesMark"
+  | "clearSamples"
+  | "samplesCleared"
+  | "generatedVoice";
 
 export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
   en: {
@@ -286,6 +290,10 @@ export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
     changeLossBody: "This change affects saved values:",
     keepAsItWas: "Keep as it was",
     applyAnyway: "Change anyway",
+    samplesMark: "Samples",
+    clearSamples: "Clear samples",
+    samplesCleared: "Samples cleared",
+    generatedVoice: "Generated voice",
   },
   hi: {
     save: "सेव करें",
@@ -422,6 +430,10 @@ export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
     changeLossBody: "इस बदलाव से यह पुराना डेटा हट जाएगा:",
     keepAsItWas: "जैसा था वैसा रखें",
     applyAnyway: "फिर भी बदलें",
+    samplesMark: "उदाहरण",
+    clearSamples: "उदाहरण हटाएँ",
+    samplesCleared: "उदाहरण हटा दिए गए",
+    generatedVoice: "बनाई गई आवाज़",
   },
   kn: {
     save: "ಉಳಿಸಿ",
@@ -558,6 +570,10 @@ export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
     changeLossBody: "ಈ ಬದಲಾವಣೆಯಿಂದ ಈ ದಾಖಲೆಗಳ ಮಾಹಿತಿ ಹೋಗುತ್ತದೆ:",
     keepAsItWas: "ಮೊದಲಿನಂತೆಯೇ ಇರಲಿ",
     applyAnyway: "ಹಾಗಿದ್ದರೂ ಬದಲಿಸಿ",
+    samplesMark: "ಮಾದರಿಗಳು",
+    clearSamples: "ಮಾದರಿ ಅಳಿಸಿ",
+    samplesCleared: "ಮಾದರಿಗಳನ್ನು ಅಳಿಸಲಾಗಿದೆ",
+    generatedVoice: "ತಯಾರಿಸಿದ ಧ್ವನಿ",
   },
   ta: {
     save: "சேமி",
@@ -694,6 +710,10 @@ export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
     changeLossBody: "இந்த மாற்றத்தால் இந்த பதிவுகளின் விவரம் போகும்:",
     keepAsItWas: "பழையபடியே வை",
     applyAnyway: "பரவாயில்லை மாற்று",
+    samplesMark: "மாதிரி",
+    clearSamples: "மாதிரியை அழி",
+    samplesCleared: "மாதிரிகள் அழிக்கப்பட்டன",
+    generatedVoice: "உருவாக்கப்பட்ட குரல்",
   },
   te: {
     save: "సేవ్ చేయి",
@@ -830,6 +850,10 @@ export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
     changeLossBody: "ఈ మార్పు వల్ల ఈ నమోదుల వివరాలు పోతాయి:",
     keepAsItWas: "ముందులాగే ఉంచు",
     applyAnyway: "అయినా మార్చు",
+    samplesMark: "నమూనాలు",
+    clearSamples: "నమూనాలు తీసేయి",
+    samplesCleared: "నమూనాలు తొలగించబడ్డాయి",
+    generatedVoice: "తయారు చేసిన గొంతు",
   },
   bn: {
     save: "সেভ করুন",
@@ -966,6 +990,10 @@ export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
     changeLossBody: "এই বদলে নিচের হিসাবের তথ্য চলে যাবে:",
     keepAsItWas: "আগের মতোই রাখুন",
     applyAnyway: "তবুও বদলান",
+    samplesMark: "নমুনা",
+    clearSamples: "নমুনা মুছুন",
+    samplesCleared: "নমুনা মুছে ফেলা হয়েছে",
+    generatedVoice: "তৈরি করা কণ্ঠ",
   },
   mr: {
     save: "जतन करा",
@@ -1102,6 +1130,10 @@ export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
     changeLossBody: "या बदलामुळे या नोंदींची माहिती जाईल:",
     keepAsItWas: "आधीसारखेच ठेवा",
     applyAnyway: "तरीही बदला",
+    samplesMark: "नमुने",
+    clearSamples: "नमुने काढा",
+    samplesCleared: "नमुने काढले",
+    generatedVoice: "तयार केलेला आवाज",
   },
   gu: {
     save: "સેવ કરો",
@@ -1238,6 +1270,10 @@ export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
     changeLossBody: "આ ફેરફારથી નીચેની નોંધની વિગત જતી રહેશે:",
     keepAsItWas: "પહેલાં જેવું જ રાખો",
     applyAnyway: "તોપણ બદલો",
+    samplesMark: "નમૂના",
+    clearSamples: "નમૂના હટાવો",
+    samplesCleared: "નમૂના હટાવાયા",
+    generatedVoice: "બનાવેલો અવાજ",
   },
   ml: {
     save: "സേവ് ചെയ്യുക",
@@ -1374,6 +1410,10 @@ export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
     changeLossBody: "ഈ മാറ്റം താഴെ പറയുന്ന രേഖകളെ ബാധിക്കും:",
     keepAsItWas: "പഴയതുപോലെ വയ്ക്കുക",
     applyAnyway: "എന്നാലും മാറ്റുക",
+    samplesMark: "മാതൃകകൾ",
+    clearSamples: "മാതൃകകൾ മായ്ക്കുക",
+    samplesCleared: "മാതൃകകൾ മായ്ച്ചു",
+    generatedVoice: "നിർമ്മിച്ച ശബ്ദം",
   },
   pa: {
     save: "ਸੇਵ ਕਰੋ",
@@ -1510,6 +1550,10 @@ export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
     changeLossBody: "ਇਸ ਬਦਲਾਅ ਨਾਲ ਇਹ ਪੁਰਾਣੇ ਇੰਦਰਾਜ ਪ੍ਰਭਾਵਿਤ ਹੋਣਗੇ:",
     keepAsItWas: "ਪਹਿਲਾਂ ਵਾਂਗ ਰੱਖੋ",
     applyAnyway: "ਫਿਰ ਵੀ ਬਦਲੋ",
+    samplesMark: "ਨਮੂਨੇ",
+    clearSamples: "ਨਮੂਨੇ ਹਟਾਓ",
+    samplesCleared: "ਨਮੂਨੇ ਹਟਾ ਦਿੱਤੇ",
+    generatedVoice: "ਬਣਾਈ ਗਈ ਆਵਾਜ਼",
   },
   od: {
     save: "ସେଭ୍ କରନ୍ତୁ",
@@ -1646,6 +1690,10 @@ export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
     changeLossBody: "ଏହି ବଦଳ ଯୋଗୁଁ ଏହି ହିସାବର ତଥ୍ୟ ପ୍ରଭାବିତ ହେବ:",
     keepAsItWas: "ଆଗ ପରି ରଖନ୍ତୁ",
     applyAnyway: "ତଥାପି ବଦଳାନ୍ତୁ",
+    samplesMark: "ନମୁନା",
+    clearSamples: "ନମୁନା ହଟାନ୍ତୁ",
+    samplesCleared: "ନମୁନା ହଟାଗଲା",
+    generatedVoice: "ତିଆରି ହୋଇଥିବା ସ୍ୱର",
   },
 };
 

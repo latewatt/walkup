@@ -21,11 +21,13 @@ import {
   computeTimerDisplay,
   dueList,
   matchKnownName,
+  type LookupAnswer,
 } from "../logic";
 import {
   useAppWithAudio,
 } from "../lib/api";
 import {
+  playDemoAudioUrl,
   playSpokenAudio,
   shouldRejectSilentClip,
   speakLocallyIfAvailable,
@@ -34,6 +36,7 @@ import {
   VoiceRecorder,
   type RecordedClip,
 } from "../lib/audio";
+import type { UseLookup } from "../use-types";
 import {
   formatClock,
   formatIndianNumber,
@@ -52,6 +55,7 @@ import {
   saveMeta,
   subscribeAppSync,
 } from "./store";
+import { UiIcon } from "./icons";
 import { formatTurnTodayToast, getStrings } from "./strings";
 import { pickTheme } from "./theme";
 import {
@@ -89,10 +93,22 @@ import { TurnsView } from "./views/TurnsView";
 import { CycleView } from "./views/CycleView";
 import "./styles.css";
 
+export interface AppViewDemoBridge {
+  seedSamples: (sampleRecords: AppRecord[]) => Promise<void>;
+  showSpokenLine: (text: string | null) => void;
+  showReadback: (entries: UseEntry[], demoAudioUrl: string, heard: string) => void;
+  commitReadback: (entries: UseEntry[]) => Promise<void>;
+  computeAnswer: (lookup: UseLookup, now: Date) => LookupAnswer;
+  showAnswer: (ans: LookupAnswer, demoAudioUrl: string | null) => void;
+  clearAnswer: () => void;
+  clearDemoOverlays: (opts?: { keepPendingOrAnswer?: boolean }) => void;
+}
+
 export interface AppViewProps {
   spec: AppSpec;
   appId: string;
   onAppChanged?: (next: AppChangedPayload) => void;
+  demoBridgeRef?: { current: AppViewDemoBridge | null };
 }
 
 interface ToastState {
@@ -160,7 +176,7 @@ function collectAppNames(
   return out;
 }
 
-export function AppView({ spec: propSpec, appId: propAppId, onAppChanged }: AppViewProps) {
+export function AppView({ spec: propSpec, appId: propAppId, onAppChanged, demoBridgeRef }: AppViewProps) {
   const [records, setRecords] = useState<AppRecord[]>([]);
   const [meta, setMeta] = useState<AppMeta>({});
   const [recentId, setRecentId] = useState<string | null>(null);
@@ -176,6 +192,7 @@ export function AppView({ spec: propSpec, appId: propAppId, onAppChanged }: AppV
   const [speaking, setSpeaking] = useState(false);
   const [pendingVoice, setPendingVoice] = useState<VoicePendingState | null>(null);
   const [voiceAnswer, setVoiceAnswer] = useState<VoiceAnswerState | null>(null);
+  const [demoSpokenLine, setDemoSpokenLine] = useState<string | null>(null);
 
   const recorderRef = useRef<VoiceRecorder | null>(null);
   const lastUndoRef = useRef<UndoActionRecord | null>(null);
@@ -233,6 +250,8 @@ export function AppView({ spec: propSpec, appId: propAppId, onAppChanged }: AppV
       loadRecords(appId),
       loadMeta(appId),
     ]);
+    recordsRef.current = loadedRecords;
+    metaRef.current = loadedMeta;
     setRecords(loadedRecords);
     setMeta(loadedMeta);
   }, [appId]);
@@ -264,7 +283,9 @@ export function AppView({ spec: propSpec, appId: propAppId, onAppChanged }: AppV
       }
       setRecords((prev) => {
         const filtered = prev.filter((r) => r.id !== record.id);
-        return [record, ...filtered].sort((a, b) => b.created - a.created);
+        const next = [record, ...filtered].sort((a, b) => b.created - a.created);
+        recordsRef.current = next;
+        return next;
       });
       if (animate) setRecentId(record.id);
       return true;
@@ -280,7 +301,11 @@ export function AppView({ spec: propSpec, appId: propAppId, onAppChanged }: AppV
         showToast(strings.saveFailed);
         return false;
       }
-      setRecords((prev) => prev.filter((r) => r.id !== recordId));
+      setRecords((prev) => {
+        const next = prev.filter((r) => r.id !== recordId);
+        recordsRef.current = next;
+        return next;
+      });
       return true;
     },
     [appId, showToast, strings.saveFailed],
@@ -303,7 +328,10 @@ export function AppView({ spec: propSpec, appId: propAppId, onAppChanged }: AppV
   );
 
   const createAndSaveEntry = useCallback(
-    async (result: EntrySheetResult): Promise<AppRecord | null> => {
+    async (
+      result: EntrySheetResult,
+      opts?: { sample?: boolean },
+    ): Promise<AppRecord | null> => {
       const now = new Date();
       const filled: Record<string, FieldValue> = { ...result.values };
       for (const f of spec.fields) {
@@ -327,6 +355,7 @@ export function AppView({ spec: propSpec, appId: propAppId, onAppChanged }: AppV
         values: computed,
         ...(result.direction ? { direction: result.direction } : {}),
         ...(spec.kind === "jobs" ? { done: false } : {}),
+        ...(opts?.sample ? { sample: true } : {}),
       };
       const ok = await upsertLocal(rec, true);
       if (!ok) return null;
@@ -527,12 +556,14 @@ export function AppView({ spec: propSpec, appId: propAppId, onAppChanged }: AppV
     async (
       values: Record<string, FieldValue>,
       billItems: CalculatorLineItem[],
+      opts?: { sample?: boolean },
     ): Promise<boolean> => {
       const rec: AppRecord = {
         id: createRecordId(),
         created: Date.now(),
         values,
         billItems,
+        ...(opts?.sample ? { sample: true } : {}),
       };
       const ok = await upsertLocal(rec, true);
       if (ok) {
@@ -596,9 +627,56 @@ export function AppView({ spec: propSpec, appId: propAppId, onAppChanged }: AppV
   // ==================== VOICE COMMIT & ACTION HANDLERS ====================
 
   const commitPendingEntries = useCallback(
-    async (entries: UseEntry[]) => {
+    async (entries: UseEntry[], opts?: { sample?: boolean }) => {
       stopSpokenAudio();
       if (entries.length === 0) return;
+
+      if (spec.kind === "counter" && spec.counter) {
+        const createdIds: string[] = [];
+        const summaryParts: string[] = [];
+        const nowTs = Date.now();
+        for (let idx = 0; idx < entries.length; idx += 1) {
+          const e = entries[idx]!;
+          const item =
+            spec.counter.items.find((it) => it.id === e.item) ??
+            spec.counter.items[0];
+          if (!item) continue;
+          const times = Math.max(1, Math.min(100, Math.round(e.times ?? 1)));
+          const addedCount = item.step * times;
+          const values: Record<string, FieldValue> = { count: addedCount };
+          if (item.price !== null) {
+            values.amount = Math.round(addedCount * item.price * 100) / 100;
+          }
+          const rec: AppRecord = {
+            id: createRecordId(),
+            created: nowTs + idx,
+            values,
+            counterItemId: item.id,
+            ...(opts?.sample ? { sample: true } : {}),
+          };
+          const ok = await upsertLocal(rec, false);
+          if (ok) {
+            createdIds.push(rec.id);
+            summaryParts.push(
+              `+${formatIndianNumber(addedCount, { maxDecimals: 0 })} ${item.label}`,
+            );
+          }
+        }
+        if (createdIds.length > 0) {
+          setPendingVoice(null);
+          const undoBatch = async () => {
+            for (const id of createdIds) {
+              await removeLocal(id);
+            }
+          };
+          lastUndoRef.current = { undo: undoBatch };
+          showToast(summaryParts.join(", ") || strings.added, () => {
+            setToast(null);
+            void undoBatch();
+          });
+        }
+        return;
+      }
 
       if (spec.kind === "calculator" && spec.calculator) {
         const quantities: Record<string, number> = {};
@@ -633,6 +711,7 @@ export function AppView({ spec: propSpec, appId: propAppId, onAppChanged }: AppV
             quantity: bill.totalQuantity,
           },
           items,
+          opts,
         );
         if (ok) setPendingVoice(null);
         return;
@@ -646,10 +725,13 @@ export function AppView({ spec: propSpec, appId: propAppId, onAppChanged }: AppV
 
       const createdIds: string[] = [];
       for (const e of entries) {
-        const rec = await createAndSaveEntry({
-          values: e.values,
-          direction: e.direction,
-        });
+        const rec = await createAndSaveEntry(
+          {
+            values: e.values,
+            direction: e.direction,
+          },
+          opts,
+        );
         if (rec) createdIds.push(rec.id);
       }
 
@@ -669,11 +751,13 @@ export function AppView({ spec: propSpec, appId: propAppId, onAppChanged }: AppV
     },
     [
       spec,
+      upsertLocal,
       handleSaveBill,
       handleSaveCalculation,
       createAndSaveEntry,
       removeLocal,
       showToast,
+      strings.added,
       strings.saved,
     ],
   );
@@ -1176,6 +1260,109 @@ export function AppView({ spec: propSpec, appId: propAppId, onAppChanged }: AppV
     await submitVoiceClip(clip);
   }, [submitVoiceClip]);
 
+  const hasSamples = useMemo(() => records.some((r) => r.sample), [records]);
+
+  const handleClearSamples = useCallback(async () => {
+    stopSpokenAudio();
+    const sampleIds = recordsRef.current
+      .filter((r) => r.sample)
+      .map((r) => r.id);
+    if (sampleIds.length === 0) return;
+    for (const id of sampleIds) {
+      await deleteRecord(appId, id).catch(() => {});
+    }
+    setRecords((prev) => {
+      const next = prev.filter((r) => !r.sample);
+      recordsRef.current = next;
+      return next;
+    });
+    setVoiceAnswer(null);
+    setPendingVoice(null);
+    showToast(strings.samplesCleared);
+  }, [appId, showToast, strings.samplesCleared]);
+
+  // Expose real app actions for guided example playback (zero fake screens, zero network)
+  useEffect(() => {
+    if (!demoBridgeRef) return;
+    demoBridgeRef.current = {
+      seedSamples: async (sampleRecords: AppRecord[]) => {
+        const existing = await loadRecords(appId);
+        const realRecords = existing.filter((r) => !r.sample);
+        for (const old of existing) {
+          if (old.sample) {
+            await deleteRecord(appId, old.id).catch(() => {});
+          }
+        }
+        const tagged = sampleRecords.map((r) => ({ ...r, sample: true }));
+        for (const rec of tagged) {
+          await putRecord(appId, rec).catch(() => {});
+        }
+        const combined = [...tagged, ...realRecords].sort(
+          (a, b) => b.created - a.created,
+        );
+        recordsRef.current = combined;
+        setRecords(combined);
+      },
+      showSpokenLine: (text: string | null) => {
+        if (text) setToast(null);
+        setDemoSpokenLine(text);
+      },
+      showReadback: (
+        entries: UseEntry[],
+        demoAudioUrl: string,
+        heard: string,
+      ) => {
+        setToast(null);
+        setVoiceAnswer(null);
+        setPendingVoice({
+          entries,
+          demoAudioUrl,
+          heard,
+          isGeneratedVoice: true,
+        });
+      },
+      commitReadback: async (entries: UseEntry[]) => {
+        await commitPendingEntries(entries, { sample: true });
+      },
+      computeAnswer: (lookup: UseLookup, now: Date) =>
+        answerLookup(
+          spec,
+          {
+            records: recordsRef.current,
+            settings: effSettingsRef.current,
+            turn: metaRef.current.turn,
+            timer: metaRef.current.timer,
+          },
+          lookup,
+          now,
+        ),
+      showAnswer: (ans: LookupAnswer, demoAudioUrl: string | null) => {
+        setToast(null);
+        setPendingVoice(null);
+        const formatted = formatLookupAnswerForScreen(spec, ans);
+        setVoiceAnswer({
+          ...formatted,
+          wasSpoken: Boolean(demoAudioUrl),
+          isGeneratedVoice: Boolean(demoAudioUrl),
+          ...(demoAudioUrl ? { demoAudioUrl } : {}),
+        });
+      },
+      clearAnswer: () => {
+        setVoiceAnswer(null);
+      },
+      clearDemoOverlays: (opts) => {
+        setDemoSpokenLine(null);
+        if (!opts?.keepPendingOrAnswer) {
+          setPendingVoice(null);
+          setVoiceAnswer(null);
+        }
+      },
+    };
+    return () => {
+      demoBridgeRef.current = null;
+    };
+  }, [appId, commitPendingEntries, demoBridgeRef, spec]);
+
   const compactMicSlot = (
     <AppMicButton
       state={micState}
@@ -1215,6 +1402,21 @@ export function AppView({ spec: propSpec, appId: propAppId, onAppChanged }: AppV
   return (
     <ChangeAppContext.Provider value={appChange.openSheet}>
     <div class="wu-shell" lang={htmlLang} dir={dir} style={shellStyle}>
+      {hasSamples && (
+        <div class="wu-samples-bar" data-testid="samples-bar">
+          <span class="wu-samples-tag">{strings.samplesMark}</span>
+          <button
+            type="button"
+            class="wu-samples-clear"
+            data-testid="clear-samples-btn"
+            onClick={() => void handleClearSamples()}
+          >
+            <UiIcon name="close" size={16} />
+            <span>{strings.clearSamples}</span>
+          </button>
+        </div>
+      )}
+
       {spec.kind === "list" && (
         <ListView
           spec={spec}
@@ -1377,7 +1579,11 @@ export function AppView({ spec: propSpec, appId: propAppId, onAppChanged }: AppV
             });
           }}
           onReplay={() => {
-            if (pendingVoice.say) {
+            if (pendingVoice.demoAudioUrl) {
+              void playDemoAudioUrl(pendingVoice.demoAudioUrl, {
+                onState: setSpeaking,
+              });
+            } else if (pendingVoice.say) {
               void playSpokenAudio(
                 pendingVoice.say.text,
                 pendingVoice.say.lang,
@@ -1386,7 +1592,12 @@ export function AppView({ spec: propSpec, appId: propAppId, onAppChanged }: AppV
               );
             }
           }}
-          onConfirm={() => void commitPendingEntries(pendingVoice.entries)}
+          onConfirm={() =>
+            void commitPendingEntries(
+              pendingVoice.entries,
+              pendingVoice.isGeneratedVoice ? { sample: true } : undefined,
+            )
+          }
           onCancel={() => {
             stopSpokenAudio();
             setPendingVoice(null);
@@ -1400,17 +1611,39 @@ export function AppView({ spec: propSpec, appId: propAppId, onAppChanged }: AppV
           answer={voiceAnswer}
           micSlot={compactMicSlot}
           onReplayLocal={
-            voiceAnswer.spokenText
+            voiceAnswer.demoAudioUrl
               ? () => {
-                  speakLocallyIfAvailable(voiceAnswer.spokenText!, spec.lang);
+                  void playDemoAudioUrl(voiceAnswer.demoAudioUrl!, {
+                    onState: setSpeaking,
+                  });
                 }
-              : undefined
+              : voiceAnswer.spokenText
+                ? () => {
+                    speakLocallyIfAvailable(voiceAnswer.spokenText!, spec.lang);
+                  }
+                : undefined
           }
           onClose={() => {
             stopSpokenAudio();
             setVoiceAnswer(null);
           }}
         />
+      )}
+
+      {demoSpokenLine && (
+        <div
+          class="wu-demo-spoken-wrap"
+          role="status"
+          aria-live="polite"
+          data-testid="demo-spoken-banner"
+        >
+          <div class="wu-demo-spoken-card">
+            <span class="wu-voice-gen-pill" data-testid="generated-voice-label">
+              {strings.generatedVoice}
+            </span>
+            <p class="wu-demo-spoken-text">“{demoSpokenLine}”</p>
+          </div>
+        </div>
       )}
 
       {micState !== "idle" && (
