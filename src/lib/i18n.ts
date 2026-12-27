@@ -47,6 +47,7 @@ export interface MomentCopy {
   share: string;
   copyLink: string;
   copied: string;
+  sharePublicNote: string;
   scanWithPhone: string;
   addHomeTitle: string;
   addHomeIos: string;
@@ -64,6 +65,9 @@ export interface MomentCopy {
   errModelFailed: string;
   errSttFailed: string;
   errTooLong: string;
+  errUploadTimeout: string;
+  errStorageFull: string;
+  errStoreUnavailable: string;
   errGeneric: string;
   secondsLeft: (n: number) => string;
 }
@@ -95,6 +99,7 @@ const COPY: Record<UiLang, MomentCopy> = {
     share: "Share",
     copyLink: "Copy link",
     copied: "Link copied",
+    sharePublicNote: "Anyone with this link can see this app and any names in it.",
     scanWithPhone: "Point your phone camera at this code to open and keep your app.",
     addHomeTitle: "Keep it on your home screen",
     addHomeIos: "Tap Share at the bottom, then tap “Add to Home Screen”.",
@@ -112,6 +117,9 @@ const COPY: Record<UiLang, MomentCopy> = {
     errModelFailed: "I could not build that just now. Please try saying it once more.",
     errSttFailed: "I could not hear that clearly. Please try again or type it.",
     errTooLong: "That recording was too long. Please keep it under 28 seconds.",
+    errUploadTimeout: "That took too long to send. Please check your connection and try again.",
+    errStorageFull: "We cannot save more new apps right now. Saved apps and the examples below still work.",
+    errStoreUnavailable: "Walkup cannot start new apps right now. Please try again shortly. Built-in examples still work.",
     errGeneric: "Something went wrong. Please try again.",
     secondsLeft: (n) => `${n}s left`,
   },
@@ -141,6 +149,7 @@ const COPY: Record<UiLang, MomentCopy> = {
     share: "शेयर करें",
     copyLink: "लिंक कॉपी करें",
     copied: "लिंक कॉपी हो गया",
+    sharePublicNote: "जिसके पास यह लिंक होगा वह यह ऐप और इसमें लिखे नाम देख सकता है।",
     scanWithPhone: "अपने फ़ोन के कैमरे से यह कोड स्कैन करें और ऐप खोलें।",
     addHomeTitle: "फ़ोन की होम स्क्रीन पर रखें",
     addHomeIos: "नीचे Share दबाएँ, फिर “Add to Home Screen” चुनें।",
@@ -158,6 +167,9 @@ const COPY: Record<UiLang, MomentCopy> = {
     errModelFailed: "अभी ऐप नहीं बन पाया। कृपया एक बार फिर बोलें।",
     errSttFailed: "आवाज़ ठीक से समझ नहीं आई। कृपया फिर बोलें या लिखें।",
     errTooLong: "रिकॉर्डिंग ज़्यादा लंबी हो गई। 28 सेकंड के अंदर बोलें।",
+    errUploadTimeout: "भेजने में बहुत समय लग गया। कृपया इंटरनेट जाँचें और फिर कोशिश करें।",
+    errStorageFull: "अभी नए ऐप सेव नहीं हो सकते। आपके पुराने ऐप और नीचे के उदाहरण चलते रहेंगे।",
+    errStoreUnavailable: "अभी नए ऐप शुरू नहीं हो पा रहे हैं। थोड़ी देर बाद फिर कोशिश करें। नीचे के उदाहरण चलते रहेंगे।",
     errGeneric: "कुछ गड़बड़ हो गई। कृपया फिर कोशिश करें।",
     secondsLeft: (n) => `${n} सेकंड बाकी`,
   },
@@ -187,6 +199,7 @@ const COPY: Record<UiLang, MomentCopy> = {
     share: "ಹಂಚಿಕೊಳ್ಳಿ",
     copyLink: "ಲಿಂಕ್ ಕಾಪಿ ಮಾಡಿ",
     copied: "ಲಿಂಕ್ ಕಾಪಿ ಆಯಿತು",
+    sharePublicNote: "ಈ ಲಿಂಕ್ ಇರುವ ಯಾರಾದರೂ ಈ ಆ್ಯಪ್ ಮತ್ತು ಅದರಲ್ಲಿರುವ ಹೆಸರುಗಳನ್ನು ನೋಡಬಹುದು.",
     scanWithPhone: "ನಿಮ್ಮ ಫೋನ್ ಕ್ಯಾಮೆರಾದಿಂದ ಈ ಕೋಡ್ ಸ್ಕ್ಯಾನ್ ಮಾಡಿ ಆ್ಯಪ್ ತೆರೆಯಿರಿ.",
     addHomeTitle: "ಹೋಮ್ ಸ್ಕ್ರೀನ್‌ನಲ್ಲಿ ಇಟ್ಟುಕೊಳ್ಳಿ",
     addHomeIos: "ಕೆಳಗಿನ Share ಒತ್ತಿ, ನಂತರ “Add to Home Screen” ಆಯ್ಕೆಮಾಡಿ.",
@@ -204,6 +217,9 @@ const COPY: Record<UiLang, MomentCopy> = {
     errModelFailed: "ಈಗ ಆ್ಯಪ್ ಮಾಡಲು ಆಗಲಿಲ್ಲ. ಇನ್ನೊಮ್ಮೆ ಹೇಳಿ.",
     errSttFailed: "ಮಾತು ಸ್ಪಷ್ಟವಾಗಿ ಕೇಳಿಸಲಿಲ್ಲ. ಮತ್ತೆ ಹೇಳಿ ಅಥವಾ ಟೈಪ್ ಮಾಡಿ.",
     errTooLong: "ರೆಕಾರ್ಡಿಂಗ್ ತುಂಬಾ ಉದ್ದವಾಯಿತು. 28 ಸೆಕೆಂಡ್ ಒಳಗೆ ಹೇಳಿ.",
+    errUploadTimeout: "ಕಳುಹಿಸಲು ತುಂಬಾ ಸಮಯವಾಯಿತು. ನೆಟ್‌ವರ್ಕ್ ಪರಿಶೀಲಿಸಿ ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.",
+    errStorageFull: "ಈಗ ಹೊಸ ಆ್ಯಪ್‌ಗಳನ್ನು ಉಳಿಸಲು ಸಾಧ್ಯವಿಲ್ಲ. ಉಳಿಸಿದ ಆ್ಯಪ್‌ಗಳು ಮತ್ತು ಉದಾಹರಣೆಗಳು ಕೆಲಸ ಮಾಡುತ್ತವೆ.",
+    errStoreUnavailable: "ಈಗ ಹೊಸ ಆ್ಯಪ್ ಶುರು ಮಾಡಲು ಆಗುತ್ತಿಲ್ಲ. ಸ್ವಲ್ಪ ಸಮಯದ ನಂತರ ಪ್ರಯತ್ನಿಸಿ. ಉದಾಹರಣೆಗಳು ಕೆಲಸ ಮಾಡುತ್ತವೆ.",
     errGeneric: "ಏನೋ ತೊಂದರೆಯಾಯಿತು. ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.",
     secondsLeft: (n) => `${n} ಸೆಕೆಂಡ್ ಬಾಕಿ`,
   },
@@ -233,6 +249,7 @@ const COPY: Record<UiLang, MomentCopy> = {
     share: "பகிர்",
     copyLink: "லிங்க் நகலெடு",
     copied: "லிங்க் நகலெடுக்கப்பட்டது",
+    sharePublicNote: "இந்த லிங்க் வைத்திருக்கும் யாரும் இந்த ஆப்பையும் அதில் உள்ள பெயர்களையும் பார்க்கலாம்.",
     scanWithPhone: "உங்கள் போன் கேமராவில் இதை ஸ்கேன் செய்து ஆப்பை திறக்கவும்.",
     addHomeTitle: "ஹோம் ஸ்கிரீனில் சேமிக்கவும்",
     addHomeIos: "கீழே Share தட்டி, “Add to Home Screen” தேர்வு செய்யவும்.",
@@ -250,6 +267,9 @@ const COPY: Record<UiLang, MomentCopy> = {
     errModelFailed: "இப்போது ஆப் உருவாக்க முடியவில்லை. மீண்டும் சொல்லுங்கள்.",
     errSttFailed: "குரல் தெளிவாகக் கேட்கவில்லை. மீண்டும் பேசவும் அல்லது டைப் செய்யவும்.",
     errTooLong: "பதிவு மிக நீளமாக இருந்தது. 28 நொடிகளுக்குள் பேசுங்கள்.",
+    errUploadTimeout: "அனுப்ப மிக நேரம் ஆனது. இணையத்தைச் சரிபார்த்து மீண்டும் முயற்சிக்கவும்.",
+    errStorageFull: "இப்போது புதிய ஆப்களைச் சேமிக்க முடியவில்லை. சேமித்த ஆப்களும் உதாரணங்களும் தொடர்ந்து இயங்கும்.",
+    errStoreUnavailable: "இப்போது புதிய ஆப் தொடங்க முடியவில்லை. சிறிது நேரம் கழித்து முயற்சிக்கவும். உதாரணங்கள் இயங்கும்.",
     errGeneric: "ஏதோ தவறு நடந்துவிட்டது. மீண்டும் முயற்சிக்கவும்.",
     secondsLeft: (n) => `${n} நொடி மீதம்`,
   },
@@ -279,6 +299,7 @@ const COPY: Record<UiLang, MomentCopy> = {
     share: "షేర్ చేయి",
     copyLink: "లింక్ కాపీ చేయి",
     copied: "లింక్ కాపీ అయింది",
+    sharePublicNote: "ఈ లింక్ ఉన్న ఎవరైనా ఈ యాప్‌ను మరియు అందులోని పేర్లను చూడగలరు.",
     scanWithPhone: "మీ ఫోన్ కెమెరాతో ఈ కోడ్ స్కాన్ చేసి యాప్ తెరవండి.",
     addHomeTitle: "హోమ్ స్క్రీన్‌పై పెట్టుకోండి",
     addHomeIos: "కింద Share నొక్కి, “Add to Home Screen” ఎంచుకోండి.",
@@ -296,6 +317,9 @@ const COPY: Record<UiLang, MomentCopy> = {
     errModelFailed: "ఇప్పుడు యాప్ చేయలేకపోయాము. మరోసారి చెప్పండి.",
     errSttFailed: "మాట స్పష్టంగా వినిపించలేదు. మళ్ళీ చెప్పండి లేదా టైప్ చేయండి.",
     errTooLong: "రికార్డింగ్ చాలా పొడవుగా ఉంది. 28 సెకన్లలోపు చెప్పండి.",
+    errUploadTimeout: "పంపడానికి చాలా సమయం పట్టింది. నెట్‌వర్క్ చూసి మళ్ళీ ప్రయత్నించండి.",
+    errStorageFull: "ఇప్పుడు కొత్త యాప్‌లను సేవ్ చేయలేము. సేవ్ చేసిన యాప్‌లు మరియు ఉదాహరణలు పనిచేస్తాయి.",
+    errStoreUnavailable: "ఇప్పుడు కొత్త యాప్ ప్రారంభించలేకపోతున్నాము. కొద్దిసేపటి తర్వాత ప్రయత్నించండి. ఉదాహరణలు పనిచేస్తాయి.",
     errGeneric: "ఏదో పొరపాటు జరిగింది. మళ్ళీ ప్రయత్నించండి.",
     secondsLeft: (n) => `${n} సెకన్లు మిగిలాయి`,
   },
@@ -325,6 +349,7 @@ const COPY: Record<UiLang, MomentCopy> = {
     share: "শেয়ার করুন",
     copyLink: "লিঙ্ক কপি করুন",
     copied: "লিঙ্ক কপি হয়েছে",
+    sharePublicNote: "যার কাছে এই লিঙ্ক থাকবে সে এই অ্যাপ ও এতে থাকা নামগুলো দেখতে পারবে।",
     scanWithPhone: "ফোনের ক্যামেরা দিয়ে এই কোড স্ক্যান করে অ্যাপ খুলুন।",
     addHomeTitle: "হোম স্ক্রিনে রাখুন",
     addHomeIos: "নিচে Share চাপুন, তারপর “Add to Home Screen” বেছে নিন।",
@@ -342,6 +367,9 @@ const COPY: Record<UiLang, MomentCopy> = {
     errModelFailed: "এখন অ্যাপ তৈরি করা যায়নি। অনুগ্রহ করে আবার বলুন।",
     errSttFailed: "কথা পরিষ্কার শোনা যায়নি। আবার বলুন বা লিখে দিন।",
     errTooLong: "রেকর্ডিং বেশি বড় হয়েছে। ২৮ সেকেন্ডের মধ্যে বলুন।",
+    errUploadTimeout: "পাঠাতে অনেক সময় লেগেছে। ইন্টারনেট দেখে আবার চেষ্টা করুন।",
+    errStorageFull: "এই মুহূর্তে নতুন অ্যাপ সেভ করা যাচ্ছে না। সেভ করা অ্যাপ ও উদাহরণগুলো চলবে।",
+    errStoreUnavailable: "এখন নতুন অ্যাপ শুরু করা যাচ্ছে না। একটু পরে আবার চেষ্টা করুন। উদাহরণগুলো চলবে।",
     errGeneric: "কিছু সমস্যা হয়েছে। আবার চেষ্টা করুন।",
     secondsLeft: (n) => `${n} সেকেন্ড বাকি`,
   },
@@ -371,6 +399,7 @@ const COPY: Record<UiLang, MomentCopy> = {
     share: "शेअर करा",
     copyLink: "लिंक कॉपी करा",
     copied: "लिंक कॉपी झाली",
+    sharePublicNote: "ज्यांच्याकडे ही लिंक आहे ते हे ॲप आणि त्यातील नावे पाहू शकतात.",
     scanWithPhone: "तुमच्या फोनच्या कॅमेऱ्याने हा कोड स्कॅन करा आणि ॲप उघडा.",
     addHomeTitle: "होम स्क्रीनवर ठेवा",
     addHomeIos: "खाली Share दाबा, मग “Add to Home Screen” निवडा.",
@@ -388,6 +417,9 @@ const COPY: Record<UiLang, MomentCopy> = {
     errModelFailed: "आत्ता ॲप बनू शकले नाही. कृपया पुन्हा एकदा सांगा.",
     errSttFailed: "आवाज नीट समजला नाही. पुन्हा बोला किंवा टाइप करा.",
     errTooLong: "रेकॉर्डिंग खूप मोठे झाले. २८ सेकंदांपेक्षा कमी बोला.",
+    errUploadTimeout: "पाठवायला खूप वेळ लागला. इंटरनेट तपासून पुन्हा प्रयत्न करा.",
+    errStorageFull: "आत्ता नवीन ॲप्स जतन करता येत नाहीत. जुनी ॲप्स आणि उदाहरणे चालू राहतील.",
+    errStoreUnavailable: "आत्ता नवीन ॲप सुरू करता येत नाही. थोड्या वेळाने पुन्हा प्रयत्न करा. उदाहरणे चालू राहतील.",
     errGeneric: "काहीतरी बिघडले. कृपया पुन्हा प्रयत्न करा.",
     secondsLeft: (n) => `${n} सेकंद बाकी`,
   },
@@ -417,6 +449,7 @@ const COPY: Record<UiLang, MomentCopy> = {
     share: "શેર કરો",
     copyLink: "લિંક કોપી કરો",
     copied: "લિંક કોપી થઈ ગઈ",
+    sharePublicNote: "જેની પાસે આ લિંક હશે તે આ એપ અને તેમાં લખેલા નામો જોઈ શકે છે.",
     scanWithPhone: "તમારા ફોનના કેમેરાથી આ કોડ સ્કેન કરો અને એપ ખોલો.",
     addHomeTitle: "હોમ સ્ક્રીન પર રાખો",
     addHomeIos: "નીચે Share દબાવો, પછી “Add to Home Screen” પસંદ કરો.",
@@ -434,6 +467,9 @@ const COPY: Record<UiLang, MomentCopy> = {
     errModelFailed: "અત્યારે એપ બની શકી નહીં. કૃપા કરીને ફરીથી કહો.",
     errSttFailed: "અવાજ સ્પષ્ટ સંભળાયો નહીં. ફરી બોલો અથવા ટાઈપ કરો.",
     errTooLong: "રેકોર્ડિંગ બહુ લાંબું થઈ ગયું. ૨૮ સેકન્ડમાં બોલો.",
+    errUploadTimeout: "મોકલવામાં બહુ સમય લાગ્યો. ઇન્ટરનેટ તપાસીને ફરી પ્રયત્ન કરો.",
+    errStorageFull: "અત્યારે નવી એપ સેવ થઈ શકતી નથી. સેવ એપ અને ઉદાહરણો ચાલુ રહેશે.",
+    errStoreUnavailable: "અત્યારે નવી એપ શરૂ થઈ શકતી નથી. થોડી વાર પછી ફરી પ્રયત્ન કરો. ઉદાહરણો ચાલુ રહેશે.",
     errGeneric: "કંઈક ગરબડ થઈ. કૃપા કરીને ફરી પ્રયત્ન કરો.",
     secondsLeft: (n) => `${n} સેકન્ડ બાકી`,
   },
@@ -463,6 +499,7 @@ const COPY: Record<UiLang, MomentCopy> = {
     share: "പങ്കിടുക",
     copyLink: "ലിങ്ക് കോപ്പി ചെയ്യുക",
     copied: "ലിങ്ക് കോപ്പി ചെയ്തു",
+    sharePublicNote: "ഈ ലിങ്ക് ഉള്ള ആർക്കും ഈ ആപ്പും അതിലെ പേരുകളും കാണാൻ കഴിയും.",
     scanWithPhone: "ഫോൺ ക്യാമറ ഉപയോഗിച്ച് ഈ കോഡ് സ്കാൻ ചെയ്ത് ആപ്പ് തുറക്കുക.",
     addHomeTitle: "ഹോം സ്ക്രീനിൽ വയ്ക്കുക",
     addHomeIos: "താഴെ Share അമർത്തി “Add to Home Screen” തിരഞ്ഞെടുക്കുക.",
@@ -480,6 +517,9 @@ const COPY: Record<UiLang, MomentCopy> = {
     errModelFailed: "ഇപ്പോൾ ആപ്പ് ഉണ്ടാക്കാനായില്ല. ഒരിക്കൽ കൂടി പറയൂ.",
     errSttFailed: "ശബ്ദം വ്യക്തമായില്ല. വീണ്ടും പറയൂ അല്ലെങ്കിൽ ടൈപ്പ് ചെയ്യൂ.",
     errTooLong: "റെക്കോർഡിംഗ് വളരെ നീണ്ടുപോയി. 28 സെക്കൻഡിനുള്ളിൽ പറയുക.",
+    errUploadTimeout: "അയയ്ക്കാൻ വളരെ സമയം എടുത്തു. ഇന്റർനെറ്റ് പരിശോധിച്ച് വീണ്ടും ശ്രമിക്കുക.",
+    errStorageFull: "ഇപ്പോൾ പുതിയ ആപ്പുകൾ സേവ് ചെയ്യാനാകില്ല. സേവ് ചെയ്ത ആപ്പുകളും ഉദാഹരണങ്ങളും പ്രവർത്തിക്കും.",
+    errStoreUnavailable: "ഇപ്പോൾ പുതിയ ആപ്പ് തുടങ്ങാനാകില്ല. കുറച്ചു കഴിഞ്ഞ് വീണ്ടും ശ്രമിക്കുക. ഉദാഹരണങ്ങൾ പ്രവർത്തിക്കും.",
     errGeneric: "എന്തോ പിശക് സംഭവിച്ചു. വീണ്ടും ശ്രമിക്കുക.",
     secondsLeft: (n) => `${n} സെക്കൻഡ് ബാക്കി`,
   },
@@ -509,6 +549,7 @@ const COPY: Record<UiLang, MomentCopy> = {
     share: "ਸ਼ੇਅਰ ਕਰੋ",
     copyLink: "ਲਿੰਕ ਕਾਪੀ ਕਰੋ",
     copied: "ਲਿੰਕ ਕਾਪੀ ਹੋ ਗਿਆ",
+    sharePublicNote: "ਜਿਸ ਕੋਲ ਇਹ ਲਿੰਕ ਹੋਵੇਗਾ ਉਹ ਇਹ ਐਪ ਅਤੇ ਇਸ ਵਿੱਚ ਲਿਖੇ ਨਾਮ ਦੇਖ ਸਕਦਾ ਹੈ।",
     scanWithPhone: "ਆਪਣੇ ਫ਼ੋਨ ਦੇ ਕੈਮਰੇ ਨਾਲ ਇਹ ਕੋਡ ਸਕੈਨ ਕਰੋ ਅਤੇ ਐਪ ਖੋਲ੍ਹੋ।",
     addHomeTitle: "ਹੋਮ ਸਕ੍ਰੀਨ 'ਤੇ ਰੱਖੋ",
     addHomeIos: "ਹੇਠਾਂ Share ਦਬਾਓ, ਫਿਰ “Add to Home Screen” ਚੁਣੋ।",
@@ -526,6 +567,9 @@ const COPY: Record<UiLang, MomentCopy> = {
     errModelFailed: "ਹੁਣੇ ਐਪ ਨਹੀਂ ਬਣ ਸਕਿਆ। ਕਿਰਪਾ ਕਰਕੇ ਇੱਕ ਵਾਰ ਫਿਰ ਦੱਸੋ।",
     errSttFailed: "ਆਵਾਜ਼ ਸਾਫ਼ ਨਹੀਂ ਸਮਝ ਆਈ। ਦੁਬਾਰਾ ਬੋਲੋ ਜਾਂ ਟਾਈਪ ਕਰੋ।",
     errTooLong: "ਰਿਕਾਰਡਿੰਗ ਬਹੁਤ ਲੰਬੀ ਹੋ ਗਈ। 28 ਸਕਿੰਟਾਂ ਦੇ ਅੰਦਰ ਬੋਲੋ।",
+    errUploadTimeout: "ਭੇਜਣ ਵਿੱਚ ਬਹੁਤ ਸਮਾਂ ਲੱਗ ਗਿਆ। ਇੰਟਰਨੈੱਟ ਜਾਂਚ ਕੇ ਮੁੜ ਕੋਸ਼ਿਸ਼ ਕਰੋ।",
+    errStorageFull: "ਹੁਣੇ ਨਵੇਂ ਐਪ ਸੇਵ ਨਹੀਂ ਹੋ ਸਕਦੇ। ਸੇਵ ਐਪ ਅਤੇ ਉਦਾਹਰਨਾਂ ਚੱਲਦੀਆਂ ਰਹਿਣਗੀਆਂ।",
+    errStoreUnavailable: "ਹੁਣੇ ਨਵਾਂ ਐਪ ਸ਼ੁਰੂ ਨਹੀਂ ਹੋ ਸਕਦਾ। ਥੋੜ੍ਹੀ ਦੇਰ ਬਾਅਦ ਮੁੜ ਕੋਸ਼ਿਸ਼ ਕਰੋ। ਉਦਾਹਰਨਾਂ ਚੱਲਦੀਆਂ ਰਹਿਣਗੀਆਂ।",
     errGeneric: "ਕੁਝ ਗੜਬੜ ਹੋ ਗਈ। ਕਿਰਪਾ ਕਰਕੇ ਮੁੜ ਕੋਸ਼ਿਸ਼ ਕਰੋ।",
     secondsLeft: (n) => `${n} ਸਕਿੰਟ ਬਾਕੀ`,
   },
@@ -555,6 +599,7 @@ const COPY: Record<UiLang, MomentCopy> = {
     share: "ସେୟାର୍ କରନ୍ତୁ",
     copyLink: "ଲିଙ୍କ୍ କପି କରନ୍ତୁ",
     copied: "ଲିଙ୍କ୍ କପି ହେଲା",
+    sharePublicNote: "ଯାହା ପାଖରେ ଏହି ଲିଙ୍କ୍ ଥିବ ସେ ଏହି ଆପ୍ ଓ ଏଥିରେ ଥିବା ନାମଗୁଡ଼ିକ ଦେଖିପାରିବେ।",
     scanWithPhone: "ଫୋନ୍ କ୍ୟାମେରାରେ ଏହି କୋଡ୍ ସ୍କାନ୍ କରି ଆପ୍ ଖୋଲନ୍ତୁ।",
     addHomeTitle: "ହୋମ୍ ସ୍କ୍ରିନରେ ରଖନ୍ତୁ",
     addHomeIos: "ତଳେ Share ଦବାନ୍ତୁ, ତାପରେ “Add to Home Screen” ବାଛନ୍ତୁ।",
@@ -572,6 +617,9 @@ const COPY: Record<UiLang, MomentCopy> = {
     errModelFailed: "ଏବେ ଆପ୍ ତିଆରି ହୋଇପାରିଲା ନାହିଁ। ଦୟାକରି ଆଉ ଥରେ କୁହନ୍ତୁ।",
     errSttFailed: "କଥା ସ୍ପଷ୍ଟ ଶୁଣାଗଲା ନାହିଁ। ପୁଣି କୁହନ୍ତୁ କିମ୍ବା ଟାଇପ୍ କରନ୍ତୁ।",
     errTooLong: "ରେକର୍ଡିଂ ବହୁତ ଲମ୍ବା ହେଲା। ୨୮ ସେକେଣ୍ଡ ଭିତରେ କୁହନ୍ତୁ।",
+    errUploadTimeout: "ପଠାଇବାକୁ ବହୁତ ସମୟ ଲାଗିଲା। ଇଣ୍ଟରନେଟ୍ ଯାଞ୍ଚ କରି ପୁଣି ଚେଷ୍ଟା କରନ୍ତୁ।",
+    errStorageFull: "ଏବେ ନୂଆ ଆପ୍ ସେଭ୍ ହୋଇପାରିବ ନାହିଁ। ସେଭ୍ ଆପ୍ ଓ ଉଦାହରଣଗୁଡ଼ିକ ଚାଲିବ।",
+    errStoreUnavailable: "ଏବେ ନୂଆ ଆପ୍ ଆରମ୍ଭ ହୋଇପାରୁନାହିଁ। ଟିକିଏ ପରେ ପୁଣି ଚେଷ୍ଟା କରନ୍ତୁ। ଉଦାହରଣଗୁଡ଼ିକ ଚାଲିବ।",
     errGeneric: "କିଛି ଅସୁବିଧା ହେଲା। ଦୟାକରି ପୁଣି ଚେଷ୍ଟା କରନ୍ତୁ।",
     secondsLeft: (n) => `${n} ସେକେଣ୍ଡ ବାକି`,
   },
@@ -609,6 +657,12 @@ export function messageForErrorCode(
     case "AUDIO_TOO_LARGE":
     case "BODY_TOO_LARGE":
       return c.errTooLong;
+    case "UPLOAD_TIMEOUT":
+      return c.errUploadTimeout;
+    case "STORAGE_FULL":
+      return c.errStorageFull;
+    case "STORE_UNAVAILABLE":
+      return c.errStoreUnavailable;
     default:
       return c.errGeneric;
   }

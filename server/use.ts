@@ -23,10 +23,16 @@ import {
   WORST_CASE_AUDIO_MAKE_INR,
   type SpendingLimiter,
 } from "./limits.js";
+import {
+  BodyReadGate,
+  BodyTimeoutError,
+  BodyTooLargeError,
+  TooManyUploadsError,
+} from "./body.js";
 import { isNumberInTranscript } from "./numbers.js";
 import type { ChatMessage, SarvamClient } from "./sarvam.js";
 import { isBulbulLang, MAX_SAY_CHARS, signSayToken } from "./sign.js";
-import { isValidAppId } from "./storage.js";
+import { isValidAppId, StorageUnavailableError } from "./storage.js";
 import { buildUseSystemPrompt, buildUseUserMessage } from "./use-prompt.js";
 
 export const MAX_USE_NAMES = 40;
@@ -67,56 +73,6 @@ const HHMM_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 function normalizeMime(raw: string): string {
   return raw.split(";")[0]?.trim().toLowerCase() ?? "";
-}
-
-class BodyTooLargeError extends Error {
-  constructor() {
-    super("Request body exceeds size limit");
-    this.name = "BodyTooLargeError";
-  }
-}
-
-async function readBodyLimited(
-  req: Request,
-  maxBytes: number,
-): Promise<Uint8Array> {
-  const lenHeader = req.headers.get("content-length");
-  if (lenHeader !== null) {
-    const parsed = Number(lenHeader);
-    if (Number.isFinite(parsed) && parsed > maxBytes) {
-      throw new BodyTooLargeError();
-    }
-  }
-  if (!req.body) return new Uint8Array(0);
-
-  const reader = req.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (value) {
-        total += value.byteLength;
-        if (total > maxBytes) {
-          await reader.cancel().catch(() => {});
-          throw new BodyTooLargeError();
-        }
-        chunks.push(value);
-      }
-    }
-  } finally {
-    reader.releaseLock();
-  }
-
-  const out = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    out.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return out;
 }
 
 /**
@@ -1323,7 +1279,11 @@ export async function audioToUseAction(opts: {
       say = {
         text: readback,
         lang: speakLang,
-        token: signSayToken(readback, speakLang, { key: opts.signingKey }),
+        // Read-back clips repeat what someone said and must never be cached to disk or store
+        token: signSayToken(readback, speakLang, {
+          key: opts.signingKey,
+          cacheable: false,
+        }),
       };
     }
   }
@@ -1345,9 +1305,11 @@ export async function audioToUseAction(opts: {
 export interface UseRouteDeps {
   lookupApp: (id: string) => Promise<AppSpec | null>;
   limits: SpendingLimiter;
+  bodyGate: BodyReadGate;
   sarvamClient: SarvamClient;
   signingKey?: string;
   getRemoteAddress: (c: Context) => string | undefined;
+  assertHostedReady?: () => string | null;
   logUse: (
     costInr: number,
     durationMs: number,
@@ -1364,6 +1326,12 @@ export interface UseRouteDeps {
 export function createUseHandler(deps: UseRouteDeps) {
   return async (c: Context): Promise<Response> => {
     const start = performance.now();
+    const configProblem = deps.assertHostedReady?.();
+    if (configProblem) {
+      deps.logUse(0, performance.now() - start, "STORE_UNAVAILABLE");
+      return c.json({ code: "STORE_UNAVAILABLE" }, 503);
+    }
+
     const rawContentType = c.req.header("content-type") ?? "";
     const contentType = normalizeMime(rawContentType);
 
@@ -1372,13 +1340,38 @@ export function createUseHandler(deps: UseRouteDeps) {
       return c.json({ code: "UNSUPPORTED_MEDIA_TYPE" }, 415);
     }
 
+    const visitorId = deps.limits.visitorIdFromRequest(
+      c.req.raw,
+      deps.getRemoteAddress(c),
+    );
+    const rateCheck = await deps.limits.checkRateLimit(visitorId);
+    if (!rateCheck.ok) {
+      deps.logUse(0, performance.now() - start, rateCheck.code);
+      return c.json(
+        { code: rateCheck.code },
+        rateCheck.code === "STORE_UNAVAILABLE" ? 503 : 429,
+      );
+    }
+
     let rawBody: Uint8Array;
     try {
-      rawBody = await readBodyLimited(c.req.raw, MAX_USE_MULTIPART_BYTES);
+      rawBody = await deps.bodyGate.readLimited(
+        c.req.raw,
+        visitorId,
+        MAX_USE_MULTIPART_BYTES,
+      );
     } catch (err) {
       if (err instanceof BodyTooLargeError) {
         deps.logUse(0, performance.now() - start, "BODY_TOO_LARGE");
         return c.json({ code: "BODY_TOO_LARGE" }, 413);
+      }
+      if (err instanceof BodyTimeoutError) {
+        deps.logUse(0, performance.now() - start, "UPLOAD_TIMEOUT");
+        return c.json({ code: "UPLOAD_TIMEOUT" }, 408);
+      }
+      if (err instanceof TooManyUploadsError) {
+        deps.logUse(0, performance.now() - start, "RATE_LIMIT");
+        return c.json({ code: "RATE_LIMIT" }, 429);
       }
       deps.logUse(0, performance.now() - start, "BAD_REQUEST");
       return c.json({ code: "BAD_REQUEST" }, 400);
@@ -1410,7 +1403,17 @@ export function createUseHandler(deps: UseRouteDeps) {
       return c.json({ code: "INVALID_ID" }, 400);
     }
 
-    const spec = await deps.lookupApp(appId);
+    let spec: AppSpec | null;
+    try {
+      spec = await deps.lookupApp(appId);
+    } catch (err) {
+      if (err instanceof StorageUnavailableError) {
+        deps.logUse(0, performance.now() - start, "STORE_UNAVAILABLE");
+        return c.json({ code: "STORE_UNAVAILABLE" }, 503);
+      }
+      deps.logUse(0, performance.now() - start, "SERVER_ERROR");
+      return c.json({ code: "SERVER_ERROR" }, 500);
+    }
     if (!spec) {
       deps.logUse(0, performance.now() - start, "NOT_FOUND");
       return c.json({ code: "NOT_FOUND" }, 404);
@@ -1517,12 +1520,8 @@ export function createUseHandler(deps: UseRouteDeps) {
         ? todayRaw.trim()
         : istDayKey();
 
-    // Reserve worst-case cost before making any Sarvam calls
-    const visitorId = deps.limits.visitorIdFromRequest(
-      c.req.raw,
-      deps.getRemoteAddress(c),
-    );
-    const reserved = await deps.limits.reserve(
+    // Reserve worst-case cost only after the body has been read and validated
+    const reserved = await deps.limits.reserveSpend(
       visitorId,
       WORST_CASE_AUDIO_MAKE_INR,
     );
@@ -1532,7 +1531,10 @@ export function createUseHandler(deps: UseRouteDeps) {
         namesCount: namesCheck.names.length,
         hasPending: pendingCheck.pending !== null,
       });
-      return c.json({ code: reserved.code }, 429);
+      return c.json(
+        { code: reserved.code },
+        reserved.code === "STORE_UNAVAILABLE" ? 503 : 429,
+      );
     }
 
     const encoder = new TextEncoder();
@@ -1600,8 +1602,9 @@ export function createUseHandler(deps: UseRouteDeps) {
       status: 200,
       headers: {
         "Content-Type": "application/x-ndjson; charset=utf-8",
-        "Cache-Control": "no-store, no-cache, must-revalidate",
+        "Cache-Control": "no-store, no-cache, must-revalidate, no-transform",
         Pragma: "no-cache",
+        "X-Accel-Buffering": "no",
       },
     });
   };

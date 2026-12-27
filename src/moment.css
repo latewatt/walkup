@@ -879,6 +879,14 @@
   gap: 10px;
 }
 
+.wm-share-note {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.4;
+  color: #5a554c;
+  text-align: center;
+}
+
 .wm-action-btn {
   flex: 1;
   min-height: 54px;
