@@ -11,8 +11,8 @@ import {
 } from "../audio";
 import { formatClock } from "../format";
 import { AppIcon, UiIcon } from "../icons";
-import { getStrings } from "../strings";
-import { computeTimerDisplay } from "../totals";
+import { formatUntilClockTime, getStrings } from "../strings";
+import { computeTimerDisplay, initClockTimerState } from "../totals";
 
 interface WakeLockSentinelLike {
   released?: boolean;
@@ -32,8 +32,11 @@ interface TimerViewProps {
   micSlot?: JSX.Element;
 }
 
-function makeDefaultTimerState(spec: AppSpec): TimerPersistedState {
+function makeDefaultTimerState(spec: AppSpec, now = new Date()): TimerPersistedState {
   const timer = spec.timer!;
+  if (timer.until) {
+    return initClockTimerState(timer, now);
+  }
   const firstPreset = timer.presets[0] ?? null;
   return {
     mode: timer.mode,
@@ -48,6 +51,27 @@ function makeDefaultTimerState(spec: AppSpec): TimerPersistedState {
   };
 }
 
+function hydrateClockState(
+  timer: NonNullable<AppSpec["timer"]>,
+  saved: TimerPersistedState | undefined,
+  nowMs: number,
+): TimerPersistedState | null {
+  if (!timer.until) return null;
+  if (saved && saved.until === timer.until && saved.endAtMs !== null) {
+    if (saved.status === "passed") return saved;
+    if (saved.status === "finished") return saved;
+    if (nowMs >= saved.endAtMs) {
+      return {
+        ...saved,
+        status: "finished",
+        pausedRemainingMs: 0,
+      };
+    }
+    return saved;
+  }
+  return null;
+}
+
 export function TimerView({
   spec,
   savedState,
@@ -56,26 +80,52 @@ export function TimerView({
 }: TimerViewProps) {
   const strings = getStrings(spec.lang);
   const timerSpec = spec.timer!;
+  const isClockUntil = Boolean(timerSpec.until);
   const isRepeat = timerSpec.mode === "repeat";
   const isCountdown = timerSpec.mode === "down" || isRepeat;
 
-  const [state, setState] = useState<TimerPersistedState>(() =>
-    savedState && savedState.mode === timerSpec.mode
+  const [state, setState] = useState<TimerPersistedState>(() => {
+    const now = new Date();
+    if (isClockUntil) {
+      return (
+        hydrateClockState(timerSpec, savedState, now.getTime()) ??
+        makeDefaultTimerState(spec, now)
+      );
+    }
+    return savedState && savedState.mode === timerSpec.mode
       ? savedState
-      : makeDefaultTimerState(spec),
-  );
+      : makeDefaultTimerState(spec, now);
+  });
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [ringFlash, setRingFlash] = useState(false);
+  const [alarmRinging, setAlarmRinging] = useState(false);
   const alarmTriggeredRef = useRef(false);
+  const clockPersistedRef = useRef(false);
   const ringFlashTimerRef = useRef<number | null>(null);
   const wakeLockRef = useRef<WakeLockSentinelLike | null>(null);
 
-  // Sync if savedState loads asynchronously from IndexedDB
+  // Sync if savedState loads asynchronously from IndexedDB, or persist initial clock-time target on first open
   useEffect(() => {
+    const now = new Date();
+    if (isClockUntil) {
+      const hydrated = hydrateClockState(timerSpec, savedState, now.getTime());
+      if (hydrated) {
+        clockPersistedRef.current = true;
+        setState(hydrated);
+        return;
+      }
+      if (!clockPersistedRef.current && savedState === undefined) {
+        clockPersistedRef.current = true;
+        const initial = initClockTimerState(timerSpec, now);
+        setState(initial);
+        onPersistState(initial);
+      }
+      return;
+    }
     if (savedState && savedState.mode === timerSpec.mode) {
       setState(savedState);
     }
-  }, [savedState, timerSpec.mode]);
+  }, [savedState, timerSpec, isClockUntil, onPersistState]);
 
   const updateState = (next: TimerPersistedState) => {
     setState(next);
@@ -146,12 +196,13 @@ export function TimerView({
       ) {
         if (!alarmTriggeredRef.current) {
           alarmTriggeredRef.current = true;
+          setAlarmRinging(true);
           playTimerAlarm();
         }
         updateState({
           ...state,
           status: "finished",
-          endAtMs: null,
+          endAtMs: state.until ? state.endAtMs : null,
           pausedRemainingMs: 0,
         });
         return;
@@ -204,11 +255,16 @@ export function TimerView({
     };
   }, []);
 
-  const { displayMs, isFinished } = computeTimerDisplay(state, nowMs);
-  const finishedNow = state.mode === "down" && isFinished;
+  const { displayMs, isFinished, isPassed } = computeTimerDisplay(state, nowMs);
+  const passedNow = isClockUntil && (state.status === "passed" || Boolean(isPassed));
+  const finishedNow = !passedNow && state.mode === "down" && isFinished;
   const displaySeconds = isCountdown
     ? Math.ceil(displayMs / 1000)
     : Math.floor(displayMs / 1000);
+  const clockText = formatClock(displaySeconds);
+  const untilLabel = timerSpec.until
+    ? formatUntilClockTime(timerSpec.until, Boolean(timerSpec.tomorrow), spec.lang)
+    : null;
 
   const selectPreset = (index: number) => {
     const preset = timerSpec.presets[index];
@@ -242,7 +298,9 @@ export function TimerView({
 
     if (finishedNow) {
       stopTimerAlarm();
+      setAlarmRinging(false);
       alarmTriggeredRef.current = false;
+      if (isClockUntil) return;
       updateState({
         ...state,
         status: "idle",
@@ -350,7 +408,8 @@ export function TimerView({
         : spec.action.label || strings.start;
 
   const showReset =
-    !isRepeat && (state.status === "running" || state.status === "paused");
+    !isRepeat && !isClockUntil && (state.status === "running" || state.status === "paused");
+  const showPrimaryBtn = !isClockUntil || (finishedNow && alarmRinging);
 
   return (
     <>
@@ -364,20 +423,32 @@ export function TimerView({
           <h1 class="wu-app-name">{spec.name}</h1>
         </div>
 
-        {isRepeat && (
+        {(isRepeat || untilLabel) && (
           <div class="wu-hero-label" style={{ marginTop: "10px" }}>
-            {strings.nextRingIn}
+            {untilLabel ?? strings.nextRingIn}
           </div>
         )}
 
-        <div class="wu-timer-clock" style={isRepeat ? { marginTop: "2px" } : undefined}>
-          {formatClock(displaySeconds)}
-        </div>
+        {passedNow ? (
+          <div class="wu-timer-passed" data-testid="timer-passed-msg">
+            {strings.timeAlreadyPassed}
+          </div>
+        ) : (
+          <>
+            <div
+              class={`wu-timer-clock ${clockText.length > 5 ? "wu-timer-clock--long" : ""}`}
+              style={isRepeat || untilLabel ? { marginTop: "2px" } : undefined}
+              data-testid="timer-clock"
+            >
+              {clockText}
+            </div>
 
-        <div class="wu-timer-status-row">
-          <span class="wu-hero-tag">{statusText}</span>
-          {state.presetLabel && <span>{state.presetLabel}</span>}
-        </div>
+            <div class="wu-timer-status-row">
+              <span class="wu-hero-tag">{statusText}</span>
+              {state.presetLabel && <span>{state.presetLabel}</span>}
+            </div>
+          </>
+        )}
       </header>
 
       <main class="wu-body">
@@ -400,50 +471,56 @@ export function TimerView({
           </div>
         )}
 
-        <p class="wu-timer-note">
-          {isRepeat ? strings.repeatTimerNote : strings.timerOpenNote}
-        </p>
+        {!passedNow && (
+          <p class="wu-timer-note">
+            {isRepeat ? strings.repeatTimerNote : strings.timerOpenNote}
+          </p>
+        )}
       </main>
 
-      <div class="wu-dock">
-        <div class="wu-dock-row">
-          {showReset && (
-            <button
-              type="button"
-              class="wu-icon-dock-btn"
-              onClick={handleReset}
-              aria-label={strings.reset}
-            >
-              <UiIcon name="reset" size={22} />
-            </button>
-          )}
-          <button
-            type="button"
-            class={`wu-main-btn ${
-              finishedNow || (isRepeat && state.status === "running")
-                ? "wu-main-btn--danger"
-                : state.status === "running"
-                  ? "wu-main-btn--secondary"
-                  : ""
-            }`}
-            onClick={handlePrimaryToggle}
-          >
-            {finishedNow ? (
-              <UiIcon name="check" size={24} />
-            ) : state.status === "running" ? (
-              isRepeat ? (
-                <UiIcon name="close" size={24} />
-              ) : (
-                <UiIcon name="pause" size={24} />
-              )
-            ) : (
-              <UiIcon name="play" size={24} />
+      {(showPrimaryBtn || micSlot) && (
+        <div class="wu-dock">
+          <div class="wu-dock-row">
+            {showReset && (
+              <button
+                type="button"
+                class="wu-icon-dock-btn"
+                onClick={handleReset}
+                aria-label={strings.reset}
+              >
+                <UiIcon name="reset" size={22} />
+              </button>
             )}
-            <span>{primaryLabel}</span>
-          </button>
-          {micSlot}
+            {showPrimaryBtn && (
+              <button
+                type="button"
+                class={`wu-main-btn ${
+                  finishedNow || (isRepeat && state.status === "running")
+                    ? "wu-main-btn--danger"
+                    : state.status === "running"
+                      ? "wu-main-btn--secondary"
+                      : ""
+                }`}
+                onClick={handlePrimaryToggle}
+              >
+                {finishedNow ? (
+                  <UiIcon name="check" size={24} />
+                ) : state.status === "running" ? (
+                  isRepeat ? (
+                    <UiIcon name="close" size={24} />
+                  ) : (
+                    <UiIcon name="pause" size={24} />
+                  )
+                ) : (
+                  <UiIcon name="play" size={24} />
+                )}
+                <span>{primaryLabel}</span>
+              </button>
+            )}
+            {micSlot}
+          </div>
         </div>
-      </div>
+      )}
     </>
   );
 }

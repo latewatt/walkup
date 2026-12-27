@@ -641,6 +641,10 @@ export class VoiceRecorder {
 const blobUrlCache = new Map<string, string>();
 let activeAbort: AbortController | null = null;
 let activeBufferSource: AudioBufferSourceNode | null = null;
+let activeAnswerTimer: ReturnType<typeof setTimeout> | null = null;
+let lastAnswerBlobUrl: string | null = null;
+
+export const ANSWER_FALLBACK_TIMEOUT_MS = 1500;
 
 export function stopLocalSpeech(): void {
   if (typeof window !== "undefined" && "speechSynthesis" in window) {
@@ -703,6 +707,11 @@ export function stopSpokenAudio(): void {
   stopLocalSpeech();
   let stoppedActive = false;
 
+  if (activeAnswerTimer !== null) {
+    clearTimeout(activeAnswerTimer);
+    activeAnswerTimer = null;
+    stoppedActive = true;
+  }
   if (activeAbort) {
     activeAbort.abort();
     activeAbort = null;
@@ -1006,6 +1015,354 @@ export async function playDemoAudioUrl(
   } finally {
     opts?.signal?.removeEventListener("abort", onExternalAbort);
     if (activeAbort === controller) {
+      activeAbort = null;
+    }
+  }
+}
+
+export interface AnswerReplayHandle {
+  source: "bulbul" | "local";
+  replay: () => void;
+}
+
+export interface PlayAnswerAudioOptions {
+  text: string;
+  lang: string;
+  ticket?: string;
+  timeoutMs?: number;
+  onState?: (speaking: boolean) => void;
+  onReady?: (handle: AnswerReplayHandle) => void;
+  /** Internal test hooks (default to browser globals) */
+  fetchImpl?: typeof fetch;
+  speakLocalImpl?: (text: string, lang: string) => boolean;
+  playClipImpl?: (
+    blobUrl: string,
+    arrayBuf: ArrayBuffer,
+    signal: AbortSignal,
+    onStarted: () => void,
+    onState?: (speaking: boolean) => void,
+  ) => Promise<boolean>;
+}
+
+async function playInMemoryClip(
+  blobUrl: string,
+  arrayBuf: ArrayBuffer,
+  signal: AbortSignal,
+  onStarted: () => void,
+  onState?: (speaking: boolean) => void,
+): Promise<boolean> {
+  if (signal.aborted) return false;
+  let startedNotified = false;
+  const markStarted = () => {
+    if (startedNotified) return;
+    startedNotified = true;
+    onStarted();
+  };
+
+  const el = getSharedAudioElement();
+  if (el) {
+    el.muted = false;
+    el.src = blobUrl;
+    try {
+      const played = await new Promise<boolean>((resolve, reject) => {
+        let settled = false;
+        const cleanup = () => {
+          el.onplaying = null;
+          el.onended = null;
+          el.onerror = null;
+          signal.removeEventListener("abort", onAbortPlay);
+        };
+        const finish = (ok: boolean) => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          resolve(ok);
+        };
+        const onAbortPlay = () => finish(false);
+        signal.addEventListener("abort", onAbortPlay, { once: true });
+
+        el.onplaying = () => {
+          if (signal.aborted) {
+            finish(false);
+            return;
+          }
+          onState?.(true);
+          markStarted();
+        };
+        el.onended = () => finish(true);
+        el.onerror = () => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          reject(new Error("Audio playback error"));
+        };
+        const playPromise = el.play();
+        if (playPromise && typeof playPromise.then === "function") {
+          playPromise
+            .then(() => {
+              if (!signal.aborted) {
+                onState?.(true);
+                markStarted();
+              }
+            })
+            .catch((err) => {
+              if (settled) return;
+              settled = true;
+              cleanup();
+              reject(err);
+            });
+        } else {
+          onState?.(true);
+          markStarted();
+        }
+      });
+      try {
+        el.pause();
+        el.removeAttribute("src");
+        el.load();
+        lastPlaybackStoppedAt = Date.now();
+      } catch {
+        // Ignore
+      }
+      onState?.(false);
+      return played;
+    } catch {
+      onState?.(false);
+      if (signal.aborted) return false;
+      // Fall through to AudioContext playback if <audio>.play() failed
+    }
+  }
+
+  const ctx = getAudioContext();
+  if (ctx && !signal.aborted) {
+    if (ctx.state !== "running") {
+      const running = await resumeContextWithTimeout(ctx, 250);
+      if (!running || signal.aborted) return false;
+    }
+    try {
+      const decoded = await ctx.decodeAudioData(arrayBuf.slice(0));
+      if (signal.aborted) return false;
+      return await new Promise<boolean>((resolve) => {
+        let settled = false;
+        const finish = (ok: boolean) => {
+          if (settled) return;
+          settled = true;
+          signal.removeEventListener("abort", onAbortBuf);
+          activeBufferSource = null;
+          lastPlaybackStoppedAt = Date.now();
+          onState?.(false);
+          resolve(ok);
+        };
+        const src = ctx.createBufferSource();
+        src.buffer = decoded;
+        src.connect(ctx.destination);
+        activeBufferSource = src;
+        const onAbortBuf = () => {
+          try {
+            src.stop();
+          } catch {
+            // Ignore
+          }
+          finish(false);
+        };
+        signal.addEventListener("abort", onAbortBuf, { once: true });
+        src.onended = () => finish(true);
+        onState?.(true);
+        markStarted();
+        src.start(0);
+      });
+    } catch {
+      onState?.(false);
+      return false;
+    }
+  }
+
+  return false;
+}
+
+/**
+ * Speaks a locally computed answer using Bulbul via `/api/say` with an answer ticket.
+ * If offline, over cap, error, or no sound has started within 1.5 s, falls back to the
+ * phone's own voice exactly once and never plays both. Keeps the clip in memory so
+ * "Listen again" replays with zero extra network calls.
+ */
+export async function playAnswerAudio(
+  opts: PlayAnswerAudioOptions,
+): Promise<"bulbul" | "local" | "none" | "stopped"> {
+  stopSpokenAudio();
+
+  const cleanText = opts.text.trim();
+  if (!cleanText) return "none";
+
+  const speakLocal = opts.speakLocalImpl ?? speakLocallyIfAvailable;
+  const fetchFn = opts.fetchImpl ?? fetch;
+  const playClip = opts.playClipImpl ?? playInMemoryClip;
+  const timeoutMs = opts.timeoutMs ?? ANSWER_FALLBACK_TIMEOUT_MS;
+
+  const sessionController = new AbortController();
+  const fetchController = new AbortController();
+  activeAbort = sessionController;
+
+  const state: {
+    chosen: "none" | "bulbul" | "local" | "stopped";
+    externallyStopped: boolean;
+    localAttempted: boolean;
+    localOutcomeFromTimer: "local" | "none" | null;
+  } = {
+    chosen: "none",
+    externallyStopped: false,
+    localAttempted: false,
+    localOutcomeFromTimer: null,
+  };
+  const getChosen = () => state.chosen;
+
+  const clearTimer = () => {
+    if (activeAnswerTimer !== null) {
+      clearTimeout(activeAnswerTimer);
+      activeAnswerTimer = null;
+    }
+  };
+
+  sessionController.signal.addEventListener(
+    "abort",
+    () => {
+      state.externallyStopped = true;
+      state.chosen = "stopped";
+      clearTimer();
+      fetchController.abort();
+    },
+    { once: true },
+  );
+
+  const fallbackOnce = (): "local" | "none" | "stopped" => {
+    clearTimer();
+    if (state.externallyStopped) return "stopped";
+    if (state.chosen === "bulbul") return "none";
+    if (state.localAttempted) return state.chosen === "local" ? "local" : "none";
+    state.localAttempted = true;
+    state.chosen = "local";
+    fetchController.abort();
+    const ok = speakLocal(cleanText, opts.lang);
+    if (ok) {
+      opts.onReady?.({
+        source: "local",
+        replay: () => {
+          stopSpokenAudio();
+          speakLocal(cleanText, opts.lang);
+        },
+      });
+      return "local";
+    }
+    return "none";
+  };
+
+  const isOffline =
+    typeof navigator !== "undefined" && navigator.onLine === false;
+  if (!opts.ticket || isOffline) {
+    const res = fallbackOnce();
+    if (activeAbort === sessionController) activeAbort = null;
+    return res;
+  }
+
+  activeAnswerTimer = setTimeout(() => {
+    activeAnswerTimer = null;
+    if (state.chosen === "none" && !state.externallyStopped) {
+      const r = fallbackOnce();
+      state.localOutcomeFromTimer = r === "local" ? "local" : "none";
+    }
+  }, timeoutMs);
+
+  try {
+    const res = await fetchFn("/api/say", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        text: cleanText,
+        lang: opts.lang,
+        ticket: opts.ticket,
+      }),
+      signal: fetchController.signal,
+    });
+
+    if (state.externallyStopped) return "stopped";
+    if (getChosen() === "local") return state.localOutcomeFromTimer ?? "local";
+    if (!res.ok) {
+      return fallbackOnce();
+    }
+
+    const arrayBuf = await res.arrayBuffer();
+    if (state.externallyStopped) return "stopped";
+    if (getChosen() === "local") return state.localOutcomeFromTimer ?? "local";
+    if (arrayBuf.byteLength === 0) {
+      return fallbackOnce();
+    }
+
+    const mime = res.headers.get("content-type") || "audio/wav";
+    const blob = new Blob([arrayBuf], { type: mime });
+    const blobUrl =
+      typeof URL !== "undefined" && typeof URL.createObjectURL === "function"
+        ? URL.createObjectURL(blob)
+        : "";
+    if (
+      lastAnswerBlobUrl &&
+      typeof URL !== "undefined" &&
+      typeof URL.revokeObjectURL === "function"
+    ) {
+      try {
+        URL.revokeObjectURL(lastAnswerBlobUrl);
+      } catch {
+        // Ignore
+      }
+    }
+    lastAnswerBlobUrl = blobUrl || null;
+
+    const replay = () => {
+      stopSpokenAudio();
+      const replayController = new AbortController();
+      activeAbort = replayController;
+      void playClip(
+        blobUrl,
+        arrayBuf,
+        replayController.signal,
+        () => {},
+        opts.onState,
+      ).finally(() => {
+        if (activeAbort === replayController) {
+          activeAbort = null;
+        }
+      });
+    };
+
+    const played = await playClip(
+      blobUrl,
+      arrayBuf,
+      fetchController.signal,
+      () => {
+        if (state.externallyStopped || state.chosen === "local") {
+          fetchController.abort();
+          return;
+        }
+        clearTimer();
+        state.chosen = "bulbul";
+        opts.onReady?.({ source: "bulbul", replay });
+      },
+      opts.onState,
+    );
+
+    if (state.externallyStopped) return "stopped";
+    if (getChosen() === "bulbul") return "bulbul";
+    if (getChosen() === "local") return state.localOutcomeFromTimer ?? "local";
+    if (!played) {
+      return fallbackOnce();
+    }
+    return "bulbul";
+  } catch {
+    if (state.externallyStopped) return "stopped";
+    if (getChosen() === "local") return state.localOutcomeFromTimer ?? "local";
+    return fallbackOnce();
+  } finally {
+    clearTimer();
+    if (activeAbort === sessionController) {
       activeAbort = null;
     }
   }

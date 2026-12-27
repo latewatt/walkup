@@ -31,7 +31,12 @@ import {
 } from "./body.js";
 import { isNumberInTranscript } from "./numbers.js";
 import type { ChatMessage, SarvamClient } from "./sarvam.js";
-import { isBulbulLang, MAX_SAY_CHARS, signSayToken } from "./sign.js";
+import {
+  isBulbulLang,
+  MAX_SAY_CHARS,
+  signAnswerTicket,
+  signSayToken,
+} from "./sign.js";
 import { isValidAppId, StorageUnavailableError } from "./storage.js";
 import { buildUseSystemPrompt, buildUseUserMessage } from "./use-prompt.js";
 
@@ -1573,10 +1578,17 @@ export function createUseHandler(deps: UseRouteDeps) {
           }
 
           outcomeCode = `use_${result.action.do}`;
+          const answerTicket =
+            result.action.do === "ask" && isBulbulLang(spec.lang)
+              ? signAnswerTicket(spec.lang, visitorId, {
+                  key: deps.signingKey,
+                })
+              : undefined;
           emit({
             type: "action",
             action: result.action,
             ...(result.say ? { say: result.say } : {}),
+            ...(answerTicket ? { answerTicket } : {}),
           });
         } catch {
           outcomeCode = "SERVER_ERROR";

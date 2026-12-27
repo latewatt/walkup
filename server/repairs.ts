@@ -316,6 +316,42 @@ export function repairShape(app: Obj, isPerPersonLabel: (label: string) => boole
     );
   }
 
+  // Normalize clock-time timers (e.g. "9:30" -> "09:30", "5:30 pm" -> "17:30", "11:42:00" -> "11:42")
+  if (app.kind === "timer" && isObj(app.timer)) {
+    const tm = app.timer;
+    if (typeof tm.until === "string") {
+      const raw = tm.until.trim();
+      const ampm = /^(\d{1,2})(?::(\d{2}))?(?::\d{2})?\s*(am|pm)$/i.exec(raw);
+      const plain = /^(\d{1,2}):(\d{2})(?::\d{2})?$/.exec(raw);
+      if (ampm) {
+        let h = Number(ampm[1]);
+        const m = Number(ampm[2] ?? "0");
+        const mer = ampm[3]!.toLowerCase();
+        if (h >= 1 && h <= 12 && m >= 0 && m <= 59) {
+          if (mer === "pm" && h !== 12) h += 12;
+          if (mer === "am" && h === 12) h = 0;
+          tm.until = `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
+        }
+      } else if (plain) {
+        const h = Number(plain[1]);
+        const m = Number(plain[2]);
+        if (h >= 0 && h <= 23 && m >= 0 && m <= 59) {
+          tm.until = `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
+        }
+      }
+      if (tm.until === "") delete tm.until;
+    } else if (tm.until === null) {
+      delete tm.until;
+    }
+    if (typeof tm.until === "string" && tm.until) {
+      tm.mode = "down";
+      if (!Array.isArray(tm.presets)) tm.presets = [];
+    }
+    if (tm.tomorrow !== true) {
+      delete tm.tomorrow;
+    }
+  }
+
   // Turns, cycles and timers name their button in their own block.
   if (!isObj(app.action)) {
     const block = isObj(app.turns) ? app.turns : isObj(app.cycle) ? app.cycle : null;

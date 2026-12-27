@@ -1,5 +1,10 @@
 import type { AppSpec } from "../spec";
-import { formatIndianNumber } from "./format";
+import {
+  calendarDayDiff,
+  formatIndianNumber,
+  parseLocalDateKey,
+  startOfLocalDay,
+} from "./format";
 
 export type UiLang =
   | "en"
@@ -28,6 +33,7 @@ export type StringKey =
   | "tomorrow"
   | "yesterday"
   | "overdue"
+  | "dueNow"
   | "dueToday"
   | "dueTomorrow"
   | "done"
@@ -68,6 +74,7 @@ export type StringKey =
   | "running"
   | "paused"
   | "timerOpenNote"
+  | "timeAlreadyPassed"
   | "yesterdayCount"
   | "entries"
   | "history"
@@ -154,6 +161,7 @@ export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
     tomorrow: "Tomorrow",
     yesterday: "Yesterday",
     overdue: "Overdue",
+    dueNow: "Due now",
     dueToday: "Due today",
     dueTomorrow: "Due tomorrow",
     done: "Done",
@@ -194,6 +202,7 @@ export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
     running: "Running",
     paused: "Paused",
     timerOpenNote: "Keep this screen open to hear the alarm.",
+    timeAlreadyPassed: "That time has already passed today",
     yesterdayCount: "Yesterday",
     entries: "entries",
     history: "History",
@@ -279,6 +288,7 @@ export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
     tomorrow: "कल",
     yesterday: "कल",
     overdue: "समय बीत गया",
+    dueNow: "आज तक बाकी",
     dueToday: "आज देना है",
     dueTomorrow: "कल देना है",
     done: "हो गया",
@@ -319,6 +329,7 @@ export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
     running: "चल रहा है",
     paused: "रुका हुआ",
     timerOpenNote: "अलार्म सुनने के लिए यह स्क्रीन खुली रखें।",
+    timeAlreadyPassed: "वह समय आज पहले ही बीत चुका है",
     yesterdayCount: "पिछला दिन",
     entries: "एंट्री",
     history: "पूरा हिसाब",
@@ -404,6 +415,7 @@ export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
     tomorrow: "ನಾಳೆ",
     yesterday: "ನಿನ್ನೆ",
     overdue: "ತಡವಾಗಿದೆ",
+    dueNow: "ಇಂದಿನವರೆಗೆ ಬಾಕಿ",
     dueToday: "ಇಂದೇ ಕೊಡಬೇಕು",
     dueTomorrow: "ನಾಳೆ ಕೊಡಬೇಕು",
     done: "ಮುಗಿದಿದೆ",
@@ -444,6 +456,7 @@ export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
     running: "ನಡೆಯುತ್ತಿದೆ",
     paused: "ನಿಂತಿದೆ",
     timerOpenNote: "ಅಲಾರಂ ಕೇಳಲು ಈ ಪರದೆಯನ್ನು ತೆರೆದಿಡಿ.",
+    timeAlreadyPassed: "ಆ ಸಮಯ ಇಂದು ಈಗಾಗಲೇ ಮುಗಿದಿದೆ",
     yesterdayCount: "ನಿನ್ನೆ",
     entries: "ದಾಖಲೆಗಳು",
     history: "ವಿವರ",
@@ -529,6 +542,7 @@ export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
     tomorrow: "நாளை",
     yesterday: "நேற்று",
     overdue: "தேதி கடந்தது",
+    dueNow: "இன்று வரை பாக்கி",
     dueToday: "இன்று கொடுக்கணும்",
     dueTomorrow: "நாளை கொடுக்கணும்",
     done: "முடிந்தது",
@@ -569,6 +583,7 @@ export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
     running: "ஓடுகிறது",
     paused: "நின்றது",
     timerOpenNote: "அலாரம் கேட்க இந்த திரையை திறந்து வைக்கவும்.",
+    timeAlreadyPassed: "அந்த நேரம் இன்று ஏற்கனவே கடந்துவிட்டது",
     yesterdayCount: "நேற்று",
     entries: "பதிவுகள்",
     history: "கணக்கு விவரம்",
@@ -654,6 +669,7 @@ export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
     tomorrow: "రేపు",
     yesterday: "నిన్న",
     overdue: "గడువు దాటింది",
+    dueNow: "ఈరోజు వరకు బాకీ",
     dueToday: "ఈరోజే ఇవ్వాలి",
     dueTomorrow: "రేపు ఇవ్వాలి",
     done: "అయింది",
@@ -694,6 +710,7 @@ export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
     running: "నడుస్తోంది",
     paused: "ఆగింది",
     timerOpenNote: "అలారం వినబడటానికి ఈ స్క్రీన్ తెరిచి ఉంచండి.",
+    timeAlreadyPassed: "ఆ సమయం ఈరోజు ఇప్పటికే దాటిపోయింది",
     yesterdayCount: "నిన్న",
     entries: "నమోదులు",
     history: "వివరాలు",
@@ -779,6 +796,7 @@ export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
     tomorrow: "কাল",
     yesterday: "গতকাল",
     overdue: "সময় পেরিয়েছে",
+    dueNow: "আজ পর্যন্ত বাকি",
     dueToday: "আজ দিতে হবে",
     dueTomorrow: "কাল দিতে হবে",
     done: "হয়ে গেছে",
@@ -819,6 +837,7 @@ export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
     running: "চলছে",
     paused: "থামানো আছে",
     timerOpenNote: "অ্যালার্ম শুনতে এই স্ক্রিন খোলা রাখুন।",
+    timeAlreadyPassed: "সেই সময় আজ আগেই পেরিয়ে গেছে",
     yesterdayCount: "গতকাল",
     entries: "হিসাব",
     history: "পুরো হিসাব",
@@ -904,6 +923,7 @@ export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
     tomorrow: "उद्या",
     yesterday: "काल",
     overdue: "उशीर झाला",
+    dueNow: "आजपर्यंत बाकी",
     dueToday: "आज द्यायचे",
     dueTomorrow: "उद्या द्यायचे",
     done: "झाले",
@@ -944,6 +964,7 @@ export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
     running: "चालू आहे",
     paused: "थांबले आहे",
     timerOpenNote: "अलार्म ऐकण्यासाठी ही स्क्रीन उघडी ठेवा.",
+    timeAlreadyPassed: "ती वेळ आज आधीच निघून गेली आहे",
     yesterdayCount: "काल",
     entries: "नोंदी",
     history: "सगळा हिशोब",
@@ -1029,6 +1050,7 @@ export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
     tomorrow: "કાલે",
     yesterday: "ગઈકાલે",
     overdue: "મોડું થયું",
+    dueNow: "આજ સુધી બાકી",
     dueToday: "આજે આપવાનું",
     dueTomorrow: "કાલે આપવાનું",
     done: "થઈ ગયું",
@@ -1069,6 +1091,7 @@ export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
     running: "ચાલુ છે",
     paused: "અટકેલું છે",
     timerOpenNote: "અલાર્મ સાંભળવા આ સ્ક્રીન ખુલ્લી રાખો.",
+    timeAlreadyPassed: "તે સમય આજે પહેલાં જ વીતી ગયો છે",
     yesterdayCount: "ગઈકાલે",
     entries: "નોંધો",
     history: "પૂરો હિસાબ",
@@ -1154,6 +1177,7 @@ export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
     tomorrow: "നാളെ",
     yesterday: "ഇന്നലെ",
     overdue: "സമയം കഴിഞ്ഞു",
+    dueNow: "ഇതുവരെ ബാക്കി",
     dueToday: "ഇന്ന് നൽകണം",
     dueTomorrow: "നാളെ നൽകണം",
     done: "കഴിഞ്ഞു",
@@ -1194,6 +1218,7 @@ export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
     running: "ഓടുന്നു",
     paused: "നിർത്തിവച്ചു",
     timerOpenNote: "അലാറം കേൾക്കാൻ ഈ സ്ക്രീൻ തുറന്നുവയ്ക്കുക.",
+    timeAlreadyPassed: "ആ സമയം ഇന്ന് ഇതിനകം കഴിഞ്ഞു",
     yesterdayCount: "ഇന്നലെ",
     entries: "രേഖകൾ",
     history: "കണക്ക് വിവരം",
@@ -1279,6 +1304,7 @@ export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
     tomorrow: "ਕੱਲ੍ਹ",
     yesterday: "ਕੱਲ੍ਹ",
     overdue: "ਸਮਾਂ ਲੰਘ ਗਿਆ",
+    dueNow: "ਅੱਜ ਤੱਕ ਬਾਕੀ",
     dueToday: "ਅੱਜ ਦੇਣਾ ਹੈ",
     dueTomorrow: "ਕੱਲ੍ਹ ਦੇਣਾ ਹੈ",
     done: "ਹੋ ਗਿਆ",
@@ -1319,6 +1345,7 @@ export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
     running: "ਚੱਲ ਰਿਹਾ ਹੈ",
     paused: "ਰੁਕਿਆ ਹੋਇਆ",
     timerOpenNote: "ਅਲਾਰਮ ਸੁਣਨ ਲਈ ਇਹ ਸਕ੍ਰੀਨ ਖੁੱਲ੍ਹੀ ਰੱਖੋ।",
+    timeAlreadyPassed: "ਉਹ ਸਮਾਂ ਅੱਜ ਪਹਿਲਾਂ ਹੀ ਲੰਘ ਚੁੱਕਾ ਹੈ",
     yesterdayCount: "ਪਿਛਲਾ ਦਿਨ",
     entries: "ਇੰਦਰਾਜ",
     history: "ਪੂਰਾ ਹਿਸਾਬ",
@@ -1404,6 +1431,7 @@ export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
     tomorrow: "କାଲି",
     yesterday: "ଗତକାଲି",
     overdue: "ସମୟ ଗଡ଼ିଗଲା",
+    dueNow: "ଆଜି ପର୍ଯ୍ୟନ୍ତ ବାକି",
     dueToday: "ଆଜି ଦେବାର ଅଛି",
     dueTomorrow: "କାଲି ଦେବାର ଅଛି",
     done: "ହୋଇଗଲା",
@@ -1444,6 +1472,7 @@ export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
     running: "ଚାଲିଛି",
     paused: "ଅଟକିଛି",
     timerOpenNote: "ଆଲାର୍ମ ଶୁଣିବାକୁ ଏହି ସ୍କ୍ରିନ୍ ଖୋଲା ରଖନ୍ତୁ।",
+    timeAlreadyPassed: "ସେହି ସମୟ ଆଜି ଆଗରୁ ଗଡ଼ିଗଲାଣି",
     yesterdayCount: "ଗତକାଲି",
     entries: "ହିସାବ",
     history: "ସମ୍ପୂର୍ଣ୍ଣ ହିସାବ",
@@ -1720,4 +1749,446 @@ export function formatPeopleCount(count: number, lang: AppSpec["lang"] | string)
 export function formatLeftToGoal(amountText: string, lang: AppSpec["lang"] | string): string {
   const s = getStrings(lang);
   return `${amountText} ${s.left}`;
+}
+
+interface SpokenUnits {
+  rupeeOne: string;
+  rupees: string;
+  paise: string;
+  hourOne: string;
+  hours: string;
+  minuteOne: string;
+  minutes: string;
+  secondOne: string;
+  seconds: string;
+  minus: string;
+  months: readonly string[];
+}
+
+const SPOKEN_UNITS: Record<UiLang, SpokenUnits> = {
+  en: {
+    rupeeOne: "rupee",
+    rupees: "rupees",
+    paise: "paise",
+    hourOne: "hour",
+    hours: "hours",
+    minuteOne: "minute",
+    minutes: "minutes",
+    secondOne: "second",
+    seconds: "seconds",
+    minus: "minus",
+    months: [
+      "January",
+      "February",
+      "March",
+      "April",
+      "May",
+      "June",
+      "July",
+      "August",
+      "September",
+      "October",
+      "November",
+      "December",
+    ],
+  },
+  hi: {
+    rupeeOne: "रुपया",
+    rupees: "रुपये",
+    paise: "पैसे",
+    hourOne: "घंटा",
+    hours: "घंटे",
+    minuteOne: "मिनट",
+    minutes: "मिनट",
+    secondOne: "सेकंड",
+    seconds: "सेकंड",
+    minus: "माइनस",
+    months: [
+      "जनवरी",
+      "फ़रवरी",
+      "मार्च",
+      "अप्रैल",
+      "मई",
+      "जून",
+      "जुलाई",
+      "अगस्त",
+      "सितंबर",
+      "अक्टूबर",
+      "नवंबर",
+      "दिसंबर",
+    ],
+  },
+  kn: {
+    rupeeOne: "ರೂಪಾಯಿ",
+    rupees: "ರೂಪಾಯಿ",
+    paise: "ಪೈಸೆ",
+    hourOne: "ಗಂಟೆ",
+    hours: "ಗಂಟೆ",
+    minuteOne: "ನಿಮಿಷ",
+    minutes: "ನಿಮಿಷ",
+    secondOne: "ಸೆಕೆಂಡ್",
+    seconds: "ಸೆಕೆಂಡ್",
+    minus: "ಮೈನಸ್",
+    months: [
+      "ಜನವರಿ",
+      "ಫೆಬ್ರವರಿ",
+      "ಮಾರ್ಚ್",
+      "ಏಪ್ರಿಲ್",
+      "ಮೇ",
+      "ಜೂನ್",
+      "ಜುಲೈ",
+      "ಆಗಸ್ಟ್",
+      "ಸೆಪ್ಟೆಂಬರ್",
+      "ಅಕ್ಟೋಬರ್",
+      "ನವೆಂಬರ್",
+      "ಡಿಸೆಂಬರ್",
+    ],
+  },
+  ta: {
+    rupeeOne: "ரூபாய்",
+    rupees: "ரூபாய்",
+    paise: "பைசா",
+    hourOne: "மணி",
+    hours: "மணி",
+    minuteOne: "நிமிடம்",
+    minutes: "நிமிடங்கள்",
+    secondOne: "வினாடி",
+    seconds: "வினாடிகள்",
+    minus: "மைனஸ்",
+    months: [
+      "ஜனவரி",
+      "பிப்ரவரி",
+      "மார்ச்",
+      "ஏப்ரல்",
+      "மே",
+      "ஜூன்",
+      "ஜூலை",
+      "ஆகஸ்ட்",
+      "செப்டம்பர்",
+      "அக்டோபர்",
+      "நவம்பர்",
+      "டிசம்பர்",
+    ],
+  },
+  te: {
+    rupeeOne: "రూపాయి",
+    rupees: "రూపాయలు",
+    paise: "పైసలు",
+    hourOne: "గంట",
+    hours: "గంటలు",
+    minuteOne: "నిమిషం",
+    minutes: "నిమిషాలు",
+    secondOne: "సెకను",
+    seconds: "సెకన్లు",
+    minus: "మైనస్",
+    months: [
+      "జనవరి",
+      "ఫిబ్రవరి",
+      "మార్చి",
+      "ఏప్రిల్",
+      "మే",
+      "జూన్",
+      "జూలై",
+      "ఆగస్టు",
+      "సెప్టెంబర్",
+      "అక్టోబర్",
+      "నవంబర్",
+      "డిసెంబర్",
+    ],
+  },
+  bn: {
+    rupeeOne: "টাকা",
+    rupees: "টাকা",
+    paise: "পয়সা",
+    hourOne: "ঘণ্টা",
+    hours: "ঘণ্টা",
+    minuteOne: "মিনিট",
+    minutes: "মিনিট",
+    secondOne: "সেকেন্ড",
+    seconds: "সেকেন্ড",
+    minus: "মাইনাস",
+    months: [
+      "জানুয়ারি",
+      "ফেব্রুয়ারি",
+      "মার্চ",
+      "এপ্রিল",
+      "মে",
+      "জুন",
+      "জুলাই",
+      "আগস্ট",
+      "সেপ্টেম্বর",
+      "অক্টোবর",
+      "নভেম্বর",
+      "ডিসেম্বর",
+    ],
+  },
+  mr: {
+    rupeeOne: "रुपया",
+    rupees: "रुपये",
+    paise: "पैसे",
+    hourOne: "तास",
+    hours: "तास",
+    minuteOne: "मिनिट",
+    minutes: "मिनिटे",
+    secondOne: "सेकंद",
+    seconds: "सेकंद",
+    minus: "मायनस",
+    months: [
+      "जानेवारी",
+      "फेब्रुवारी",
+      "मार्च",
+      "एप्रिल",
+      "मे",
+      "जून",
+      "जुलै",
+      "ऑगस्ट",
+      "सप्टेंबर",
+      "ऑक्टोबर",
+      "नोव्हेंबर",
+      "डिसेंबर",
+    ],
+  },
+  gu: {
+    rupeeOne: "રૂપિયો",
+    rupees: "રૂપિયા",
+    paise: "પૈસા",
+    hourOne: "કલાક",
+    hours: "કલાક",
+    minuteOne: "મિનિટ",
+    minutes: "મિનિટ",
+    secondOne: "સેકન્ડ",
+    seconds: "સેકન્ડ",
+    minus: "માઇનસ",
+    months: [
+      "જાન્યુઆરી",
+      "ફેબ્રુઆરી",
+      "માર્ચ",
+      "એપ્રિલ",
+      "મે",
+      "જૂન",
+      "જુલાઈ",
+      "ઓગસ્ટ",
+      "સપ્ટેમ્બર",
+      "ઓક્ટોબર",
+      "નવેમ્બર",
+      "ડિસેમ્બર",
+    ],
+  },
+  ml: {
+    rupeeOne: "രൂപ",
+    rupees: "രൂപ",
+    paise: "പൈസ",
+    hourOne: "മണിക്കൂർ",
+    hours: "മണിക്കൂർ",
+    minuteOne: "മിനിറ്റ്",
+    minutes: "മിനിറ്റ്",
+    secondOne: "സെക്കൻഡ്",
+    seconds: "സെക്കൻഡ്",
+    minus: "മൈനസ്",
+    months: [
+      "ജനുവരി",
+      "ഫെബ്രുവരി",
+      "മാർച്ച്",
+      "ഏപ്രിൽ",
+      "മേയ്",
+      "ജൂൺ",
+      "ജൂലൈ",
+      "ഓഗസ്റ്റ്",
+      "സെപ്റ്റംബർ",
+      "ഒക്ടോബർ",
+      "നവംബർ",
+      "ഡിസംബർ",
+    ],
+  },
+  pa: {
+    rupeeOne: "ਰੁਪਇਆ",
+    rupees: "ਰੁਪਏ",
+    paise: "ਪੈਸੇ",
+    hourOne: "ਘੰਟਾ",
+    hours: "ਘੰਟੇ",
+    minuteOne: "ਮਿੰਟ",
+    minutes: "ਮਿੰਟ",
+    secondOne: "ਸਕਿੰਟ",
+    seconds: "ਸਕਿੰਟ",
+    minus: "ਮਾਈਨਸ",
+    months: [
+      "ਜਨਵਰੀ",
+      "ਫ਼ਰਵਰੀ",
+      "ਮਾਰਚ",
+      "ਅਪ੍ਰੈਲ",
+      "ਮਈ",
+      "ਜੂਨ",
+      "ਜੁਲਾਈ",
+      "ਅਗਸਤ",
+      "ਸਤੰਬਰ",
+      "ਅਕਤੂਬਰ",
+      "ਨਵੰਬਰ",
+      "ਦਸੰਬਰ",
+    ],
+  },
+  od: {
+    rupeeOne: "ଟଙ୍କା",
+    rupees: "ଟଙ୍କା",
+    paise: "ପଇସା",
+    hourOne: "ଘଣ୍ଟା",
+    hours: "ଘଣ୍ଟା",
+    minuteOne: "ମିନିଟ୍",
+    minutes: "ମିନିଟ୍",
+    secondOne: "ସେକେଣ୍ଡ",
+    seconds: "ସେକେଣ୍ଡ",
+    minus: "ମାଇନସ୍",
+    months: [
+      "ଜାନୁଆରୀ",
+      "ଫେବୃଆରୀ",
+      "ମାର୍ଚ୍ଚ",
+      "ଏପ୍ରିଲ୍",
+      "ମେ",
+      "ଜୁନ୍",
+      "ଜୁଲାଇ",
+      "ଅଗଷ୍ଟ",
+      "ସେପ୍ଟେମ୍ବର",
+      "ଅକ୍ଟୋବର",
+      "ନଭେମ୍ବର",
+      "ଡିସେମ୍ବର",
+    ],
+  },
+};
+
+export function formatSpokenMoney(
+  amount: number,
+  lang: AppSpec["lang"] | string,
+): string {
+  if (!Number.isFinite(amount)) return "0";
+  const ui = resolveUiLang(lang);
+  const u = SPOKEN_UNITS[ui];
+  const negative = amount < 0;
+  const totalPaise = Math.round(Math.abs(amount) * 100);
+  const rupees = Math.floor(totalPaise / 100);
+  const paise = totalPaise % 100;
+  const prefix = negative ? `${u.minus} ` : "";
+  const rupeeWord = rupees === 1 ? u.rupeeOne : u.rupees;
+  if (paise === 0) {
+    return `${prefix}${rupees} ${rupeeWord}`;
+  }
+  if (rupees === 0) {
+    return `${prefix}${paise} ${u.paise}`;
+  }
+  return `${prefix}${rupees} ${rupeeWord} ${paise} ${u.paise}`;
+}
+
+export function formatSpokenDate(
+  dateKey: string,
+  now: Date,
+  lang: AppSpec["lang"] | string,
+): string {
+  const parsed = parseLocalDateKey(dateKey);
+  if (!parsed) return dateKey;
+  const s = getStrings(lang);
+  const diff = calendarDayDiff(startOfLocalDay(now), parsed);
+  if (diff === 0) return s.today;
+  if (diff === 1) return s.tomorrow;
+  if (diff === -1) return s.yesterday;
+  const ui = resolveUiLang(lang);
+  const monthName = SPOKEN_UNITS[ui].months[parsed.getMonth()] ?? "";
+  return `${parsed.getDate()} ${monthName}`.trim();
+}
+
+export function formatSpokenDuration(
+  totalSeconds: number,
+  lang: AppSpec["lang"] | string,
+): string {
+  const ui = resolveUiLang(lang);
+  const u = SPOKEN_UNITS[ui];
+  const secs = Math.max(0, Math.round(totalSeconds));
+  const hours = Math.floor(secs / 3600);
+  const mins = Math.floor((secs % 3600) / 60);
+  const remSecs = secs % 60;
+  const parts: string[] = [];
+  if (hours > 0) parts.push(`${hours} ${hours === 1 ? u.hourOne : u.hours}`);
+  if (mins > 0) parts.push(`${mins} ${mins === 1 ? u.minuteOne : u.minutes}`);
+  if (remSecs > 0 && hours === 0) {
+    parts.push(`${remSecs} ${remSecs === 1 ? u.secondOne : u.seconds}`);
+  }
+  if (parts.length === 0) {
+    return `0 ${u.seconds}`;
+  }
+  return parts.join(" ");
+}
+
+export function formatSpokenAndMore(
+  extraCount: number,
+  lang: AppSpec["lang"] | string,
+): string {
+  const ui = resolveUiLang(lang);
+  const n = Math.max(1, Math.round(extraCount));
+  switch (ui) {
+    case "hi":
+      return `और ${n} अन्य`;
+    case "kn":
+      return `ಮತ್ತು ಇನ್ನೂ ${n}`;
+    case "ta":
+      return `மற்றும் ${n} மேலும்`;
+    case "te":
+      return `మరియు మరో ${n}`;
+    case "bn":
+      return `এবং আরও ${n}টি`;
+    case "mr":
+      return `आणि आणखी ${n}`;
+    case "gu":
+      return `અને બીજા ${n}`;
+    case "ml":
+      return `കൂടാതെ ${n} എണ്ണം കൂടി`;
+    case "pa":
+      return `ਅਤੇ ${n} ਹੋਰ`;
+    case "od":
+      return `ଏବଂ ଆଉ ${n}ଟି`;
+    default:
+      return `and ${n} more`;
+  }
+}
+
+export function formatSpokenNameList(
+  names: readonly string[],
+  lang: AppSpec["lang"] | string,
+  maxNames = 3,
+): string {
+  if (names.length === 0) return "";
+  if (names.length <= maxNames) return names.join(", ");
+  const shown = names.slice(0, maxNames).join(", ");
+  const extra = names.length - maxNames;
+  return `${shown}, ${formatSpokenAndMore(extra, lang)}`;
+}
+
+export function formatUntilClockTime(
+  hhmm: string,
+  tomorrow: boolean,
+  lang: AppSpec["lang"] | string,
+): string {
+  const ui = resolveUiLang(lang);
+  const s = getStrings(lang);
+  const suffix = tomorrow ? ` (${s.tomorrow})` : "";
+  switch (ui) {
+    case "hi":
+      return `${hhmm} तक${suffix}`;
+    case "kn":
+      return `${hhmm} ವರೆಗೆ${suffix}`;
+    case "ta":
+      return `${hhmm} வரை${suffix}`;
+    case "te":
+      return `${hhmm} వరకు${suffix}`;
+    case "bn":
+      return `${hhmm} পর্যন্ত${suffix}`;
+    case "mr":
+      return `${hhmm} पर्यंत${suffix}`;
+    case "gu":
+      return `${hhmm} સુધી${suffix}`;
+    case "ml":
+      return `${hhmm} വരെ${suffix}`;
+    case "pa":
+      return `${hhmm} ਤੱਕ${suffix}`;
+    case "od":
+      return `${hhmm} ପର୍ଯ୍ୟନ୍ତ${suffix}`;
+    default:
+      return `Until ${hhmm}${suffix}`;
+  }
 }

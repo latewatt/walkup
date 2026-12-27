@@ -45,6 +45,10 @@ export type AppSlotResult =
   | { ok: true; release(): Promise<void> }
   | { ok: false; code: "VISITOR_CAP" | "STORE_UNAVAILABLE" };
 
+export type TicketUseResult =
+  | { ok: true; uses: number }
+  | { ok: false; code: "TICKET_EXHAUSTED" | "STORE_UNAVAILABLE" };
+
 export function istDayKey(nowMs = Date.now()): string {
   // IST is UTC+05:30 with no daylight saving time
   const ist = new Date(nowMs + 5.5 * 3600_000);
@@ -322,5 +326,25 @@ export class SpendingLimiter {
       nowMs ?? (this.config.now ? this.config.now() : Date.now()),
     );
     return this.storage.getNumber(`apps:v:${dayKey}:${visitorId}`);
+  }
+
+  async consumeAnswerTicket(
+    nonce: string,
+    ttlMs: number,
+    maxUses = 3,
+  ): Promise<TicketUseResult> {
+    const key = `aticket:${nonce}`;
+    try {
+      const res = await this.storage.atomicAdd(key, 1, {
+        max: maxUses,
+        ttlMs: Math.max(1000, Math.floor(ttlMs) + 5_000),
+      });
+      if (!res.ok) {
+        return { ok: false, code: "TICKET_EXHAUSTED" };
+      }
+      return { ok: true, uses: res.value };
+    } catch {
+      return { ok: false, code: "STORE_UNAVAILABLE" };
+    }
   }
 }

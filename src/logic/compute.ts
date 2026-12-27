@@ -7,6 +7,7 @@ import {
 import {
   addLocalDays,
   calendarDayDiff,
+  formatClock,
   formatElapsedMinutes,
   formatIndianNumber,
   formatMoney,
@@ -1181,13 +1182,97 @@ export function computeCounterSummary(
   };
 }
 
+const CLOCK_TIME_RE = /^([01]\d|2[0-3]):([0-5]\d)$/;
+
+/**
+ * Parses a 24-hour clock string "HH:MM" into hours and minutes.
+ */
+export function parseClockTimeHHMM(
+  hhmm: string,
+): { hours: number; minutes: number } | null {
+  const m = CLOCK_TIME_RE.exec(hhmm.trim());
+  if (!m) return null;
+  return { hours: Number(m[1]), minutes: Number(m[2]) };
+}
+
+/**
+ * Resolves a 24-hour local clock time ("HH:MM") relative to `now`.
+ * Never advances to tomorrow unless `tomorrow` is true.
+ */
+export function resolveClockTargetMs(
+  hhmm: string,
+  now: Date,
+  tomorrow = false,
+): number | null {
+  const parsed = parseClockTimeHHMM(hhmm);
+  if (!parsed) return null;
+  const baseDay = tomorrow
+    ? addLocalDays(startOfLocalDay(now), 1)
+    : startOfLocalDay(now);
+  return new Date(
+    baseDay.getFullYear(),
+    baseDay.getMonth(),
+    baseDay.getDate(),
+    parsed.hours,
+    parsed.minutes,
+    0,
+    0,
+  ).getTime();
+}
+
+/**
+ * Builds the initial persisted state when a clock-time timer (`timer.until`) is first opened.
+ * Starts running immediately if the clock time is still ahead; marks `status: "passed"` if
+ * the time has already passed (never silently rolling over to tomorrow).
+ */
+export function initClockTimerState(
+  timer: NonNullable<AppSpec["timer"]>,
+  now: Date = new Date(),
+): TimerPersistedState {
+  const until = timer.until!;
+  const targetMs = resolveClockTargetMs(until, now, Boolean(timer.tomorrow));
+  const targetDay = targetMs !== null ? localDateKey(targetMs) : localDateKey(now);
+  if (targetMs === null || now.getTime() >= targetMs) {
+    return {
+      mode: "down",
+      status: "passed",
+      presetIndex: null,
+      presetLabel: null,
+      durationMs: 0,
+      endAtMs: targetMs,
+      pausedRemainingMs: null,
+      startedAtMs: null,
+      accumulatedMs: 0,
+      until,
+      targetDay,
+    };
+  }
+  const remaining = targetMs - now.getTime();
+  return {
+    mode: "down",
+    status: "running",
+    presetIndex: null,
+    presetLabel: null,
+    durationMs: remaining,
+    endAtMs: targetMs,
+    pausedRemainingMs: null,
+    startedAtMs: null,
+    accumulatedMs: 0,
+    until,
+    targetDay,
+  };
+}
+
 /**
  * Computes exact timer display ms from wall-clock timestamps, accurate even after phone sleep.
  */
 export function computeTimerDisplay(
   state: TimerPersistedState,
   nowMs: number,
-): { displayMs: number; isFinished: boolean } {
+): { displayMs: number; isFinished: boolean; isPassed?: boolean } {
+  if (state.status === "passed") {
+    return { displayMs: 0, isFinished: false, isPassed: true };
+  }
   if (state.mode === "down" || state.mode === "repeat") {
     if (state.status === "finished") {
       return { displayMs: 0, isFinished: true };
@@ -1547,6 +1632,18 @@ export function groupRows(
 }
 
 /**
+ * Returns true when a jobs or cycle app already defines a count total filtered by due_now: true.
+ */
+export function hasDueNowCountTotal(spec: AppSpec): boolean {
+  return spec.totals.some(
+    (t) =>
+      t.op === "count" &&
+      t.where?.field === "due_now" &&
+      t.where.is === true,
+  );
+}
+
+/**
  * Computes EVERY numeric or name-like fact the screen shows.
  * The screen may never show a number that is not in `computeAll`.
  */
@@ -1742,6 +1839,16 @@ export function computeAll(
   // 6. Due items (cycle & jobs)
   if (spec.kind === "cycle" || spec.kind === "jobs") {
     const items = dueList(spec, state, now);
+    if (!hasDueNowCountTotal(spec)) {
+      const dueNowCount = items.filter((i) => i.dueNow).length;
+      facts.push({
+        where: "total",
+        label: "Due now",
+        value: dueNowCount,
+        unit: "count",
+        text: formatIndianNumber(dueNowCount, { maxDecimals: 0 }),
+      });
+    }
     for (const item of items) {
       if (item.dueNow) {
         facts.push({
@@ -1827,6 +1934,30 @@ export function computeAll(
                 : formatIndianNumber(val, { maxDecimals: 3 }),
         });
       }
+    }
+  }
+
+  // 10. Clock-time countdown timer (`timer.until`)
+  if (spec.kind === "timer" && spec.timer?.until) {
+    const init = initClockTimerState(spec.timer, now);
+    if (init.status === "passed") {
+      facts.push({
+        where: "result",
+        label: `Until ${spec.timer.until}`,
+        value: null,
+        unit: "hours",
+        text: "already passed",
+      });
+    } else {
+      const display = computeTimerDisplay(init, now.getTime());
+      const secs = Math.ceil(display.displayMs / 1000);
+      facts.push({
+        where: "result",
+        label: `Until ${spec.timer.until}`,
+        value: cleanNumber(display.displayMs / 3_600_000),
+        unit: "hours",
+        text: formatClock(secs),
+      });
     }
   }
 

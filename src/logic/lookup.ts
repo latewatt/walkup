@@ -4,17 +4,20 @@ import {
   computeAll,
   computeCounterSummary,
   computePersonBalances,
+  computeTimerDisplay,
   computeTotal,
   computeTotals,
   dueList,
   effectiveSettings,
   entryMoment,
   groupRows,
+  initClockTimerState,
   isInPeriod,
   turnOn,
   withComputed,
 } from "./compute";
 import {
+  formatClock,
   formatElapsedMinutes,
   formatIndianNumber,
   formatMoneyPaise,
@@ -100,6 +103,45 @@ export function answerLookup(
   now: Date = new Date(),
 ): LookupAnswer {
   const eff = effectiveSettings(spec, state);
+
+  // 0. TIMER ("how much time is left")
+  if (spec.kind === "timer" && spec.timer) {
+    const cur =
+      spec.timer.until
+        ? state.timer?.until === spec.timer.until
+          ? state.timer
+          : initClockTimerState(spec.timer, now)
+        : state.timer;
+    if (!cur) {
+      return {
+        found: true,
+        headline: "00:00",
+        label: spec.name,
+        value: 0,
+        kind: "hours",
+        elapsedMinutes: 0,
+      };
+    }
+    const display = computeTimerDisplay(cur, now.getTime());
+    if (cur.status === "passed" || display.isPassed) {
+      return {
+        found: false,
+        headline: "-",
+        label: spec.timer.until ?? spec.name,
+        value: null,
+        kind: "missing",
+      };
+    }
+    const remSecs = Math.ceil(display.displayMs / 1000);
+    return {
+      found: true,
+      headline: formatClock(remSecs),
+      label: spec.timer.until ? `Until ${spec.timer.until}` : spec.name,
+      value: Number((remSecs / 3600).toPrecision(6)),
+      kind: "hours",
+      elapsedMinutes: Math.round(remSecs / 60),
+    };
+  }
 
   // 1. TURN
   if (lookup.what === "turn" || (spec.kind === "turns" && lookup.what === "total")) {

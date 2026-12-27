@@ -4,7 +4,11 @@ import { findWrongScriptErrors } from "../server/understand.js";
 
 export type Eval2Outcome = "app" | "cannot" | "refuse" | "unclear";
 export type Eval2Who = "work" | "desk";
-export type SpeechMode = "street" | "clean";
+export type SpeechMode = "street" | "clean" | "spoken";
+
+export function isOwnRequestSet(setName: string): boolean {
+  return setName === "known" || setName === "main";
+}
 
 export type TypedValue =
   | { money: number }
@@ -605,6 +609,8 @@ export function parseEval2CliArgs(
         .split(",")
         .map((s) => s.trim())
         .filter(Boolean);
+    } else if (arg === "--spoken") {
+      speech = "spoken";
     } else if (arg === "--speech") {
       const next = argv[i + 1];
       if (next && !next.startsWith("--")) {
@@ -752,19 +758,33 @@ export function renderMarkdownReport(report: Eval2ReportData): string {
   }
   md.push("");
 
+  const showHeard = report.rows.some((r) => typeof r.transcript === "string");
   md.push("## Requests");
   md.push("");
-  md.push("| id | request | app (kind) | result | failures | time (s) | cost (INR) |");
-  md.push("|---|---|---|---|---|---:|---:|");
+  if (showHeard) {
+    md.push("| id | request | heard | app (kind) | result | failures | time (s) | cost (INR) |");
+    md.push("|---|---|---|---|---|---|---:|---:|");
+  } else {
+    md.push("| id | request | app (kind) | result | failures | time (s) | cost (INR) |");
+    md.push("|---|---|---|---|---|---:|---:|");
+  }
   for (const r of report.rows) {
     const idLabel = report.runs > 1 ? `${r.id}#${r.run}` : r.id;
     const appDesc = r.appName
       ? `${r.appName} (${r.kind ?? r.outcome})`
       : `- (${r.kind ?? r.outcome})`;
     const failText = r.failures.join("; ");
-    md.push(
-      `| ${escapeMd(idLabel)} | ${escapeMd(shortText(r.request))} | ${escapeMd(appDesc)} | ${r.pass ? "PASS" : "FAIL"} | ${escapeMd(failText)} | ${r.seconds.toFixed(2)} | ${r.costInr.toFixed(4)} |`,
-    );
+    if (showHeard) {
+      const heardCell =
+        typeof r.transcript === "string" ? shortText(r.transcript) : "";
+      md.push(
+        `| ${escapeMd(idLabel)} | ${escapeMd(shortText(r.request))} | ${escapeMd(heardCell)} | ${escapeMd(appDesc)} | ${r.pass ? "PASS" : "FAIL"} | ${escapeMd(failText)} | ${r.seconds.toFixed(2)} | ${r.costInr.toFixed(4)} |`,
+      );
+    } else {
+      md.push(
+        `| ${escapeMd(idLabel)} | ${escapeMd(shortText(r.request))} | ${escapeMd(appDesc)} | ${r.pass ? "PASS" : "FAIL"} | ${escapeMd(failText)} | ${r.seconds.toFixed(2)} | ${r.costInr.toFixed(4)} |`,
+      );
+    }
   }
   md.push("");
 

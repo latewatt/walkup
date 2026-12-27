@@ -2,7 +2,7 @@ import type { JSX } from "preact";
 import { useMemo, useState } from "preact/hooks";
 import type { AppSpec } from "../../spec";
 import type { AppRecord, SettingValue, SpecSetting } from "../types";
-import { formatShortDate } from "../format";
+import { formatIndianNumber, formatShortDate } from "../format";
 import { AppIcon, UiIcon } from "../icons";
 import {
   formatEveryDays,
@@ -10,7 +10,7 @@ import {
   formatOverdueDays,
   getStrings,
 } from "../strings";
-import { computeTotals, dueList, withComputed } from "../totals";
+import { computeTotals, dueList, hasDueNowCountTotal, withComputed } from "../totals";
 import { EntrySheet, type EntrySheetResult } from "../components/EntrySheet";
 import { HeroHeader } from "../components/HeroHeader";
 
@@ -48,11 +48,6 @@ export function CycleView({
   const [sheetOpen, setSheetOpen] = useState(false);
   const [editing, setEditing] = useState<AppRecord | null>(null);
 
-  const totals = useMemo(
-    () => computeTotals(spec, records, now, effSettings),
-    [spec, records, effSettings],
-  );
-
   const items = useMemo(
     () => dueList(spec, { records, settings: effSettings }, now),
     [spec, records, effSettings],
@@ -60,6 +55,24 @@ export function CycleView({
 
   const dueItems = useMemo(() => items.filter((i) => i.dueNow), [items]);
   const upcomingItems = useMemo(() => items.filter((i) => !i.dueNow), [items]);
+
+  const totals = useMemo(() => {
+    const base = computeTotals(spec, records, now, effSettings);
+    if (hasDueNowCountTotal(spec)) return base;
+    const dueNowCount = dueItems.length;
+    return [
+      ...base,
+      {
+        label: strings.dueNow,
+        op: "count" as const,
+        unit: "count" as const,
+        paise: 0,
+        value: dueNowCount,
+        formatted: formatIndianNumber(dueNowCount, { maxDecimals: 0 }),
+        isOverpaid: false,
+      },
+    ];
+  }, [spec, records, effSettings, dueItems.length, strings.dueNow]);
 
   const knownPeople = useMemo(() => {
     const personIds = spec.fields

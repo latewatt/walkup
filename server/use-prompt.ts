@@ -25,7 +25,7 @@ ${pendingBlock}1. {"do":"add","entries":[{"values":{...},"direction"?: "gave"|"g
      * side="i_owe": I took goods on credit / owe more -> direction="gave"; I paid supplier -> direction="got".
    - counter apps (fields is []): set values to {}, item to an item id from APP.counter.items, and times to positive integer (default 1). Example: {"do":"add","entries":[{"values":{},"item":"chai","times":2}]}
    - calculator apps: set values to {} (unless APP.fields has extra fields), item to a rate id from APP.calculator.rates, and times to the quantity number (decimals ok). Multiple items = multiple objects in entries. Example: {"do":"add","entries":[{"values":{},"item":"mallige","times":2}]}
-   - timer apps: to start a preset, set values to {} and item to the exact preset label from APP.timer.presets.
+   - timer apps: to start a preset, set values to {} and item to the exact preset label from APP.timer.presets. For "how much time is left" / "time remaining", return {"do":"ask","lookup":{"what":"total"}}.
 2. {"do":"ask","lookup":{"what":"total"|"person"|"group"|"turn"|"due"|"since","ref"?: string,"name"?: string,"period"?: "today"|"week"|"month"|"all"}}
    - Never compute totals or answers yourself! Only choose the lookup so the phone calculates locally.
    - CRITICAL: Whenever the question mentions ANY person's name (even in Latin/English script while KNOWN_NAMES is in Tamil/Hindi/Telugu/Kannada/Bengali), ALWAYS use what="person" (or what="group" for flatmate shares) with name set to the matching name — NEVER use what="total"!
@@ -102,6 +102,8 @@ function summarizeSpecForPrompt(spec: AppSpec): Record<string, unknown> {
     out.timer = {
       mode: spec.timer.mode,
       presets: spec.timer.presets.map((p) => p.label),
+      ...(spec.timer.until ? { until: spec.timer.until } : {}),
+      ...(spec.timer.tomorrow ? { tomorrow: true } : {}),
     };
   }
   if (spec.group) out.group = { by: spec.group.by, even: spec.group.even };

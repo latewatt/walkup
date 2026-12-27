@@ -12,6 +12,8 @@ export {
   effectiveSettings,
   entryMoment,
   groupRows,
+  hasDueNowCountTotal,
+  initClockTimerState,
   isInPeriod,
   markDone,
   matchesWhere,

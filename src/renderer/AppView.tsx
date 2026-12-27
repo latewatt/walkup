@@ -20,6 +20,7 @@ import {
   calculateBill,
   computeTimerDisplay,
   dueList,
+  initClockTimerState,
   matchKnownName,
   type LookupAnswer,
 } from "../logic";
@@ -27,10 +28,10 @@ import {
   useAppWithAudio,
 } from "../lib/api";
 import {
+  playAnswerAudio,
   playDemoAudioUrl,
   playSpokenAudio,
   shouldRejectSilentClip,
-  speakLocallyIfAvailable,
   stopSpokenAudio,
   unlockAudioSession,
   VoiceRecorder,
@@ -56,7 +57,12 @@ import {
   subscribeAppSync,
 } from "./store";
 import { UiIcon } from "./icons";
-import { formatTurnTodayToast, getStrings } from "./strings";
+import {
+  formatSpokenDuration,
+  formatTurnTodayToast,
+  formatUntilClockTime,
+  getStrings,
+} from "./strings";
 import { pickTheme } from "./theme";
 import {
   effectiveSettings,
@@ -75,7 +81,7 @@ import {
   type VoiceAnswerState,
   type VoicePendingState,
 } from "./components/VoiceOverlays";
-import { formatLookupAnswerForScreen } from "./voiceFormat";
+import { formatLookupAnswerForScreen, prepareTextForBulbul } from "./voiceFormat";
 import { ListView } from "./views/ListView";
 import { BalanceView } from "./views/BalanceView";
 import { CalculatorView } from "./views/CalculatorView";
@@ -197,6 +203,8 @@ export function AppView({ spec, appId, demoBridgeRef }: AppViewProps) {
 
   const recorderRef = useRef<VoiceRecorder | null>(null);
   const lastUndoRef = useRef<UndoActionRecord | null>(null);
+  const answerSeqRef = useRef(0);
+  const answerReplayRef = useRef<(() => void) | null>(null);
 
   const effSettings = useMemo(
     () => effectiveSettings(spec, { settings: meta.settings ?? {} }),
@@ -764,11 +772,39 @@ export function AppView({ spec, appId, demoBridgeRef }: AppViewProps) {
     showToast(strings.nothingToUndo);
   }, [removeLocal, showToast, strings.tappedUndo, strings.nothingToUndo]);
 
+  const clearVoiceAnswer = useCallback(() => {
+    answerSeqRef.current += 1;
+    answerReplayRef.current = null;
+    setVoiceAnswer(null);
+  }, []);
+
+  const speakComputedAnswer = useCallback(
+    (spokenText: string | undefined, answerTicket: string | undefined) => {
+      answerSeqRef.current += 1;
+      answerReplayRef.current = null;
+      const seq = answerSeqRef.current;
+      if (!spokenText) return;
+      void playAnswerAudio({
+        text: spokenText,
+        lang: spec.lang,
+        ticket: answerTicket,
+        onState: setSpeaking,
+        onReady: (handle) => {
+          if (answerSeqRef.current !== seq) return;
+          answerReplayRef.current = handle.replay;
+          setVoiceAnswer((cur) => (cur ? { ...cur, wasSpoken: true } : cur));
+        },
+      });
+    },
+    [spec.lang],
+  );
+
   const handleVoiceAction = useCallback(
     async (
       action: UseAction,
       say?: { text: string; lang: string; token: string },
       heard?: string,
+      answerTicket?: string,
     ) => {
       if (action.do === "unclear") {
         showToast(
@@ -781,7 +817,7 @@ export function AppView({ spec, appId, demoBridgeRef }: AppViewProps) {
 
       if (action.do === "undo") {
         // An answer worked out before the undo is no longer true
-        setVoiceAnswer(null);
+        clearVoiceAnswer();
         await performVoiceUndo();
         return;
       }
@@ -791,7 +827,7 @@ export function AppView({ spec, appId, demoBridgeRef }: AppViewProps) {
         if (pendingVoiceRef.current) {
           setPendingVoice(null);
         } else if (voiceAnswer) {
-          setVoiceAnswer(null);
+          clearVoiceAnswer();
         }
         return;
       }
@@ -1050,20 +1086,53 @@ export function AppView({ spec, appId, demoBridgeRef }: AppViewProps) {
       if (action.do === "ask") {
         setPendingVoice(null);
         if (spec.kind === "timer" && spec.timer) {
-          const cur = metaRef.current.timer;
-          const clock = cur
-            ? formatClock(
-                Math.ceil(computeTimerDisplay(cur, Date.now()).displayMs / 1000),
+          const now = new Date();
+          const cur =
+            spec.timer.until
+              ? metaRef.current.timer?.until === spec.timer.until
+                ? metaRef.current.timer
+                : initClockTimerState(spec.timer, now)
+              : metaRef.current.timer;
+          const display = cur ? computeTimerDisplay(cur, now.getTime()) : null;
+          const untilLabel = spec.timer.until
+            ? formatUntilClockTime(
+                spec.timer.until,
+                Boolean(spec.timer.tomorrow),
+                spec.lang,
               )
-            : "00:00";
-          const spoken = `${spec.name}: ${clock}`;
-          const wasSpoken = speakLocallyIfAvailable(spoken, spec.lang);
+            : spec.name;
+          if (spec.timer.until && (cur?.status === "passed" || display?.isPassed)) {
+            const spoken = prepareTextForBulbul(
+              strings.timeAlreadyPassed,
+              spec.lang,
+              now,
+            );
+            setVoiceAnswer({
+              headline: strings.timeAlreadyPassed,
+              label: untilLabel,
+              spokenText: spoken,
+              wasSpoken: false,
+            });
+            speakComputedAnswer(spoken, answerTicket);
+            return;
+          }
+          const remSecs = display ? Math.ceil(display.displayMs / 1000) : 0;
+          const clock = formatClock(remSecs);
+          const spoken = prepareTextForBulbul(
+            display?.isFinished
+              ? `${spec.name}, ${strings.finished}`
+              : `${formatSpokenDuration(remSecs, spec.lang)} ${strings.left}`,
+            spec.lang,
+            now,
+          );
           setVoiceAnswer({
             headline: clock,
-            label: spec.name,
+            label: untilLabel,
+            ...(display?.isFinished ? { detail: strings.finished } : {}),
             spokenText: spoken,
-            wasSpoken,
+            wasSpoken: false,
           });
+          speakComputedAnswer(spoken, answerTicket);
           return;
         }
 
@@ -1083,18 +1152,18 @@ export function AppView({ spec, appId, demoBridgeRef }: AppViewProps) {
           ans,
           action.uncertainName,
         );
-        const wasSpoken = formatted.spokenText
-          ? speakLocallyIfAvailable(formatted.spokenText, spec.lang)
-          : false;
         setVoiceAnswer({
           ...formatted,
-          wasSpoken,
+          wasSpoken: false,
         });
+        speakComputedAnswer(formatted.spokenText, answerTicket);
       }
     },
     [
       spec,
       voiceAnswer,
+      clearVoiceAnswer,
+      speakComputedAnswer,
       commitPendingEntries,
       performVoiceUndo,
       upsertLocal,
@@ -1175,7 +1244,7 @@ export function AppView({ spec, appId, demoBridgeRef }: AppViewProps) {
         return;
       }
 
-      await handleVoiceAction(res.action, res.say, res.transcript);
+      await handleVoiceAction(res.action, res.say, res.transcript, res.answerTicket);
     },
     [appId, spec, handleVoiceAction, showToast, strings],
   );
@@ -1583,15 +1652,15 @@ export function AppView({ spec, appId, demoBridgeRef }: AppViewProps) {
                     onState: setSpeaking,
                   });
                 }
-              : voiceAnswer.spokenText
+              : voiceAnswer.wasSpoken
                 ? () => {
-                    speakLocallyIfAvailable(voiceAnswer.spokenText!, spec.lang);
+                    answerReplayRef.current?.();
                   }
                 : undefined
           }
           onClose={() => {
             stopSpokenAudio();
-            setVoiceAnswer(null);
+            clearVoiceAnswer();
           }}
         />
       )}

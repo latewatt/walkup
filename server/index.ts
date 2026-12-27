@@ -31,6 +31,7 @@ import {
   type SarvamClient,
 } from "./sarvam.js";
 import {
+  ANSWER_TICKET_MAX_USES,
   isBulbulLang,
   isFixedOwnSpeech,
   MAX_SAY_CHARS,
@@ -38,6 +39,7 @@ import {
   signSayToken,
   speakerForLang,
   ttsCacheKey,
+  verifyAnswerTicket,
   verifySayTokenDetails,
 } from "./sign.js";
 import {
@@ -554,6 +556,7 @@ export function createServerApp(options: ServerOptions = {}): Hono {
     const text = typeof body.text === "string" ? body.text.trim() : "";
     const lang = typeof body.lang === "string" ? body.lang.trim() : "";
     const token = typeof body.token === "string" ? body.token.trim() : "";
+    const ticket = typeof body.ticket === "string" ? body.ticket.trim() : "";
 
     if (!text || text.length > MAX_SAY_CHARS) {
       logRequest("POST", "/api/say", 0, performance.now() - start, "INVALID_TEXT");
@@ -569,10 +572,47 @@ export function createServerApp(options: ServerOptions = {}): Hono {
       );
       return c.json({ code: "UNSUPPORTED_LANG" }, 400);
     }
-    const verified = verifySayTokenDetails(token, text, lang, {
-      key: effectiveSigningKey,
-    });
-    if (!verified.ok) {
+
+    let cacheable = false;
+    if (token) {
+      const verified = verifySayTokenDetails(token, text, lang, {
+        key: effectiveSigningKey,
+      });
+      if (!verified.ok) {
+        logRequest("POST", "/api/say", 0, performance.now() - start, "INVALID_TOKEN");
+        return c.json({ code: "INVALID_TOKEN" }, 403);
+      }
+      cacheable = verified.cacheable;
+    } else if (ticket) {
+      const verified = verifyAnswerTicket(ticket, lang, visitorId, {
+        key: effectiveSigningKey,
+      });
+      if (!verified.ok) {
+        logRequest("POST", "/api/say", 0, performance.now() - start, "INVALID_TOKEN");
+        return c.json({ code: "INVALID_TOKEN" }, 403);
+      }
+      const ticketUse = await limits.consumeAnswerTicket(
+        verified.nonce,
+        verified.remainingMs,
+        ANSWER_TICKET_MAX_USES,
+      );
+      if (!ticketUse.ok) {
+        if (ticketUse.code === "STORE_UNAVAILABLE") {
+          logRequest(
+            "POST",
+            "/api/say",
+            0,
+            performance.now() - start,
+            "STORE_UNAVAILABLE",
+          );
+          return c.json({ code: "STORE_UNAVAILABLE" }, 503);
+        }
+        logRequest("POST", "/api/say", 0, performance.now() - start, "INVALID_TOKEN");
+        return c.json({ code: "INVALID_TOKEN" }, 403);
+      }
+      // Answers are never cached, stored, or logged
+      cacheable = false;
+    } else {
       logRequest("POST", "/api/say", 0, performance.now() - start, "INVALID_TOKEN");
       return c.json({ code: "INVALID_TOKEN" }, 403);
     }
@@ -581,7 +621,7 @@ export function createServerApp(options: ServerOptions = {}): Hono {
     const cacheKey = ttsCacheKey(text, lang, speaker);
 
     // Only fixed text of our own is read from or written to the speech cache
-    if (verified.cacheable) {
+    if (cacheable) {
       let cached: Buffer | null;
       try {
         cached = await storage.getCachedAudio(cacheKey);
@@ -629,7 +669,7 @@ export function createServerApp(options: ServerOptions = {}): Hono {
       });
       actualCostInr = tts.costInr;
       billedInr = tts.costInr;
-      if (verified.cacheable) {
+      if (cacheable) {
         await storage.setCachedAudio(cacheKey, tts.audio).catch(() => {});
       }
       logRequest("POST", "/api/say", actualCostInr, performance.now() - start, "OK");

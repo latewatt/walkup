@@ -272,6 +272,7 @@ export type UseResult =
       lang: string | null;
       action: UseAction;
       say?: UseSayToken;
+      answerTicket?: string;
     }
   | {
       ok: false;
@@ -338,12 +339,17 @@ export async function consumeUseResponse(
         typeof (parsed.say as Record<string, unknown>).token === "string"
           ? (parsed.say as UseSayToken)
           : undefined;
+      const answerTicket =
+        typeof parsed.answerTicket === "string" && parsed.answerTicket.trim()
+          ? parsed.answerTicket.trim()
+          : undefined;
       finalResult = {
         ok: true,
         transcript,
         lang,
         action,
         ...(sayObj ? { say: sayObj } : {}),
+        ...(answerTicket ? { answerTicket } : {}),
       };
     } else if (parsed.type === "error") {
       finalResult = {

@@ -12,7 +12,7 @@ import {
 } from "../format";
 import { AppIcon, UiIcon } from "../icons";
 import { getStrings } from "../strings";
-import { computeTotals, withComputed } from "../totals";
+import { computeTotals, dueList, hasDueNowCountTotal, withComputed } from "../totals";
 import { EntrySheet, type EntrySheetResult } from "../components/EntrySheet";
 import { HeroHeader } from "../components/HeroHeader";
 
@@ -62,10 +62,27 @@ export function JobsView({
   const [editing, setEditing] = useState<AppRecord | null>(null);
   const [showDone, setShowDone] = useState(false);
 
-  const totals = useMemo(
-    () => computeTotals(spec, records, now, effSettings),
-    [spec, records, effSettings],
-  );
+  const totals = useMemo(() => {
+    const base = computeTotals(spec, records, now, effSettings);
+    if (hasDueNowCountTotal(spec)) return base;
+    const dueNowCount = dueList(
+      spec,
+      { records, settings: effSettings },
+      now,
+    ).filter((i) => i.dueNow).length;
+    return [
+      ...base,
+      {
+        label: strings.dueNow,
+        op: "count" as const,
+        unit: "count" as const,
+        paise: 0,
+        value: dueNowCount,
+        formatted: formatIndianNumber(dueNowCount, { maxDecimals: 0 }),
+        isOverpaid: false,
+      },
+    ];
+  }, [spec, records, effSettings, strings.dueNow]);
   const headlineField = useMemo(() => getHeadlineField(spec), [spec]);
   const phoneField = useMemo(
     () => spec.fields.find((f) => f.type === "phone"),

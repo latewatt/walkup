@@ -1425,6 +1425,18 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
+.wu-timer-clock--long {
+  font-size: 48px;
+}
+
+.wu-timer-passed {
+  margin-top: 14px;
+  font-size: 24px;
+  font-weight: 700;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+}
+
 .wu-timer-status-row {
   display: flex;
   align-items: center;

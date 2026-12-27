@@ -1,14 +1,11 @@
-import { execFile } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
   readFileSync,
-  unlinkSync,
   writeFileSync,
 } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
 import { parseSpec, type AppSpec } from "../src/spec.js";
 import {
   addLocalDays,
@@ -37,8 +34,7 @@ import {
 } from "../server/sarvam.js";
 import { speakerForLang } from "../server/sign.js";
 import { audioToUseAction } from "../server/use.js";
-
-const execFileAsync = promisify(execFile);
+import { ensureNoisyClip } from "./audio-noise.js";
 
 const MAX_BUDGET_INR = 28.0; // Strictly under Rs 30 cap
 const EVAL_NOW = new Date(2026, 2, 15, 14, 0, 0);
@@ -364,70 +360,8 @@ function buildSeedState(appKey: string): AppState {
   return { records: [], settings: {} };
 }
 
-function analyzeWavPcm(wavPath: string): {
-  sampleRate: number;
-  durationSec: number;
-  overallRms: number;
-  activeRms: number;
-} {
-  const buf = readFileSync(wavPath);
-  const view = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
-  let sampleRate = 16000;
-  let dataOffset = 44;
-  let dataSize = buf.byteLength - 44;
-  let offset = 12;
-
-  while (offset + 8 <= buf.byteLength) {
-    const id = buf.toString("ascii", offset, offset + 4);
-    const size = view.getUint32(offset + 4, true);
-    if (id === "fmt " && offset + 8 + 8 <= buf.byteLength) {
-      sampleRate = view.getUint32(offset + 8 + 4, true);
-    } else if (id === "data") {
-      dataOffset = offset + 8;
-      dataSize = Math.min(size, buf.byteLength - dataOffset);
-      break;
-    }
-    offset += 8 + size + (size % 2);
-  }
-
-  const numSamples = Math.floor(dataSize / 2);
-  const frameLen = Math.max(1, Math.floor(sampleRate * 0.05));
-  const frameRmsList: number[] = [];
-  let totalSq = 0;
-
-  for (let i = 0; i < numSamples; i += frameLen) {
-    const end = Math.min(numSamples, i + frameLen);
-    let sq = 0;
-    for (let j = i; j < end; j += 1) {
-      const sample = view.getInt16(dataOffset + j * 2, true) / 32768;
-      sq += sample * sample;
-    }
-    totalSq += sq;
-    frameRmsList.push(Math.sqrt(sq / Math.max(1, end - i)));
-  }
-
-  const overallRms = Math.sqrt(totalSq / Math.max(1, numSamples));
-  const peakFrameRms = Math.max(...frameRmsList, 1e-9);
-  const threshold = peakFrameRms * 0.0316;
-  const activeFrames = frameRmsList.filter((r) => r >= threshold);
-  const activeRms =
-    activeFrames.length > 0
-      ? Math.sqrt(
-          activeFrames.reduce((acc, r) => acc + r * r, 0) / activeFrames.length,
-        )
-      : overallRms;
-
-  return {
-    sampleRate,
-    durationSec: numSamples / sampleRate,
-    overallRms: Math.max(overallRms, 1e-6),
-    activeRms: Math.max(activeRms, 1e-6),
-  };
-}
-
 /**
- * Mixes 10 dB street noise onto a clean WAV clip using the exact same ffmpeg pipeline
- * as scripts/eval.ts and scripts/eval2.ts. Never overwrites existing street clips.
+ * Mixes 10 dB street noise onto a clean WAV clip via the shared audio-noise helper.
  */
 async function ensureStreetNoiseClip(
   c: UseEvalCase,
@@ -437,136 +371,25 @@ async function ensureStreetNoiseClip(
 ): Promise<boolean> {
   const cleanPath = join(audioDir, `${c.id}.wav`);
   const streetPath = join(audioDir, `${c.id}.street.wav`);
-  if (existsSync(streetPath)) return false;
-
-  const cleanPcmPath = join(audioDir, `${c.id}._clean16k.wav`);
-  const bedPath = join(audioDir, `${c.id}._bed.wav`);
-
-  try {
-    await execFileAsync("ffmpeg", [
-      "-y",
-      "-hide_banner",
-      "-loglevel",
-      "error",
-      "-i",
-      cleanPath,
-      "-ar",
-      "16000",
-      "-ac",
-      "1",
-      "-c:a",
-      "pcm_s16le",
-      cleanPcmPath,
-    ]);
-
-    const speechStats = analyzeWavPcm(cleanPcmPath);
-    const dur = Math.max(1.0, speechStats.durationSec);
-    const durStr = dur.toFixed(3);
-
-    const n = allCases.length;
-    const otherPaths = [5, 11, 17].map((step) => {
-      if (n <= 1) return cleanPath;
-      let otherIdx = (idx + step) % n;
-      if (otherIdx === idx) otherIdx = (otherIdx + 1) % n;
-      const candidate = join(audioDir, `${allCases[otherIdx]!.id}.wav`);
-      return existsSync(candidate) ? candidate : cleanPath;
-    });
-
-    const seed = 2000 + idx * 97;
-    const h1Start = (dur * (0.18 + ((idx * 7) % 10) * 0.02)).toFixed(3);
-    const h1End = (Number(h1Start) + 0.32).toFixed(3);
-    const h2Start = (dur * (0.58 + ((idx * 11) % 10) * 0.02)).toFixed(3);
-    const h2End = (Number(h2Start) + 0.38).toFixed(3);
-
-    const hornExpr =
-      `(0.55*sin(2*PI*415*t)+0.45*sin(2*PI*523*t))` +
-      `*(between(t,${h1Start},${h1End})+0.85*between(t,${h2Start},${h2End}))`;
-
-    const filterComplex = [
-      `[0:a]highpass=f=35,lowpass=f=240,volume=1.0[rumble]`,
-      `[1:a]bandpass=f=650:width_type=h:w=900,volume=0.16[hiss]`,
-      `[2:a]bandpass=f=700:width_type=h:w=900,volume=0.22[horns]`,
-      `[3:a]aresample=16000,aformat=channel_layouts=mono,atrim=start=0.2:duration=${durStr},asetpts=PTS-STARTPTS[b1]`,
-      `[4:a]aresample=16000,aformat=channel_layouts=mono,atrim=start=0.5:duration=${durStr},asetpts=PTS-STARTPTS[b2]`,
-      `[5:a]aresample=16000,aformat=channel_layouts=mono,atrim=start=0.8:duration=${durStr},asetpts=PTS-STARTPTS[b3]`,
-      `[b1][b2][b3]amix=inputs=3:duration=longest:normalize=0,highpass=f=300,lowpass=f=2800,volume=0.28[babble]`,
-      `[rumble][hiss][horns][babble]amix=inputs=4:duration=first:normalize=0,atrim=duration=${durStr}[bed]`,
-    ].join(";");
-
-    await execFileAsync("ffmpeg", [
-      "-y",
-      "-hide_banner",
-      "-loglevel",
-      "error",
-      "-f",
-      "lavfi",
-      "-i",
-      `anoisesrc=d=${durStr}:c=brown:r=16000:s=${seed}`,
-      "-f",
-      "lavfi",
-      "-i",
-      `anoisesrc=d=${durStr}:c=pink:r=16000:s=${seed + 1}`,
-      "-f",
-      "lavfi",
-      "-i",
-      `aevalsrc='${hornExpr}':s=16000:d=${durStr}`,
-      "-stream_loop",
-      "-1",
-      "-i",
-      otherPaths[0]!,
-      "-stream_loop",
-      "-1",
-      "-i",
-      otherPaths[1]!,
-      "-stream_loop",
-      "-1",
-      "-i",
-      otherPaths[2]!,
-      "-filter_complex",
-      filterComplex,
-      "-map",
-      "[bed]",
-      "-ar",
-      "16000",
-      "-ac",
-      "1",
-      "-c:a",
-      "pcm_s16le",
-      bedPath,
-    ]);
-
-    const bedStats = analyzeWavPcm(bedPath);
-    const snrDb = 10;
-    const gain =
-      (speechStats.activeRms / bedStats.overallRms) * Math.pow(10, -snrDb / 20);
-
-    await execFileAsync("ffmpeg", [
-      "-y",
-      "-hide_banner",
-      "-loglevel",
-      "error",
-      "-i",
-      cleanPcmPath,
-      "-i",
-      bedPath,
-      "-filter_complex",
-      `[1:a]volume=${gain.toFixed(6)}[n];[0:a][n]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.95:attack=5:release=50[out]`,
-      "-map",
-      "[out]",
-      "-ar",
-      "16000",
-      "-ac",
-      "1",
-      "-c:a",
-      "pcm_s16le",
-      streetPath,
-    ]);
-
-    return true;
-  } finally {
-    if (existsSync(cleanPcmPath)) unlinkSync(cleanPcmPath);
-    if (existsSync(bedPath)) unlinkSync(bedPath);
-  }
+  const n = allCases.length;
+  const otherCleanPaths = [5, 11, 17].map((step) => {
+    if (n <= 1) return cleanPath;
+    let otherIdx = (idx + step) % n;
+    if (otherIdx === idx) otherIdx = (otherIdx + 1) % n;
+    const candidate = join(audioDir, `${allCases[otherIdx]!.id}.wav`);
+    return existsSync(candidate) ? candidate : cleanPath;
+  });
+  return ensureNoisyClip({
+    id: c.id,
+    cleanPath,
+    outPath: streetPath,
+    otherCleanPaths,
+    idx,
+    seedBase: 2000,
+    profile: "street",
+    snrDb: 10,
+    phoneBandLimit: false,
+  });
 }
 
 function scoreCase(
