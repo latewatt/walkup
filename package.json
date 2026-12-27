@@ -12,7 +12,8 @@
     "start": "tsx server/index.ts",
     "check": "tsc --noEmit && vitest run",
     "reply": "tsx scripts/reply.ts",
-    "eval": "tsx scripts/eval.ts"
+    "eval": "tsx scripts/eval.ts",
+    "eval2": "tsx scripts/eval2.ts"
   },
   "dependencies": {
     "@hono/node-server": "^1.14.0",
