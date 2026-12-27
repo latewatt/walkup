@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { JSX } from "preact";
 import type { AppSpec, Reply } from "../spec";
-import { AppView, pickTheme } from "../renderer";
+import { AppView, pickTheme, type AppViewDemoBridge } from "../renderer";
 import { AppIcon, UiIcon } from "../renderer/icons";
+import { deleteRecord, loadRecords, putRecord } from "../renderer/store";
 import {
   makeFromAudio,
   makeFromText,
@@ -11,6 +12,7 @@ import {
   type SayTokens,
 } from "../lib/api";
 import {
+  playDemoAudioUrl,
   playSpokenAudio,
   shouldRejectSilentClip,
   stopSpokenAudio,
@@ -18,6 +20,12 @@ import {
   VoiceRecorder,
   type RecordedClip,
 } from "../lib/audio";
+import {
+  findDemoScript,
+  runDemoScript,
+  type DemoDriver,
+  type DemoStepName,
+} from "../lib/demoScript";
 import { SAVED_EXAMPLES, type SavedExample } from "../lib/examples";
 import {
   getMomentCopy,
@@ -95,9 +103,14 @@ export function MomentScreen({
   const [noticeDismissed, setNoticeDismissed] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
   const [revealKey, setRevealKey] = useState(0);
+  const [demoActive, setDemoActive] = useState(false);
+  const [demoStep, setDemoStep] = useState<DemoStepName | null>(null);
+  const [demoLang, setDemoLang] = useState<string>("en-IN");
 
   const recorderRef = useRef<VoiceRecorder | null>(null);
   const exampleTimerRef = useRef<number | null>(null);
+  const demoAbortRef = useRef<AbortController | null>(null);
+  const demoBridgeRef = useRef<AppViewDemoBridge | null>(null);
   const lastTranscriptRef = useRef<string>("");
   const hadDraftRef = useRef<boolean>(false);
   const effectiveOriginRef = useRef<string | null>(publicOrigin);
@@ -118,9 +131,11 @@ export function MomentScreen({
     return () => window.clearInterval(id);
   }, [phase, typingOpen]);
 
-  // Cleanup recorder and audio on unmount
+  // Cleanup recorder, demo script, and audio on unmount
   useEffect(() => {
     return () => {
+      demoAbortRef.current?.abort();
+      demoAbortRef.current = null;
       recorderRef.current?.cancel();
       stopSpokenAudio();
       if (exampleTimerRef.current !== null) {
@@ -479,63 +494,235 @@ export function MomentScreen({
     );
   }, [openBuiltApp, questionState]);
 
-  // Saved example: plays the whole moment locally with ZERO Sarvam calls and ZERO credits
+  const stopDemo = useCallback(
+    (opts?: { resetHome?: boolean; keepOverlays?: boolean }) => {
+      if (demoAbortRef.current) {
+        demoAbortRef.current.abort();
+        demoAbortRef.current = null;
+      }
+      if (exampleTimerRef.current !== null) {
+        window.clearTimeout(exampleTimerRef.current);
+        exampleTimerRef.current = null;
+      }
+      stopSpokenAudio();
+      setSpeaking(false);
+      setDemoActive(false);
+      setDemoStep(null);
+      demoBridgeRef.current?.clearDemoOverlays({
+        keepPendingOrAnswer: opts?.keepOverlays,
+      });
+      if (opts?.resetHome) {
+        hadDraftRef.current = false;
+        setDraftPreviewApp(null);
+        setCannotOffer(null);
+        setReadyApp(null);
+        setQuestionState(null);
+        setHeardText("");
+        setStatusMessage(null);
+        setStatusToken(null);
+        setTypingOpen(false);
+        setTypedText("");
+        setShareOpen(false);
+        setPhase("idle");
+      }
+    },
+    [],
+  );
+
+  // Guided example: plays the entire loop locally with ZERO /api/make, /api/use, or /api/say calls
   const runSavedExample = useCallback(
     (example: SavedExample) => {
       unlockAudioSession();
-      stopSpokenAudio();
-      if (exampleTimerRef.current !== null) {
-        window.clearTimeout(exampleTimerRef.current);
+      stopDemo();
+
+      const script = findDemoScript(example.id);
+      if (!script) {
+        openBuiltApp(example.id, example.spec, null);
+        return;
       }
 
-      hadDraftRef.current = true;
-      setUiLang(example.spec.lang);
+      const controller = new AbortController();
+      demoAbortRef.current = controller;
+      const { signal } = controller;
+
+      const reduced =
+        typeof window !== "undefined" &&
+        Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
+
+      setDemoActive(true);
+      setDemoLang(script.spec.lang);
+      setUiLang(script.spec.lang);
       setStatusMessage(null);
       setStatusToken(null);
       setCannotOffer(null);
       setTypingOpen(false);
       setQuestionState(null);
-      setHeardText(example.requestLine);
-      setDraftPreviewApp(example.spec);
-      setPhase("building");
+      setReadyApp(null);
 
-      const reduced =
-        typeof window !== "undefined" &&
-        window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-      const delayMs = reduced ? 80 : 620;
+      const waitForBridge = async (): Promise<AppViewDemoBridge | null> => {
+        const deadline = Date.now() + 500;
+        while (!signal.aborted && !demoBridgeRef.current && Date.now() < deadline) {
+          await new Promise<void>((r) => {
+            window.setTimeout(r, 16);
+          });
+        }
+        return signal.aborted ? null : demoBridgeRef.current;
+      };
 
-      exampleTimerRef.current = window.setTimeout(() => {
-        openBuiltApp(example.id, example.spec, null);
-      }, delayMs);
+      const driver: DemoDriver = {
+        onStep: (step) => {
+          if (!signal.aborted) setDemoStep(step);
+        },
+        showRequest: (s) => {
+          if (signal.aborted) return;
+          setHeardText(s.requestLine);
+          setDraftPreviewApp(null);
+          setPhase("thinking");
+        },
+        showDraft: (s) => {
+          if (signal.aborted) return;
+          hadDraftRef.current = true;
+          setUiLang(s.spec.lang);
+          setDraftPreviewApp(s.spec);
+          setPhase("building");
+        },
+        openAppWithSamples: async (s, sampleRecords) => {
+          if (signal.aborted) return;
+          // Seed browser-only sample records into the real store before opening AppView
+          const existing = await loadRecords(s.id);
+          for (const old of existing) {
+            if (old.sample) {
+              await deleteRecord(s.id, old.id).catch(() => {});
+            }
+          }
+          for (const rec of sampleRecords) {
+            await putRecord(s.id, { ...rec, sample: true }).catch(() => {});
+          }
+          if (signal.aborted) return;
+          openBuiltApp(s.id, s.spec, null);
+          await waitForBridge();
+        },
+        showSpokenLine: (text) => {
+          if (signal.aborted) return;
+          demoBridgeRef.current?.showSpokenLine(text);
+        },
+        clearSpokenLine: () => {
+          demoBridgeRef.current?.showSpokenLine(null);
+        },
+        showReadback: (entries, audioUrl, heard) => {
+          if (signal.aborted) return;
+          demoBridgeRef.current?.showReadback(entries, audioUrl, heard);
+        },
+        commitReadback: async (entries) => {
+          if (signal.aborted) return;
+          await demoBridgeRef.current?.commitReadback(entries);
+        },
+        computeAnswer: (lookup, now) => {
+          if (!demoBridgeRef.current) {
+            return {
+              found: false,
+              headline: "-",
+              label: script.spec.name,
+              value: null,
+              kind: "missing",
+            };
+          }
+          return demoBridgeRef.current.computeAnswer(lookup, now);
+        },
+        showAnswer: (ans, audioUrl) => {
+          if (signal.aborted) return;
+          demoBridgeRef.current?.showAnswer(ans, audioUrl);
+        },
+        clearAnswer: () => {
+          demoBridgeRef.current?.clearAnswer();
+        },
+        finish: () => {
+          if (demoAbortRef.current === controller) {
+            demoAbortRef.current = null;
+          }
+          setDemoActive(false);
+          setDemoStep(null);
+          setSpeaking(false);
+        },
+      };
+
+      void runDemoScript(script, driver, {
+        signal,
+        reducedMotion: reduced,
+        playAudio: (clip, sig) =>
+          playDemoAudioUrl(clip.url, {
+            signal: sig,
+            maxWaitMs: Math.max(clip.durationMs + 2500, 4000),
+            onState: setSpeaking,
+          }),
+      }).finally(() => {
+        if (demoAbortRef.current === controller) {
+          demoAbortRef.current = null;
+          setDemoActive(false);
+          setDemoStep(null);
+          setSpeaking(false);
+        }
+      });
     },
-    [openBuiltApp],
+    [openBuiltApp, stopDemo],
   );
 
   const resetToFirstScreen = useCallback(() => {
-    stopSpokenAudio();
+    stopDemo({ resetHome: true });
     recorderRef.current?.cancel();
     recorderRef.current = null;
-    if (exampleTimerRef.current !== null) {
-      window.clearTimeout(exampleTimerRef.current);
-      exampleTimerRef.current = null;
-    }
-    hadDraftRef.current = false;
-    setDraftPreviewApp(null);
-    setCannotOffer(null);
-    setReadyApp(null);
-    setQuestionState(null);
-    setHeardText("");
-    setStatusMessage(null);
-    setStatusToken(null);
-    setTypingOpen(false);
-    setTypedText("");
-    setShareOpen(false);
-    setPhase("idle");
-  }, []);
+  }, [stopDemo]);
+
+  // Stop active demo cleanly on browser Back or Escape key
+  useEffect(() => {
+    if (!demoActive) return;
+    const onPop = () => stopDemo({ resetHome: false, keepOverlays: false });
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") {
+        stopDemo({ resetHome: phase !== "ready", keepOverlays: false });
+      }
+    };
+    window.addEventListener("popstate", onPop);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("popstate", onPop);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [demoActive, phase, stopDemo]);
+
+  const demoCopy = useMemo(() => getMomentCopy(demoLang), [demoLang]);
+  const demoBar = demoActive ? (
+    <div
+      class="wm-demo-bar"
+      role="region"
+      aria-label={demoCopy.demoPlaying}
+      data-testid="demo-bar"
+      data-demo-step={demoStep ?? ""}
+    >
+      <div class="wm-demo-bar-meta">
+        <span class="wm-demo-dot" aria-hidden="true" />
+        <span class="wm-demo-label">{demoCopy.demoPlaying}</span>
+        <span class="wm-demo-voice-note" data-testid="demo-bar-voice-label">
+          {demoCopy.generatedVoice}
+        </span>
+      </div>
+      <button
+        type="button"
+        class="wm-demo-stop-btn"
+        data-testid="demo-stop-btn"
+        onClick={() =>
+          stopDemo({ resetHome: phase !== "ready", keepOverlays: false })
+        }
+      >
+        <UiIcon name="close" size={18} />
+        <span>{demoCopy.demoStop}</span>
+      </button>
+    </div>
+  ) : null;
 
   // ==================== BUILDING: DRAFT ASSEMBLY PREVIEW ====================
   if (phase === "building" && draftPreviewApp) {
-    return <DraftPreview spec={draftPreviewApp} />;
+    return <DraftPreview spec={draftPreviewApp} topBar={demoBar} />;
   }
 
   // ==================== READY: BUILT APP VIEW ====================
@@ -556,6 +743,7 @@ export function MomentScreen({
 
     return (
       <div class="wm-app-stage" style={barStyle} data-testid="built-app-stage">
+        {demoBar}
         <div class="wm-top-utility">
           <button
             type="button"
@@ -630,8 +818,17 @@ export function MomentScreen({
               ? "wm-reveal-wrap wm-reveal-wrap--settle"
               : "wm-reveal-wrap"
           }
+          onPointerDownCapture={() => {
+            if (demoActive) {
+              stopDemo({ resetHome: false, keepOverlays: true });
+            }
+          }}
         >
-          <AppView spec={readyApp.spec} appId={readyApp.id} />
+          <AppView
+            spec={readyApp.spec}
+            appId={readyApp.id}
+            demoBridgeRef={demoBridgeRef}
+          />
         </div>
 
         {shareOpen && (
@@ -677,6 +874,7 @@ export function MomentScreen({
 
   return (
     <main class="wm-page" data-phase={phase}>
+      {demoBar}
       <div class="wm-center">
         {isQuestionView && questionState ? (
           <section class="wm-question-panel" data-testid="question-panel">
@@ -728,8 +926,20 @@ export function MomentScreen({
         ) : (
           <header class="wm-prompt-wrap">
             {heardText && (phase === "thinking" || phase === "building") ? (
-              <div class="wm-heard-card" data-testid="heard-transcript">
-                “{heardText}”
+              <div
+                class={`wm-heard-card ${demoActive ? "wm-heard-card--demo" : ""}`}
+                lang={demoActive ? demoLang : uiLang}
+                data-testid="heard-transcript"
+              >
+                {demoActive && (
+                  <span
+                    class="wm-voice-gen-badge"
+                    data-testid="generated-voice-label"
+                  >
+                    {demoCopy.generatedVoice}
+                  </span>
+                )}
+                <p class="wm-heard-card-text">“{heardText}”</p>
               </div>
             ) : (
               <h1

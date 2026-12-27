@@ -70,6 +70,9 @@ export interface MomentCopy {
   errStoreUnavailable: string;
   errGeneric: string;
   secondsLeft: (n: number) => string;
+  demoStop: string;
+  demoPlaying: string;
+  generatedVoice: string;
 }
 
 const COPY: Record<UiLang, MomentCopy> = {
@@ -122,6 +125,9 @@ const COPY: Record<UiLang, MomentCopy> = {
     errStoreUnavailable: "Walkup cannot start new apps right now. Please try again shortly. Built-in examples still work.",
     errGeneric: "Something went wrong. Please try again.",
     secondsLeft: (n) => `${n}s left`,
+    demoStop: "Stop",
+    demoPlaying: "Playing example",
+    generatedVoice: "Generated voice",
   },
   hi: {
     holdOrTap: "बोलने के लिए दबाएँ",
@@ -172,6 +178,9 @@ const COPY: Record<UiLang, MomentCopy> = {
     errStoreUnavailable: "अभी नए ऐप शुरू नहीं हो पा रहे हैं। थोड़ी देर बाद फिर कोशिश करें। नीचे के उदाहरण चलते रहेंगे।",
     errGeneric: "कुछ गड़बड़ हो गई। कृपया फिर कोशिश करें।",
     secondsLeft: (n) => `${n} सेकंड बाकी`,
+    demoStop: "रोकें",
+    demoPlaying: "उदाहरण चल रहा है",
+    generatedVoice: "बनाई गई आवाज़",
   },
   kn: {
     holdOrTap: "ಮಾತಾಡಲು ಒತ್ತಿ",
@@ -222,6 +231,9 @@ const COPY: Record<UiLang, MomentCopy> = {
     errStoreUnavailable: "ಈಗ ಹೊಸ ಆ್ಯಪ್ ಶುರು ಮಾಡಲು ಆಗುತ್ತಿಲ್ಲ. ಸ್ವಲ್ಪ ಸಮಯದ ನಂತರ ಪ್ರಯತ್ನಿಸಿ. ಉದಾಹರಣೆಗಳು ಕೆಲಸ ಮಾಡುತ್ತವೆ.",
     errGeneric: "ಏನೋ ತೊಂದರೆಯಾಯಿತು. ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.",
     secondsLeft: (n) => `${n} ಸೆಕೆಂಡ್ ಬಾಕಿ`,
+    demoStop: "ನಿಲ್ಲಿಸಿ",
+    demoPlaying: "ಉದಾಹರಣೆ ನಡೆಯುತ್ತಿದೆ",
+    generatedVoice: "ತಯಾರಿಸಿದ ಧ್ವನಿ",
   },
   ta: {
     holdOrTap: "பேச அழுத்தவும்",
@@ -272,6 +284,9 @@ const COPY: Record<UiLang, MomentCopy> = {
     errStoreUnavailable: "இப்போது புதிய ஆப் தொடங்க முடியவில்லை. சிறிது நேரம் கழித்து முயற்சிக்கவும். உதாரணங்கள் இயங்கும்.",
     errGeneric: "ஏதோ தவறு நடந்துவிட்டது. மீண்டும் முயற்சிக்கவும்.",
     secondsLeft: (n) => `${n} நொடி மீதம்`,
+    demoStop: "நிறுத்து",
+    demoPlaying: "உதாரணம் இயங்குகிறது",
+    generatedVoice: "உருவாக்கப்பட்ட குரல்",
   },
   te: {
     holdOrTap: "మాట్లాడటానికి నొక్కండి",
@@ -322,6 +337,9 @@ const COPY: Record<UiLang, MomentCopy> = {
     errStoreUnavailable: "ఇప్పుడు కొత్త యాప్ ప్రారంభించలేకపోతున్నాము. కొద్దిసేపటి తర్వాత ప్రయత్నించండి. ఉదాహరణలు పనిచేస్తాయి.",
     errGeneric: "ఏదో పొరపాటు జరిగింది. మళ్ళీ ప్రయత్నించండి.",
     secondsLeft: (n) => `${n} సెకన్లు మిగిలాయి`,
+    demoStop: "ఆపు",
+    demoPlaying: "ఉదాహరణ నడుస్తోంది",
+    generatedVoice: "తయారు చేసిన గొంతు",
   },
   bn: {
     holdOrTap: "বলতে চাপুন",
@@ -372,6 +390,9 @@ const COPY: Record<UiLang, MomentCopy> = {
     errStoreUnavailable: "এখন নতুন অ্যাপ শুরু করা যাচ্ছে না। একটু পরে আবার চেষ্টা করুন। উদাহরণগুলো চলবে।",
     errGeneric: "কিছু সমস্যা হয়েছে। আবার চেষ্টা করুন।",
     secondsLeft: (n) => `${n} সেকেন্ড বাকি`,
+    demoStop: "থামান",
+    demoPlaying: "উদাহরণ চলছে",
+    generatedVoice: "তৈরি করা কণ্ঠ",
   },
   mr: {
     holdOrTap: "बोलण्यासाठी दाबा",
@@ -422,6 +443,9 @@ const COPY: Record<UiLang, MomentCopy> = {
     errStoreUnavailable: "आत्ता नवीन ॲप सुरू करता येत नाही. थोड्या वेळाने पुन्हा प्रयत्न करा. उदाहरणे चालू राहतील.",
     errGeneric: "काहीतरी बिघडले. कृपया पुन्हा प्रयत्न करा.",
     secondsLeft: (n) => `${n} सेकंद बाकी`,
+    demoStop: "थांबवा",
+    demoPlaying: "उदाहरण सुरू आहे",
+    generatedVoice: "तयार केलेला आवाज",
   },
   gu: {
     holdOrTap: "બોલવા માટે દબાવો",
@@ -472,6 +496,9 @@ const COPY: Record<UiLang, MomentCopy> = {
     errStoreUnavailable: "અત્યારે નવી એપ શરૂ થઈ શકતી નથી. થોડી વાર પછી ફરી પ્રયત્ન કરો. ઉદાહરણો ચાલુ રહેશે.",
     errGeneric: "કંઈક ગરબડ થઈ. કૃપા કરીને ફરી પ્રયત્ન કરો.",
     secondsLeft: (n) => `${n} સેકન્ડ બાકી`,
+    demoStop: "રોકો",
+    demoPlaying: "ઉદાહરણ ચાલી રહ્યું છે",
+    generatedVoice: "બનાવેલો અવાજ",
   },
   ml: {
     holdOrTap: "സംസാരിക്കാൻ അമർത്തുക",
@@ -522,6 +549,9 @@ const COPY: Record<UiLang, MomentCopy> = {
     errStoreUnavailable: "ഇപ്പോൾ പുതിയ ആപ്പ് തുടങ്ങാനാകില്ല. കുറച്ചു കഴിഞ്ഞ് വീണ്ടും ശ്രമിക്കുക. ഉദാഹരണങ്ങൾ പ്രവർത്തിക്കും.",
     errGeneric: "എന്തോ പിശക് സംഭവിച്ചു. വീണ്ടും ശ്രമിക്കുക.",
     secondsLeft: (n) => `${n} സെക്കൻഡ് ബാക്കി`,
+    demoStop: "നിർത്തുക",
+    demoPlaying: "ഉദാഹരണം കാണിക്കുന്നു",
+    generatedVoice: "നിർമ്മിച്ച ശബ്ദം",
   },
   pa: {
     holdOrTap: "ਬੋਲਣ ਲਈ ਦਬਾਓ",
@@ -572,6 +602,9 @@ const COPY: Record<UiLang, MomentCopy> = {
     errStoreUnavailable: "ਹੁਣੇ ਨਵਾਂ ਐਪ ਸ਼ੁਰੂ ਨਹੀਂ ਹੋ ਸਕਦਾ। ਥੋੜ੍ਹੀ ਦੇਰ ਬਾਅਦ ਮੁੜ ਕੋਸ਼ਿਸ਼ ਕਰੋ। ਉਦਾਹਰਨਾਂ ਚੱਲਦੀਆਂ ਰਹਿਣਗੀਆਂ।",
     errGeneric: "ਕੁਝ ਗੜਬੜ ਹੋ ਗਈ। ਕਿਰਪਾ ਕਰਕੇ ਮੁੜ ਕੋਸ਼ਿਸ਼ ਕਰੋ।",
     secondsLeft: (n) => `${n} ਸਕਿੰਟ ਬਾਕੀ`,
+    demoStop: "ਰੋਕੋ",
+    demoPlaying: "ਉਦਾਹਰਨ ਚੱਲ ਰਹੀ ਹੈ",
+    generatedVoice: "ਬਣਾਈ ਗਈ ਆਵਾਜ਼",
   },
   od: {
     holdOrTap: "କହିବାକୁ ଦବାନ୍ତୁ",
@@ -622,6 +655,9 @@ const COPY: Record<UiLang, MomentCopy> = {
     errStoreUnavailable: "ଏବେ ନୂଆ ଆପ୍ ଆରମ୍ଭ ହୋଇପାରୁନାହିଁ। ଟିକିଏ ପରେ ପୁଣି ଚେଷ୍ଟା କରନ୍ତୁ। ଉଦାହରଣଗୁଡ଼ିକ ଚାଲିବ।",
     errGeneric: "କିଛି ଅସୁବିଧା ହେଲା। ଦୟାକରି ପୁଣି ଚେଷ୍ଟା କରନ୍ତୁ।",
     secondsLeft: (n) => `${n} ସେକେଣ୍ଡ ବାକି`,
+    demoStop: "ରୋକନ୍ତୁ",
+    demoPlaying: "ଉଦାହରଣ ଚାଲୁଛି",
+    generatedVoice: "ତିଆରି ହୋଇଥିବା ସ୍ୱର",
   },
 };
 

@@ -133,7 +133,11 @@ export type StringKey =
   | "voiceOffline"
   | "voiceBusy"
   | "voiceLimitReached"
-  | "added";
+  | "added"
+  | "samplesMark"
+  | "clearSamples"
+  | "samplesCleared"
+  | "generatedVoice";
 
 export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
   en: {
@@ -256,6 +260,10 @@ export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
     voiceBusy: "Please wait a moment and try again.",
     voiceLimitReached: "Today's voice limit is reached. Typing still works.",
     added: "Added",
+    samplesMark: "Samples",
+    clearSamples: "Clear samples",
+    samplesCleared: "Samples cleared",
+    generatedVoice: "Generated voice",
   },
   hi: {
     save: "सेव करें",
@@ -377,6 +385,10 @@ export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
     voiceBusy: "थोड़ी देर रुककर फिर कोशिश करें।",
     voiceLimitReached: "आज की आवाज़ सीमा पूरी हो गई। लिखना चलता रहेगा।",
     added: "जोड़ दिया",
+    samplesMark: "उदाहरण",
+    clearSamples: "उदाहरण हटाएँ",
+    samplesCleared: "उदाहरण हटा दिए गए",
+    generatedVoice: "बनाई गई आवाज़",
   },
   kn: {
     save: "ಉಳಿಸಿ",
@@ -498,6 +510,10 @@ export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
     voiceBusy: "ಸ್ವಲ್ಪ ಕಾದು ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.",
     voiceLimitReached: "ಇಂದಿನ ಧ್ವನಿ ಮಿತಿ ಮುಗಿದಿದೆ. ಟೈಪ್ ಮಾಡಬಹುದು.",
     added: "ಸೇರಿಸಲಾಗಿದೆ",
+    samplesMark: "ಮಾದರಿಗಳು",
+    clearSamples: "ಮಾದರಿ ಅಳಿಸಿ",
+    samplesCleared: "ಮಾದರಿಗಳನ್ನು ಅಳಿಸಲಾಗಿದೆ",
+    generatedVoice: "ತಯಾರಿಸಿದ ಧ್ವನಿ",
   },
   ta: {
     save: "சேமி",
@@ -619,6 +635,10 @@ export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
     voiceBusy: "சிறிது நேரம் கழித்து மீண்டும் முயற்சிக்கவும்.",
     voiceLimitReached: "இன்றைய குரல் வரம்பு முடிந்தது. டைப் செய்யலாம்.",
     added: "சேர்க்கப்பட்டது",
+    samplesMark: "மாதிரி",
+    clearSamples: "மாதிரியை அழி",
+    samplesCleared: "மாதிரிகள் அழிக்கப்பட்டன",
+    generatedVoice: "உருவாக்கப்பட்ட குரல்",
   },
   te: {
     save: "సేవ్ చేయి",
@@ -740,6 +760,10 @@ export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
     voiceBusy: "కొద్దిసేపు ఆగి మళ్ళీ ప్రయత్నించండి.",
     voiceLimitReached: "ఈరోజు వాయిస్ పరిమితి పూర్తయింది. టైప్ చేయవచ్చు.",
     added: "చేర్చబడింది",
+    samplesMark: "నమూనాలు",
+    clearSamples: "నమూనాలు తీసేయి",
+    samplesCleared: "నమూనాలు తొలగించబడ్డాయి",
+    generatedVoice: "తయారు చేసిన గొంతు",
   },
   bn: {
     save: "সেভ করুন",
@@ -861,6 +885,10 @@ export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
     voiceBusy: "একটু পরে আবার চেষ্টা করুন।",
     voiceLimitReached: "আজকের ভয়েস সীমা শেষ। লেখা এখনও চলবে।",
     added: "যোগ হয়েছে",
+    samplesMark: "নমুনা",
+    clearSamples: "নমুনা মুছুন",
+    samplesCleared: "নমুনা মুছে ফেলা হয়েছে",
+    generatedVoice: "তৈরি করা কণ্ঠ",
   },
   mr: {
     save: "जतन करा",
@@ -982,6 +1010,10 @@ export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
     voiceBusy: "थोडा वेळ थांबून पुन्हा प्रयत्न करा.",
     voiceLimitReached: "आजची बोलण्याची मर्यादा संपली. टाइप करता येईल.",
     added: "जोडले",
+    samplesMark: "नमुने",
+    clearSamples: "नमुने काढा",
+    samplesCleared: "नमुने काढले",
+    generatedVoice: "तयार केलेला आवाज",
   },
   gu: {
     save: "સેવ કરો",
@@ -1103,6 +1135,10 @@ export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
     voiceBusy: "થોડી રાહ જોઈને ફરી પ્રયત્ન કરો.",
     voiceLimitReached: "આજની અવાજ મર્યાદા પૂરી થઈ. ટાઈપિંગ ચાલુ છે.",
     added: "ઉમેરાયું",
+    samplesMark: "નમૂના",
+    clearSamples: "નમૂના હટાવો",
+    samplesCleared: "નમૂના હટાવાયા",
+    generatedVoice: "બનાવેલો અવાજ",
   },
   ml: {
     save: "സേവ് ചെയ്യുക",
@@ -1224,6 +1260,10 @@ export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
     voiceBusy: "കുറച്ചു നിമിഷം കഴിഞ്ഞ് വീണ്ടും ശ്രമിക്കുക.",
     voiceLimitReached: "ഇന്നത്തെ ശബ്ദ പരിധി കഴിഞ്ഞു. ടൈപ്പ് ചെയ്യാം.",
     added: "ചേർത്തു",
+    samplesMark: "മാതൃകകൾ",
+    clearSamples: "മാതൃകകൾ മായ്ക്കുക",
+    samplesCleared: "മാതൃകകൾ മായ്ച്ചു",
+    generatedVoice: "നിർമ്മിച്ച ശബ്ദം",
   },
   pa: {
     save: "ਸੇਵ ਕਰੋ",
@@ -1345,6 +1385,10 @@ export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
     voiceBusy: "ਕੁਝ ਸਕਿੰਟ ਰੁਕ ਕੇ ਫਿਰ ਕੋਸ਼ਿਸ਼ ਕਰੋ।",
     voiceLimitReached: "ਅੱਜ ਦੀ ਆਵਾਜ਼ ਸੀਮਾ ਪੂਰੀ ਹੋ ਗਈ। ਟਾਈਪਿੰਗ ਚੱਲਦੀ ਰਹੇਗੀ।",
     added: "ਜੋੜਿਆ ਗਿਆ",
+    samplesMark: "ਨਮੂਨੇ",
+    clearSamples: "ਨਮੂਨੇ ਹਟਾਓ",
+    samplesCleared: "ਨਮੂਨੇ ਹਟਾ ਦਿੱਤੇ",
+    generatedVoice: "ਬਣਾਈ ਗਈ ਆਵਾਜ਼",
   },
   od: {
     save: "ସେଭ୍ କରନ୍ତୁ",
@@ -1466,6 +1510,10 @@ export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
     voiceBusy: "ଟିକିଏ ଅପେକ୍ଷା କରି ପୁଣି ଚେଷ୍ଟା କରନ୍ତୁ।",
     voiceLimitReached: "ଆଜିର ଭଏସ୍ ସୀମା ସରିଗଲା। ଟାଇପ୍ କରିପାରିବେ।",
     added: "ଯୋଡ଼ାଗଲା",
+    samplesMark: "ନମୁନା",
+    clearSamples: "ନମୁନା ହଟାନ୍ତୁ",
+    samplesCleared: "ନମୁନା ହଟାଗଲା",
+    generatedVoice: "ତିଆରି ହୋଇଥିବା ସ୍ୱର",
   },
 };
 

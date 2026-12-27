@@ -1,0 +1,46 @@
+{
+  "v": 1,
+  "kind": "counter",
+  "name": "परिक्रमा गिनती",
+  "lang": "hi-IN",
+  "icon": "bell",
+  "settings": [
+    {
+      "id": "target",
+      "label": "लक्ष्य चक्कर",
+      "type": "number",
+      "value": 108
+    }
+  ],
+  "fields": [],
+  "action": {
+    "label": "चक्कर जोड़ें"
+  },
+  "totals": [
+    {
+      "id": "so_far",
+      "label": "चक्कर",
+      "op": "sum",
+      "plus": [
+        "count"
+      ],
+      "minus": [],
+      "period": "all"
+    }
+  ],
+  "goal": {
+    "of": "so_far",
+    "target": "target"
+  },
+  "counter": {
+    "items": [
+      {
+        "id": "count",
+        "label": "चक्कर",
+        "step": 1,
+        "price": null
+      }
+    ],
+    "reset": "never"
+  }
+}
