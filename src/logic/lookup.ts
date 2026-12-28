@@ -44,6 +44,8 @@ export interface LookupAnswer {
     | "missing";
   side?: "they_owe" | "i_owe" | "settled" | "gets_back" | "owes";
   matchedName?: string;
+  /** True when the app has no way to know this, which is not the same as having no entries */
+  notKept?: boolean;
   /** Non-null when `what === "due"` lists multiple items */
   items?: string[];
   /** Non-null when `what === "turn"` reports who is next */
@@ -167,6 +169,22 @@ export function answerLookup(
 
   // 2. DUE (jobs or cycle)
   if (lookup.what === "due") {
+    // Only jobs and cycles know what is due. Anywhere else "0, all caught up" would be made up.
+    if (spec.kind !== "jobs" && spec.kind !== "cycle") {
+      const open =
+        spec.kind === "balance" ? null : spec.totals.find((t) => t.where?.is === false);
+      if (spec.kind === "balance" || (open && !lookup.name)) {
+        return answerLookup(
+          spec,
+          state,
+          spec.kind === "balance"
+            ? { ...lookup, what: lookup.name ? "person" : "total" }
+            : { what: "total", ref: open!.id ?? open!.label },
+          now,
+        );
+      }
+      return { found: false, notKept: true, headline: "-", label: spec.name, value: null, kind: "missing" };
+    }
     const items = dueList(spec, state, now);
     if (lookup.name) {
       const names = items.map((i) => i.label).filter(Boolean);

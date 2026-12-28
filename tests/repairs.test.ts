@@ -166,6 +166,11 @@ describe("shape repairs", () => {
     expect(goalOf("target_minutes").goal).toBeUndefined();
     expect(goalOf("target_minutes").settings).toEqual([]);
     expect(goalOf("target_rounds").goal).toBeDefined();
+    const zero = appOf({
+      kind: "counter", counter, fields: [], totals: [],
+      settings: [{ id: "cloth_count", label: "Total clothes", type: "number", value: 0 }], goal: { of: "so_far", target: "cloth_count" },
+    });
+    expect([zero.goal, zero.settings]).toEqual([undefined, []]);
   });
 
   it("knows income is money in every language", () => {

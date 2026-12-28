@@ -105,6 +105,7 @@ export type StringKey =
   | "stopTimer"
   | "repeatTimerNote"
   | "noEntriesYet"
+  | "notKept"
   | "noUpcomingDate"
   | "cannotCompute"
   | "setValueFirst"
@@ -248,6 +249,7 @@ export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
     stopTimer: "Stop",
     repeatTimerNote: "Cannot ring when the app is closed.",
     noEntriesYet: "No entries yet",
+    notKept: "This app doesn't keep that.",
     noUpcomingDate: "No upcoming date",
     cannotCompute: "Cannot divide by zero",
     setValueFirst: "Set value above",
@@ -390,6 +392,7 @@ export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
     stopTimer: "बंद करें",
     repeatTimerNote: "ऐप बंद होने पर घंटी नहीं बज सकती।",
     noEntriesYet: "अभी कोई एंट्री नहीं",
+    notKept: "इस ऐप में यह जानकारी नहीं है।",
     noUpcomingDate: "आगे कोई तारीख़ नहीं",
     cannotCompute: "शून्य से भाग नहीं होगा",
     setValueFirst: "ऊपर मान लिखें",
@@ -532,6 +535,7 @@ export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
     stopTimer: "ನಿಲ್ಲಿಸಿ",
     repeatTimerNote: "ಆ್ಯಪ್ ಮುಚ್ಚಿದಾಗ ಗಂಟೆ ಬಾರಿಸುವುದಿಲ್ಲ.",
     noEntriesYet: "ಇನ್ನೂ ದಾಖಲೆ ಇಲ್ಲ",
+    notKept: "ಈ ಆ್ಯಪ್‌ನಲ್ಲಿ ಆ ಮಾಹಿತಿ ಇಲ್ಲ.",
     noUpcomingDate: "ಮುಂದಿನ ದಿನಾಂಕ ಇಲ್ಲ",
     cannotCompute: "ಸೊನ್ನೆಯಿಂದ ಭಾಗಿಸಲು ಆಗುವುದಿಲ್ಲ",
     setValueFirst: "ಮೇಲೆ ಬೆಲೆ ಹಾಕಿ",
@@ -674,6 +678,7 @@ export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
     stopTimer: "நிறுத்து",
     repeatTimerNote: "ஆப் மூடியிருந்தால் மணி அடிக்காது.",
     noEntriesYet: "இன்னும் பதிவு இல்லை",
+    notKept: "இந்த ஆப்பில் அந்தத் தகவல் இல்லை.",
     noUpcomingDate: "வரும் தேதி இல்லை",
     cannotCompute: "பூஜ்ஜியத்தால் பிரிக்க முடியாது",
     setValueFirst: "மேலே மதிப்பு போடவும்",
@@ -816,6 +821,7 @@ export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
     stopTimer: "ఆపు",
     repeatTimerNote: "యాప్ మూసి ఉంటే గంట మోగదు.",
     noEntriesYet: "ఇంకా నమోదులు లేవు",
+    notKept: "ఈ యాప్‌లో ఆ సమాచారం లేదు.",
     noUpcomingDate: "రాబోయే తేదీ లేదు",
     cannotCompute: "సున్నాతో భాగించలేము",
     setValueFirst: "పైన విలువ వేయండి",
@@ -958,6 +964,7 @@ export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
     stopTimer: "থামান",
     repeatTimerNote: "অ্যাপ বন্ধ থাকলে ঘণ্টা বাজতে পারবে না।",
     noEntriesYet: "এখনও কোনও হিসাব নেই",
+    notKept: "এই অ্যাপে সেই তথ্য নেই।",
     noUpcomingDate: "সামনে কোনও তারিখ নেই",
     cannotCompute: "শূন্য দিয়ে ভাগ হবে না",
     setValueFirst: "উপরে মান লিখুন",
@@ -1100,6 +1107,7 @@ export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
     stopTimer: "थांबवा",
     repeatTimerNote: "ॲप बंद असताना घंटा वाजू शकत नाही.",
     noEntriesYet: "अजून नोंद नाही",
+    notKept: "या अ‍ॅपमध्ये ती माहिती नाही.",
     noUpcomingDate: "पुढची तारीख नाही",
     cannotCompute: "शून्याने भाग जाणार नाही",
     setValueFirst: "वर किंमत लिहा",
@@ -1242,6 +1250,7 @@ export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
     stopTimer: "બંધ કરો",
     repeatTimerNote: "એપ બંધ હોય ત્યારે ઘંટડી નહીં વાગે.",
     noEntriesYet: "હજી કોઈ નોંધ નથી",
+    notKept: "આ એપમાં એ માહિતી નથી.",
     noUpcomingDate: "આગળ કોઈ તારીખ નથી",
     cannotCompute: "શૂન્યથી ભાગાકાર ન થાય",
     setValueFirst: "ઉપર કિંમત લખો",
@@ -1384,6 +1393,7 @@ export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
     stopTimer: "നിർത്തുക",
     repeatTimerNote: "ആപ്പ് അടച്ചിരുന്നാൽ മണി അടിക്കില്ല.",
     noEntriesYet: "ഇതുവരെ രേഖകൾ ഇല്ല",
+    notKept: "ഈ ആപ്പിൽ ആ വിവരമില്ല.",
     noUpcomingDate: "വരാനുള്ള തീയതി ഇല്ല",
     cannotCompute: "പൂജ്യം കൊണ്ട് ഹരിക്കാനാവില്ല",
     setValueFirst: "മുകളിൽ വില നൽകുക",
@@ -1526,6 +1536,7 @@ export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
     stopTimer: "ਬੰਦ ਕਰੋ",
     repeatTimerNote: "ਐਪ ਬੰਦ ਹੋਣ ਤੇ ਘੰਟੀ ਨਹੀਂ ਵੱਜ ਸਕਦੀ।",
     noEntriesYet: "ਅਜੇ ਕੋਈ ਇੰਦਰਾਜ ਨਹੀਂ",
+    notKept: "ਇਸ ਐਪ ਵਿੱਚ ਇਹ ਜਾਣਕਾਰੀ ਨਹੀਂ ਹੈ।",
     noUpcomingDate: "ਅੱਗੇ ਕੋਈ ਤਾਰੀਖ਼ ਨਹੀਂ",
     cannotCompute: "ਸਿਫ਼ਰ ਨਾਲ ਭਾਗ ਨਹੀਂ ਹੋਵੇਗਾ",
     setValueFirst: "ਉੱਪਰ ਮੁੱਲ ਲਿਖੋ",
@@ -1668,6 +1679,7 @@ export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
     stopTimer: "ବନ୍ଦ କରନ୍ତୁ",
     repeatTimerNote: "ଆପ୍ ବନ୍ଦ ଥିଲେ ଘଣ୍ଟି ବାଜିପାରିବ ନାହିଁ।",
     noEntriesYet: "ଏପର୍ଯ୍ୟନ୍ତ କିଛି ହିସାବ ନାହିଁ",
+    notKept: "ଏହି ଆପ୍‌ରେ ସେହି ତଥ୍ୟ ନାହିଁ।",
     noUpcomingDate: "ଆଗକୁ କୌଣସି ତାରିଖ ନାହିଁ",
     cannotCompute: "ଶୂନ୍ୟରେ ଭାଗ ହେବ ନାହିଁ",
     setValueFirst: "ଉପରେ ମୂଲ୍ୟ ଲେଖନ୍ତୁ",

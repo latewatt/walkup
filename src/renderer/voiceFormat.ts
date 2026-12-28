@@ -75,11 +75,12 @@ export function formatLookupAnswerForScreen(
     prepareTextForBulbul(rawSpoken, spec.lang, now);
 
   if (!ans.found && ans.kind === "missing") {
+    const why = ans.notKept ? s.notKept : s.noEntriesYet;
     return {
       headline: "-",
       label: ans.label,
-      detail: s.noEntriesYet,
-      spokenText: finalize(`${ans.label}, ${s.noEntriesYet}`),
+      detail: why,
+      spokenText: finalize(`${ans.label}, ${why}`),
       uncertainQuestion,
     };
   }

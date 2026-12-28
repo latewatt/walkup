@@ -169,6 +169,17 @@ export function repairShape(app: Obj, isPerPersonLabel: (label: string) => boole
     }
   }
 
+  // Nobody aims for zero. A target of 0 is a total written in the wrong place, and it would never move.
+  if (isObj(app.goal)) {
+    const target = app.goal.target;
+    const zero = objects(app.settings).find((x) => x.id === target && x.value === 0);
+    if (zero) {
+      delete app.goal;
+      const rest = JSON.stringify({ ...app, settings: [] });
+      if (!rest.includes(String(target))) app.settings = objects(app.settings).filter((x) => x !== zero);
+    }
+  }
+
   // The highest, average or latest of something that is not a number shows nothing
   if (Array.isArray(app.totals)) {
     const numeric = new Set(
