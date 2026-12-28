@@ -133,6 +133,7 @@ const STATIC_MIME: Record<string, string> = {
   ".ico": "image/x-icon",
   ".json": "application/json; charset=utf-8",
   ".webmanifest": "application/manifest+json; charset=utf-8",
+  ".mp3": "audio/mpeg",
   ".woff2": "font/woff2",
 };
 

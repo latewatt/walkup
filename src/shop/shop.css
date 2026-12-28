@@ -64,6 +64,7 @@
   font-size: clamp(110px, 36cqw, 160px);
   transition: opacity 0.25s, transform 0.4s var(--out);
 }
+.sh-hello span { width: max-content; }
 .sh-hello--away { opacity: 0; transform: scale(0.94); }
 
 .sh-lines { position: relative; height: 100%; overflow: hidden; margin: 0 -8px; padding: 0 8px; list-style: none; }
