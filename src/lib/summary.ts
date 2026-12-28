@@ -352,7 +352,7 @@ export function buildKeepSummary(
       let partUnpaidPaise = 0;
       for (const r of recs) {
         const vals = withComputed(spec, r.values, eff, { keepSaved: true });
-        if (vals[payment.yesNoField.id] === false) {
+        if (!vals[payment.yesNoField.id]) {
           const name = nameField
             ? String(vals[nameField.id] ?? "").trim().toLowerCase()
             : "";

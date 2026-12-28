@@ -25,6 +25,8 @@ export interface TellRow {
   /** Boxes the reader wasn't sure about. Highlight them and let the person fix them. */
   unsure?: string[];
   uncertain?: Record<string, UncertainName>;
+  /** Set on the phone before the check list when an update has multiple candidates: date of the entry that will change. */
+  targetDate?: string;
 }
 
 export interface TellRename {

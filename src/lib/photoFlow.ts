@@ -1,6 +1,6 @@
 import type { AppDoc } from "../parts";
 import type { TellReply } from "../tell-types";
-import { doubtfulNumbers, markDoubtful } from "./pageCompare";
+import { comparePageReadings, markDoubtful } from "./pageCompare";
 import { tiltPhoto } from "./photo";
 import {
   makeFromText,
@@ -94,7 +94,9 @@ async function withDoubts(
 ): Promise<TellReply> {
   // The first reading stands by itself, so a slow second one isn't waited for
   const again = await Promise.race([second, new Promise<null>((r) => setTimeout(() => r(null), 2_000))]);
-  return again ? markDoubtful(tell, doc, doubtfulNumbers(lines, again)) : tell;
+  if (!again) return tell;
+  const comparison = comparePageReadings(lines, again);
+  return markDoubtful(tell, doc, comparison.doubtful, comparison);
 }
 
 export interface PhotoLinesEvent {

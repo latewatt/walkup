@@ -525,21 +525,57 @@ export function isInPeriod(
   return timestampMs >= start && timestampMs < nextMonth;
 }
 
+function isDueOrUntilDateField(
+  spec: AppSpec,
+  f: AppSpec["fields"][number],
+): boolean {
+  if (spec.totals.some((t) => t.op === "until" && t.field === f.id)) {
+    return true;
+  }
+  if (spec.jobs && spec.jobs.due === f.id) return true;
+  const idLower = f.id.trim().toLocaleLowerCase();
+  const labelLower = f.label.trim().toLocaleLowerCase();
+  if (
+    /(?:^|_)(?:due|deadline|expiry|expires|return_by|payable_by)(?:$|_)/.test(
+      idLower,
+    )
+  ) {
+    return true;
+  }
+  if (
+    /\b(?:due|deadline|expiry|expires|return\s+by|due\s+back|due\s+on|due\s+date)\b/.test(
+      labelLower,
+    )
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function parseEntryDateValue(raw: string): Date | null {
+  const full = parseLocalDateKey(raw);
+  if (full) return full;
+  const monthOnly = /^(\d{4})-(0[1-9]|1[0-2])$/.exec(raw.trim());
+  if (monthOnly) {
+    return new Date(Number(monthOnly[1]), Number(monthOnly[2]) - 1, 1);
+  }
+  return null;
+}
+
 /**
  * When an entry happened: the date and time written in it, not when it was typed.
- * A date that an "until" total counts down to is a future event, so it is not used.
+ * Used for list and balance apps. A date that is a due date or an "until" target is
+ * a future event, so it is not used.
  */
 export function entryMoment(spec: AppSpec, record: AppRecord): number {
-  if (spec.kind !== "list") return record.created;
+  if (spec.kind !== "list" && spec.kind !== "balance") return record.created;
   const created = new Date(record.created);
   const dateFields = spec.fields.filter(
-    (f) =>
-      f.type === "date" &&
-      !spec.totals.some((t) => t.op === "until" && t.field === f.id),
+    (f) => f.type === "date" && !isDueOrUntilDateField(spec, f),
   );
   const timeFields = spec.fields.filter((f) => f.type === "time");
   const rawDate = dateFields.length === 1 ? record.values[dateFields[0]!.id] : undefined;
-  const day = typeof rawDate === "string" ? parseLocalDateKey(rawDate) : null;
+  const day = typeof rawDate === "string" ? parseEntryDateValue(rawDate) : null;
   const rawTime = timeFields.length === 1 ? record.values[timeFields[0]!.id] : undefined;
   const hm = typeof rawTime === "string" ? /^(\d{2}):(\d{2})$/.exec(rawTime.trim()) : null;
   if (!day && !hm) return record.created;

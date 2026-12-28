@@ -35,6 +35,7 @@ import {
 } from "../lib/people";
 import {
   commitTellToStore,
+  fillStillOwed,
   loadDocDataFromStore,
   migrateDocData,
   undoTellFromStore,
@@ -463,7 +464,7 @@ export function PartsAppView({
         extraUnused.push(...previewMig.unusedLines);
       }
 
-      setPendingTell({ reply: res, extraUnused });
+      setPendingTell({ reply: fillStillOwed(doc, data, res), extraUnused });
     },
     [appId, doc, onExternalTell, showToast, strings],
   );
