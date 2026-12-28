@@ -45,6 +45,21 @@ export interface ShopWords {
   gotMoney: string;
 }
 
+/** At the limit nothing can be read, typed or spoken, so it doesn't send them to the keyboard */
+const LIMIT: Record<string, string> = {
+  en: "Today's limit is reached. Please try again tomorrow.",
+  hi: "आज की सीमा पूरी हो गई। कल फिर कोशिश करें।",
+  mr: "आजची मर्यादा संपली. उद्या पुन्हा प्रयत्न करा.",
+  bn: "আজকের সীমা শেষ। কাল আবার চেষ্টা করুন।",
+  gu: "આજની મર્યાદા પૂરી થઈ. કાલે ફરી પ્રયત્ન કરો.",
+  pa: "ਅੱਜ ਦੀ ਹੱਦ ਪੂਰੀ ਹੋ ਗਈ। ਕੱਲ੍ਹ ਫਿਰ ਕੋਸ਼ਿਸ਼ ਕਰੋ।",
+  ta: "இன்றைய வரம்பு முடிந்தது. நாளை மீண்டும் முயற்சிக்கவும்.",
+  te: "ఈరోజు పరిమితి పూర్తయింది. రేపు మళ్ళీ ప్రయత్నించండి.",
+  kn: "ಇಂದಿನ ಮಿತಿ ಮುಗಿದಿದೆ. ನಾಳೆ ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.",
+  ml: "ഇന്നത്തെ പരിധി കഴിഞ്ഞു. നാളെ വീണ്ടും ശ്രമിക്കുക.",
+  od: "ଆଜିର ସୀମା ସରିଗଲା। କାଲି ପୁଣି ଚେଷ୍ଟା କରନ୍ତୁ।",
+};
+
 function makeWords(
   lang: UiLang,
   overrides: Omit<
@@ -67,7 +82,7 @@ function makeWords(
     undone: s.tappedUndo,
     offline: s.voiceOffline,
     busy: s.voiceBusy,
-    limit: s.voiceLimitReached,
+    limit: LIMIT[lang] ?? LIMIT.en!,
     micBlocked: s.micBlocked,
     noMic: s.noMic,
     stop: s.stopTimer,
