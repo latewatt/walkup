@@ -944,6 +944,9 @@ function addCandidate(set: Set<number>, n: number): void {
   set.add(rounded);
 }
 
+/** Telugu వేయి is a thousand, and also "put it": "ఇంకో 2 bugs వేయి" adds two bugs. After a number and a thing, at the end, it is the verb. */
+export const withoutPutVerb = (text: string): string => text.replace(/(\p{Nd}\S*\s+[^,.।?!]*\p{L}\S*\s+)వేయి(?=\s*(?:[,.।?!]|$))/gu, "$1");
+
 /**
  * Extracts all numeric values (digits or spoken words across English & Indic languages)
  * that appear in a transcript, including compound expressions ("five hundred",
@@ -953,7 +956,7 @@ export function extractNumbersFromTranscript(transcript: string): Set<number> {
   const found = new Set<number>();
   if (!transcript || !transcript.trim()) return found;
 
-  const normalized = normalizeIndicDigits(transcript);
+  const normalized = withoutPutVerb(normalizeIndicDigits(transcript));
 
   // 1. Extract all digit sequences directly (including comma-grouped numbers)
   const digitRe = /\d{1,3}(?:,\d{2,3})+(?:\.\d+)?|\d+(?:\.\d+)?/g;

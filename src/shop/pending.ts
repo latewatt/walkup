@@ -99,6 +99,19 @@ export function rowName(doc: AppDoc, row: TellRow): string | null {
   return typeof v === "string" && v.trim() ? v.trim() : null;
 }
 
+/** Leaves out what they have already been told wasn't understood */
+export function withoutUnused(p: Pending, told: ReadonlySet<string>): Pending {
+  return { ...p, steps: p.steps.map((s) => (s.unused?.some((u) => told.has(u)) ? { ...s, unused: s.unused.filter((u) => !told.has(u)) } : s)) };
+}
+
+/** "Three. No, five": the count is five, not eight. */
+export function withoutCount(p: Pending, reply: TellReply, now: Date): Pending {
+  const counters = new Set(partsOf(p.doc).filter((x) => x.spec.kind === "counter").map((x) => x.id));
+  const again = (r: TellRow) => counters.has(r.part) && reply.rows.some((n) => n.part === r.part && n.item === r.item);
+  if (!p.steps.some((s) => s.rows.some(again))) return p;
+  return replay(p, p.steps.map((s) => ({ ...s, rows: s.rows.filter((r) => !again(r)) })), now);
+}
+
 /**
  * "No, eight thousand" about somebody who is already on the shutter corrects their row.
  * It never adds a second one next to it.

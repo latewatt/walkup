@@ -27,7 +27,7 @@ import {
 } from "./tell-prompt.js";
 import { plainList, plainMoney } from "./plain-list.js";
 import { withoutRecords } from "./redact.js";
-import { GROUP_RE, isPayWord, isTopic, leftOut, NOT_PAID_RE as UNPAID_RE, PAID_RE, sideSaid, squareWithWords, WAGE_RE, withoutUnsaidProduct } from "./settle.js";
+import { GROUP_RE, isPayWord, isTopic, leftOut, NOT_PAID_RE as UNPAID_RE, PAID_RE, sideSaid, squareWithWords, WAGE_RE, withoutUnsaidProduct, withRoomForWords, leftUnsaid } from "./settle.js";
 import { inferLangFromTranscript, isGenuineCannotRequest, textToReply, wholeSpokenNumbers } from "./understand.js";
 import { asHeard, extractJsonObject, pickTimerPreset, resolveNameWithSafety, textToUseAction, validateUseAction, wasTextSaid } from "./use.js";
 
@@ -479,6 +479,7 @@ export async function buildDoc(
     const said = !doc && plan.records;
     const fit = said ? withoutUnsaidProduct(p.spec, opts.text) : p.spec;
     p.spec = { ...withoutMonthBox(withoutTwins(people && !doc ? ownPersonBox(fit, people.label) : people || said ? withPersonBox(fit) : fit)), lang };
+    if (!doc) p.spec = withRoomForWords(p.spec);
   }
 
   let next: AppDoc;
@@ -2149,7 +2150,18 @@ export async function tell(opts: {
           // The reader failed twice: their words are shown, never dropped
         ).catch((err: unknown) => (console.warn(`[tell] rows failed: ${err instanceof Error ? err.name : "unknown"}`), { rows: [], ask: "", unused: piecesOf(opts.text) }))
       : { rows: [], ask: "", unused: [] };
-  const unused = [...read.unused, ...built.failed];
+  // What could not be changed in the app, unless it was no wish at all and is written down in a row
+  const kept = read.rows.flatMap((r) => Object.values(r.values)).join(" ").toLowerCase();
+  const inRows = (p: string) => {
+    const w = p.toLowerCase().split(/[^\p{L}\p{M}\p{N}]+/u).filter((x) => [...x].length > 2);
+    return read.rows.length > 0 && w.length > 0 && w.filter((x) => kept.includes(x)).length >= w.length * 0.6;
+  };
+  /** Handed back as what they said, so it has to be what they said and not our note to the designer */
+  const ownWords = (p: string) => {
+    const w = p.split(/[^\p{L}\p{M}\p{N}]+/u).filter((x) => [...x].length > 2);
+    return w.filter((x) => wasSaid(x, opts.text)).length >= w.length * 0.7;
+  };
+  const unused = [...read.unused, ...new Set(built.failed.filter((p) => !inRows(p)).map((p) => (ownWords(p) ? p : opts.text)))];
   return {
     rows: read.rows,
     renames,
@@ -2172,10 +2184,16 @@ export async function tell(opts: {
 
 /** True when the simple design can't be used anyway: more parts, lasting facts, or a long story with records. */
 export const standsAlone = (plan: TellPlan, text: string): boolean =>
+  !(ONE_SUM_RE.test(text) || earnsAndSpends(text)) &&
   plan.records && ((plan.parts?.length ?? 0) > 1 || (plan.people?.facts.length ?? 0) > 0 || text.trim().split(/\s+/).length > 40);
 
 /** "Earnings minus gas", "profit": two lists would leave the sum to the person */
 const ONE_SUM_RE = /\bminus\b|\bprofit\b|\bnet\b|घटा|मुनाफ|बचत|लाभ|নফা|লাভ|মুনাফা|நிகர|லாப|లాభ|ಲಾಭ|ലാഭ|નફો|નફા|ਮੁਨਾਫ|ଲାଭ/iu;
+
+const EARNS_RE = /\b(?:earn\w*|income|sales|kamai|kamaai)\b|कमाई|कमाइ|कमाता|आमदनी|उत्पन्न|আয়|રોજી|કમાણી|આવક|ਕਮਾਈ|வருமான|சம்பாதி|ஆதாய|సంపాద|ఆదాయ|ಸಂಪಾದ|ಆದಾಯ|ದುಡಿಮೆ|വരുമാന|സമ്പാദ|ଆୟ|ରୋଜଗାର/iu;
+const SPENDS_RE = /\b(?:expens\w*|spen[dt]\w*|cost|kharch\w*)\b|खर्च|ख़र्च|খরচ|ખર્ચ|ਖਰਚ|ਖ਼ਰਚ|செலவ|ఖర్చ|ಖರ್ಚ|ചെലവ|ଖର୍ଚ/iu;
+/** What came in and what went out is one book. In two, nobody sees what is left. */
+export const earnsAndSpends = (text: string): boolean => EARNS_RE.test(text) && SPENDS_RE.test(text);
 
 /**
  * The first request. A wish for one thing keeps the design it always had. Two
@@ -2215,7 +2233,7 @@ async function designFirst(
   simple: AppSpec | null,
 ): Promise<TellResult | null> {
   const { plan } = opts;
-  if (simple && plan?.records && !isPage(opts.text)) simple = withPersonBox(withoutUnsaidProduct(simple, opts.text));
+  if (simple && plan?.records && !isPage(opts.text)) simple = withRoomForWords(withPersonBox(withoutUnsaidProduct(simple, opts.text)));
   // Whatever is written on a page is there to be kept
   if (plan && isPage(opts.text)) {
     plan.records = true;
@@ -2233,7 +2251,7 @@ async function designFirst(
   if (!simple && !plan.records && !twoPartsRefused) return null;
   // Profit out of income and expenses, days to an exam, a target: apart, those sums are lost
   const oneSum = simple && (simple.goal || simple.totals.some((t) => t.op === "formula" || t.op === "until") || simple.fields.some((f) => f.formula !== undefined));
-  if ((oneSum || (simple && ONE_SUM_RE.test(opts.text))) && !plan.records && !plan.people) return null;
+  if ((oneSum || (simple && (ONE_SUM_RE.test(opts.text) || earnsAndSpends(opts.text)))) && !plan.records && !plan.people) return null;
   const words = opts.text.trim().split(/\s+/).length;
   const base = { ...opts, names: [], hasRecords: [] };
   // One thing, briefly put: the design from their own words is the best one we have
@@ -2266,4 +2284,82 @@ async function designFirst(
       : null;
   }
   return res.newDoc ? res : null;
+}
+
+/**
+ * Something told to an app that is already there. When the app has no box for it, it is never a dead end:
+ * what was told and not asked for as a change is written down, and an app without a place for it gets one.
+ */
+export async function tellOn(opts: Parameters<typeof tell>[0]): Promise<TellResult> {
+  const res = await tellBest(opts);
+  const doc = res.newDoc ?? opts.doc;
+  if (!res.unused || !doc) return res;
+  const labels = partsOf(doc).flatMap((p) => p.spec.counter?.items.map((i) => i.label) ?? []).join(" ");
+  const unused = res.unused.flatMap((u) => leftUnsaid(u, res.rows, labels) ?? []);
+  const { unused: _, ...rest } = res;
+  return unused.length > 0 ? { ...rest, unused } : rest;
+}
+
+async function tellBest(opts: Parameters<typeof tell>[0]): Promise<TellResult> {
+  const first = await tell(opts);
+  const { doc, text } = opts;
+  // Every number they said is in a row, or in the app itself ("a 5 minute timer too")
+  const dropped = (r: TellResult) => {
+    const design = r.newDoc ? new Set(JSON.stringify(r.newDoc).match(/\d+(?:\.\d+)?/g)?.map(Number)) : new Set<number>();
+    return missedNumbers(text, r.rows).filter((n) => !design.has(n) && !design.has(n * 60)).length;
+  };
+  if (!doc || first.command || first.renames.length > 0 || /[?？]\s*$/.test(text) || text.trim().split(/\s+/).length < 3) return first;
+  if (first.rows.length > 0 && dropped(first) === 0) return first;
+  const spent: Spent = { costInr: first.costInr, calls: first.calls };
+  // Read as if it were the first thing ever said: is anything told in it, or is it only a wish for the app?
+  const plan = await planTell({ text, lang: doc.lang, doc: null, names: [], client: opts.client }, spent).catch(() => null);
+  const paid = (r: TellResult): TellResult => ({ ...r, ...spent });
+  const again = async (job: Promise<TellResult | null>) => {
+    const r = await job.catch(() => null);
+    spent.costInr += r?.costInr ?? 0;
+    spent.calls += r?.calls ?? 0;
+    return r;
+  };
+  // "Two more bugs on the payment screen": a number that is not part of the app is something to write down
+  const told = first.rows.length === 0 && [...extractNumbersFromTranscript(text)].some((n) => n > 1 && !new RegExp(`(?<![\\p{L}\\d_])(?:${n}|${n * 60})(?!\\d)`, "u").test(JSON.stringify(first.newDoc ?? "").replace(/"v":\d/g, "")));
+  if (!plan?.records && !told && (first.newDoc ? dropped(first) === 0 : missedNumbers(text, []).length === 0)) {
+    // A wish for the app. When nothing came of it, it gets one more try.
+    const retried = first.newDoc || first.rows.length > 0 || plan === null ? null : await again(tell(opts));
+    return paid(retried?.newDoc ? retried : first);
+  }
+  if (!plan) return paid(first);
+  let best = first;
+  const better = (r: TellResult | null): r is TellResult => r !== null && r.rows.length > 0 && (best.rows.length === 0 || dropped(r) < dropped(best));
+  if (first.rows.length === 0 || first.newDoc) {
+    const kept = await again(tell({ ...opts, plan: { ...plan, command: "", parts: null, people: null, renames: [], records: true } }));
+    if (better(kept)) best = kept;
+    if (best.rows.length > 0 && dropped(best) === 0) return paid(best);
+  }
+  const wanted = plan.parts ?? [];
+  if (wanted.length === 0) return paid(best);
+  const parts = partsOf(doc);
+  // Nothing is written down yet, so the app can still become the one they need. Otherwise it gets one more part.
+  const grown =
+    opts.hasRecords.length === 0 && parts.length === 1
+      ? await again(tellFirst({ text, lang: doc.lang, today: opts.today, client: opts.client, plan }, null))
+      : parts.length < 3
+        ? await again(
+            tell({
+              ...opts,
+              plan: {
+                ...plan,
+                command: "",
+                renames: [],
+                records: true,
+                people: null,
+                parts: [
+                  ...parts.map((p) => ({ id: p.id, name: "", need: "", edit: "", money: "none" as const, tick: false })),
+                  ...wanted.slice(0, 1).map((p) => ({ ...p, id: "", edit: "" })),
+                ],
+              },
+            }),
+          )
+        : null;
+  if (better(grown) && grown.newDoc) best = grown;
+  return paid(best);
 }

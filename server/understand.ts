@@ -1,4 +1,4 @@
-import { extractNumbersFromTranscript } from "./numbers.js";
+import { withoutPutVerb, extractNumbersFromTranscript } from "./numbers.js";
 import { LABEL_MONEY_RE, fitSentences, repairShape, saysToday, LABEL_SETTLES_RE, LABEL_FEE_GIVEN_RE } from "./repairs.js";
 import {
   computeAll,
@@ -1903,7 +1903,7 @@ function settingCountedPerEntry(spec: AppSpec, formula: string): string | null {
 export function wholeSpokenNumbers(text: string): number[] {
   const out = new Set<number>();
   const most = (x: string) => Math.max(...extractNumbersFromTranscript(x));
-  for (const phrase of text.split(/[,;.।?!]+\s|\s(?:and|और|आणि|এবং|અને|ਤੇ|ਅਤੇ|ଓ)\s/u)) {
+  for (const phrase of withoutPutVerb(text).split(/[,;.।?!]+\s|\s(?:and|और|आणि|এবং|અને|ਤੇ|ਅਤੇ|ଓ)\s/u)) {
     let before = "";
     let run = "";
     for (const word of [...phrase.trim().split(/\s+/), ""]) {

@@ -9,7 +9,7 @@ import { redactDoc } from "./redact.js";
 import { meterClient, type SarvamClient } from "./sarvam.js";
 import { isBulbulLang, signAnswerTicket } from "./sign.js";
 import { isValidAppId, StorageFullError, StorageUnavailableError, type Storage } from "./storage.js";
-import { MAX_TELL_CHARS, tell } from "./tell.js";
+import { MAX_TELL_CHARS, tellOn } from "./tell.js";
 import { validateNamesInput } from "./use.js";
 
 const MAX_TELL_BYTES = 24 * 1024;
@@ -106,7 +106,7 @@ export function createTellHandler(deps: TellRouteDeps) {
     let saved = false;
     let meta = { calls: 0, words: text.split(/\s+/).length, parts: partsOf(doc).length, rows: 0, unused: 0, changed: false };
     try {
-      const res = await tell({ text: withoutTakenBack(text), lang: null, doc, names: names.names, hasRecords, today, client: meter.client });
+      const res = await tellOn({ text: withoutTakenBack(text), lang: null, doc, names: names.names, hasRecords, today, client: meter.client });
       cost = res.costInr;
       let design: TellReply["design"];
       if (res.newDoc) {

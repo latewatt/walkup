@@ -171,11 +171,11 @@ function parseCliArgs(argv: string[], rootDir: string): CliArgs {
 
 // ==================== HELPERS & ERRORS ====================
 
-function sleep(ms: number): Promise<void> {
+export function sleep(ms: number): Promise<void> {
   return new Promise((r) => setTimeout(r, ms));
 }
 
-function localTodayKey(now = new Date()): string {
+export function localTodayKey(now = new Date()): string {
   const y = now.getFullYear();
   const m = String(now.getMonth() + 1).padStart(2, "0");
   const d = String(now.getDate()).padStart(2, "0");
@@ -189,7 +189,7 @@ class BrokenRunError extends Error {
   }
 }
 
-function findChromeExecutable(): string {
+export function findChromeExecutable(): string {
   const candidates = [
     process.env.CHROME_PATH,
     process.env.CHROME_BIN,
@@ -224,7 +224,7 @@ interface StrangerSessionTracker {
   rateLimitDetail: string | null;
 }
 
-function createSessionTracker(id: string): StrangerSessionTracker {
+export function createSessionTracker(id: string): StrangerSessionTracker {
   return {
     id,
     currentPhase: "setup",
@@ -322,7 +322,7 @@ interface SpendLedger {
   updatedAt: string;
 }
 
-class BudgetTracker {
+export class BudgetTracker {
   private ledger: SpendLedger;
 
   constructor(
@@ -725,7 +725,7 @@ interface CdpApiResponseEvent {
   body: string;
 }
 
-class CdpPage {
+export class CdpPage {
   private readonly targetId: string;
   private readonly browserCdp: CdpConnection;
   private readonly cdp: CdpConnection;
@@ -1023,7 +1023,7 @@ class CdpBrowserContext {
   }
 }
 
-class CdpBrowser {
+export class CdpBrowser {
   private constructor(
     private readonly chrome: ChildProcess,
     private readonly profileDir: string,
@@ -1120,7 +1120,7 @@ class CdpBrowser {
 
 // ==================== AUDIO GENERATION ====================
 
-class AudioBank {
+export class AudioBank {
   private readonly babblePool: string[] = [];
   private readonly inflight = new Map<string, Promise<string>>();
 
@@ -1772,7 +1772,7 @@ async function capturePageSnapshot(
   });
 }
 
-function loadStoreKey(
+export function loadStoreKey(
   snap: PageDomAndStorageSnapshot,
   storeKey: string,
 ): { records: StoredRecord[]; meta: Record<string, unknown> } {
@@ -1807,7 +1807,7 @@ function loadStoreKey(
   return { records, meta };
 }
 
-function resolveActiveAppFromStorage(
+export function resolveActiveAppFromStorage(
   snap: PageDomAndStorageSnapshot,
   trackedAppId: string | null,
 ): {
@@ -2239,7 +2239,7 @@ async function speakViaRealMic(opts: {
 
 // ==================== FOLLOW-UP QUESTION HELPER ====================
 
-async function decideFollowupAnswer(opts: {
+export async function decideFollowupAnswer(opts: {
   stranger: StrangerSpec;
   question: string;
   stepContext: string;
@@ -2887,7 +2887,7 @@ function parseJudgeResponse(
   };
 }
 
-async function judgeStrangerRun(opts: {
+export async function judgeStrangerRun(opts: {
   stranger: StrangerSpec;
   steps: Record<StepName, StepRecord>;
   reopenRecordsMatch: boolean;

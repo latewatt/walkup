@@ -16,7 +16,7 @@ import { daySummary, owedBy, readAsk, reminderText, type ShopAsk } from "./asks"
 import { saysMoneyCame } from "./moneyCame";
 import { upiLink } from "./upi";
 import type { Ear, EarCallbacks } from "./ear";
-import { addStep, asCorrection, answerOpen, carryAmount, commandRows, markPaid, markPartDone, pendingReply, plainFix, replay, rowName, savePending, startPending, type Pending } from "./pending";
+import { addStep, asCorrection, answerOpen, carryAmount, withoutCount, withoutUnused, commandRows, markPaid, markPartDone, pendingReply, plainFix, replay, rowName, savePending, startPending, type Pending } from "./pending";
 import { Said, type HearFn } from "./said";
 import { buildSayBack } from "./sayback";
 import type { PromptName } from "./voice";
@@ -450,8 +450,12 @@ export class ShopTalk {
   /** Says back what is waiting and saves only after a yes. */
   private async confirm(run: number, ticket: string | undefined): Promise<void> {
     let voice = ticket;
+    // What wasn't understood is said once. Said again after every answer, nobody would ever get to the yes.
+    const told = new Set<string>();
     for (let turn = 0; turn < 6 && this.pending; turn += 1) {
-      const p = this.pending;
+      const p = withoutUnused(this.pending, told);
+      this.pending = p;
+      for (const u of pendingReply(p).unused ?? []) told.add(u);
       const back = buildSayBack(p.doc, p.data, pendingReply(p), this.now());
       this.sayTo = back.lastPerson;
       this.set({ focus: null });
@@ -558,7 +562,7 @@ export class ShopTalk {
     if (res.command) {
       const { part, action } = res.command;
       if (action.do === "ask") {
-        await this.answerQuestion(p.doc, p.data, part, action, res.command.answerTicket ?? res.voice);
+        await this.answerQuestion(p.doc, p.data, part, action, res.command.answerTicket ?? res.voice, rest);
         return {};
       }
       if (action.do === "undo" || action.do === "no") {
@@ -590,7 +594,7 @@ export class ShopTalk {
   /** Puts a correction on top of what is waiting. If it answers what was asked, that isn't asked again. */
   private correct(p: Pending, reply: TellReply, said: string): void {
     const { pending, rest } = answerOpen(p, reply, this.now());
-    this.pending = rest ? addStep(pending, asCorrection(pending, rest, said), this.now()) : pending;
+    this.pending = rest ? addStep(withoutCount(pending, rest, this.now()), asCorrection(pending, rest, said), this.now()) : pending;
   }
 
   private showPending(): void {
@@ -660,7 +664,7 @@ export class ShopTalk {
     if (heard.missed) reply = { ...reply, unused: [...(reply.unused ?? []), this.words.missed] };
     if (res.command) {
       const { part, action } = res.command;
-      if (action.do === "ask") return this.answerQuestion(app.doc, data, part, action, res.command.answerTicket ?? res.voice);
+      if (action.do === "ask") return this.answerQuestion(app.doc, data, part, action, res.command.answerTicket ?? res.voice, heard.text);
       if (action.do === "undo") return this.undo();
       const rows = commandRows(part, action);
       if (rows) reply = { ...res, command: undefined, rows };
@@ -812,7 +816,7 @@ export class ShopTalk {
     await this.speak(this.words.undone, this.words.undone);
   }
 
-  private async answerQuestion(doc: AppDoc, data: DocData, partId: string, action: Extract<NonNullable<TellReply["command"]>["action"], { do: "ask" }>, ticket: string | undefined): Promise<void> {
+  private async answerQuestion(doc: AppDoc, data: DocData, partId: string, action: Extract<NonNullable<TellReply["command"]>["action"], { do: "ask" }>, ticket: string | undefined, asked: string): Promise<void> {
     const part = partsOf(doc).find((p) => p.id === partId) ?? partsOf(doc)[0]!;
     const bucket = data[part.id] ?? { records: [], meta: {} };
     const now = this.now();
@@ -829,8 +833,24 @@ export class ShopTalk {
       now,
     );
     const out = formatLookupAnswerForScreen(part.spec, found, action.uncertainName, now);
-    this.set({ answer: { headline: out.headline, label: out.label, ...(out.detail ? { detail: out.detail } : {}) }, focus: action.lookup.name ?? null });
-    await this.speak([out.label, out.headline].filter(Boolean).join(": "), out.spokenText ?? out.headline, ticket);
+    // "How many boxes went, and how much is still to come?" asks for two of the totals
+    const also = action.lookup.what === "total" ? otherTotal(doc, part.id, action.lookup.ref, asked) : null;
+    const second = also && this.lookUp(doc, data, also.part, also.id, now);
+    this.set({
+      answer: { headline: out.headline, label: out.label, ...(second ? { detail: `${second.label}: ${second.headline}` } : out.detail ? { detail: out.detail } : {}) },
+      focus: action.lookup.name ?? null,
+    });
+    const said = [out.label, out.headline].filter(Boolean).join(": ");
+    if (!second) return this.speak(said, out.spokenText ?? out.headline, ticket);
+    const both = `${said}. ${second.label}: ${second.headline}`;
+    await this.speak(both, prepareTextForBulbul(both, doc.lang, now), ticket);
+  }
+
+  private lookUp(doc: AppDoc, data: DocData, partId: string, ref: string, now: Date) {
+    const part = partsOf(doc).find((p) => p.id === partId)!;
+    const bucket = data[partId] ?? { records: [], meta: {} };
+    const found = answerLookup(part.spec, { records: bucket.records, settings: effectiveSettings(part.spec, { settings: bucket.meta.settings ?? {} }), turn: bucket.meta.turn, timer: bucket.meta.timer }, { what: "total", ref }, now);
+    return found.found ? formatLookupAnswerForScreen(part.spec, found, undefined, now) : null;
   }
 
   /** Reads one strip aloud. */
@@ -854,6 +874,17 @@ export function keepPainted(old: readonly PaintedLine[], next: readonly PaintedL
     const same = was.amount === line.amount && was.paid === line.paid;
     return { ...line, name: was.name, ...(same && was.detail && !soundOf(line.detail).includes(soundOf(was.detail)) ? { detail: was.detail, money: was.money || line.money } : {}) };
   });
+}
+
+/** The other total they asked about: one with a word of its own in the question that the first one doesn't have. */
+export function otherTotal(doc: AppDoc, partId: string, ref: string | undefined, asked: string): { part: string; id: string } | null {
+  const said = new Set(wordsOf(asked.toLowerCase()).filter((w) => [...w].length > 2));
+  const all = partsOf(doc).flatMap((p) => p.spec.totals.map((t) => ({ part: p.id, id: t.id, words: wordsOf(`${p.spec.name} ${t.label}`.toLowerCase()) })));
+  const first = all.find((t) => t.part === partId && t.id === ref);
+  if (!first) return null;
+  const rest = all.filter((t) => t !== first).map((t) => ({ ...t, own: t.words.filter((w) => said.has(w) && !first.words.includes(w)).length })).filter((t) => t.own > 0);
+  rest.sort((a, b) => b.own - a.own);
+  return rest[0]?.id && rest[0].own !== rest[1]?.own ? { part: rest[0].part, id: rest[0].id } : null;
 }
 
 /** Does this mention anybody the app knows? */

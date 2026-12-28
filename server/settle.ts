@@ -19,6 +19,11 @@ export const NOT_PAID_RE =
 export const WAGE_RE = /\b(?:salary|salaries|wages?|maid|pagar|tankhwah)\b|वेतन|तनख|पगार|मजदूरी|मज़दूरी|বেতন|મજૂરી|પગાર|ਤਨਖਾਹ|சம்பள|జీత|ಸಂಬಳ|ശമ്പള|ଦରମା/iu;
 const PER_ONE_RE =
   /\b(?:each|per|apiece|rate|a (?:piece|litre|liter|kg|kilo|plate|cup|metre|meter|day|hour))\b|हर एक|प्रति|एक का|एक की|रेट|भाव|के हिसाब|दर से|प्रत्येक|প্রতি|দরে|દરેક|ભાવ|ਹਰ ਇੱਕ|ਭਾਅ|ஒண்ணு|ஒன்று|தலா|ரேட்|வீதம்|ఒక్కో|రేటు|ಪ್ರತಿ|ಒಂದಕ್ಕೆ|ರೇಟ್|തോതിൽ|ഓരോ|ପ୍ରତି|(?:₹\s?\d+|रुप[\p{L}\p{M}]*|rupees|rs)\s+(?:लीटर|किलो|पीस|litre|liter|kg|piece)/iu;
+const labelWords = (label: string) => label.toLowerCase().split(/[^\p{L}\p{M}\p{N}]+/u).filter((w) => [...w].length > 2);
+const saidOf = (label: string, text: string) => labelWords(label).some((w) => text.toLowerCase().includes(w));
+/** Is there a word of this label in what they said that the other label doesn't have? */
+const saidBeside = (label: string, other: string, text: string) => labelWords(label).some((w) => !labelWords(other).includes(w) && text.toLowerCase().includes(w));
+
 /**
  * "2 blouses, 800 rupees": 800 for both. An app that shows 1,600 says something nobody said,
  * so price times how many is only kept when they gave a price for one.
@@ -31,8 +36,21 @@ export function withoutUnsaidProduct(spec: AppSpec, text: string): AppSpec {
     const m = /^\s*(\w+)\s*\*\s*(\w+)\s*$/.exec(f.formula ?? "");
     const plain = spec.fields.filter((x) => x.type === "money" && x.formula === undefined);
     const unset = m && (empty(m[1]!) || empty(m[2]!));
+    const counted = spec.totals.some((t) => [...t.plus, ...t.minus].includes(plain[0]?.id ?? ""));
+    // "What I earn and what CNG costs": the cost is simply written down. Nobody spoke of a rate, so with one the amount would stay empty.
+    const amount = m && [field(m[1]!), field(m[2]!)].find((x) => x?.type === "number" && x.formula === undefined);
+    if (unset && amount && f.type === "money" && (counted || plain.length !== 1)) {
+      const used = spec.totals.some((t) => [...t.plus, ...t.minus].includes(amount.id));
+      const drop = !used && saidOf(f.label, text) && !saidBeside(amount.label, f.label, text);
+      const direct = parseSpec({
+        ...spec,
+        settings: spec.settings.filter((x) => !(empty(x.id) && (x.id === m[1] || x.id === m[2]))),
+        fields: spec.fields.filter((x) => !(drop && x === amount)).map((x) => (x === f ? { id: f.id, label: f.label, type: "money", required: false } : x)),
+      });
+      if (direct.ok) return withoutUnsaidProduct(direct.value, text);
+    }
     // Times a rate nobody gave, every amount would come out as nothing
-    const price = unset && plain.length === 1 ? plain[0] : m && [field(m[1]!), field(m[2]!)].find((x) => x?.type === "money" && x.formula === undefined);
+    const price = unset && plain.length === 1 && !counted ? plain[0] : m && [field(m[1]!), field(m[2]!)].find((x) => x?.type === "money" && x.formula === undefined);
     const count = m && [field(m[1]!), field(m[2]!)].find((x) => x?.type === "number" && x.formula === undefined);
     if (!price || !(count || unset)) continue;
     const put = (ids: string[]) => [...new Set(ids.map((id) => (id === f.id ? price.id : id)))];
@@ -46,6 +64,38 @@ export function withoutUnsaidProduct(spec: AppSpec, text: string): AppSpec {
     if (next.ok) return next.value;
   }
   return spec;
+}
+
+const NOTE: Record<string, string> = {
+  en: "Note", hi: "नोट", mr: "नोंद", bn: "নোট", gu: "નોંધ", pa: "ਨੋਟ", ta: "குறிப்பு", te: "గమనిక", kn: "ಟಿಪ್ಪಣಿ", ml: "കുറിപ്പ്", od: "ଟିପ୍ପଣୀ",
+};
+
+/** A list with only numbers has nowhere to put "at Karthik's house", so it would be dropped without a word. */
+export function withRoomForWords(spec: AppSpec): AppSpec {
+  if (spec.kind !== "list" || spec.fields.some((f) => ["person", "text", "choice"].includes(f.type) || f.id === "note")) return spec;
+  const next = parseSpec({ ...spec, fields: [...spec.fields, { id: "note", label: NOTE[spec.lang.slice(0, 2)] ?? NOTE.en, type: "text", required: false }] });
+  return next.ok ? next.value : spec;
+}
+
+/** What is left of a piece nobody used, once what did reach a row is taken out. "₹180, not paid yet" with 180 written down is "not paid yet". */
+export function leftUnsaid(piece: string, rows: readonly TellRow[], labels: string): string | null {
+  const nums = [...new Set([...extractNumbersFromTranscript(piece)])];
+  if (rows.length === 0 || nums.length === 0) return piece;
+  const held = new Set(rows.flatMap((r) => [r.times, r.seconds, r.seconds === undefined ? undefined : r.seconds / 60, ...Object.values(r.values)]).filter((v): v is number => typeof v === "number"));
+  for (const r of rows) for (const v of Object.values(r.values)) if (typeof v === "string") for (const n of extractNumbersFromTranscript(v)) held.add(n);
+  if (!nums.every((n) => held.has(n))) return piece;
+  // The timer they asked for is running
+  if (nums.every((n) => rows.some((r) => r.seconds === n * 60 || r.seconds === n))) return null;
+  const kept = `${rows.flatMap((r) => [r.item ?? "", ...Object.values(r.values)]).join(" ")} ${labels}`.toLowerCase();
+  const chunks: string[][] = [[]];
+  for (const w of piece.split(/\s+/)) {
+    const bare = w.toLowerCase().replace(/[^\p{L}\p{M}\p{N}]/gu, "");
+    if (!bare) continue;
+    if (/\p{N}|₹/u.test(w) || extractNumbersFromTranscript(w).size > 0 || ([...bare].length > 2 && (kept.includes(bare) || kept.includes([...bare].slice(0, -1).join(""))))) chunks.push([]);
+    else chunks.at(-1)!.push(w);
+  }
+  const rest = chunks.sort((a, b) => b.length - a.length)[0]!;
+  return rest.length >= 2 ? rest.join(" ").replace(/^[\s,.]+|[\s,.]+$/gu, "") : null;
 }
 
 const ADVANCE_RE = /advance|deposit|अडवांस|एडवांस|ॲडव्हान्स|अग्रिम|डिपॉ|அட்வான்ஸ்|முன்பண|ಅಡ್ವಾನ್ಸ್|ಮುಂಗಡ|అడ్వాన్స్|അഡ്വാൻസ്|অগ্রিম|অ্যাডভান্স|એડવાન્સ|ਐਡਵਾਂਸ|ଆଡଭାନ୍ସ/iu;

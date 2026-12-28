@@ -1,3 +1,5 @@
+import { levenshtein } from "../logic/names";
+
 export type SpokenAnswer =
   | { kind: "yes" }
   | { kind: "no" }
@@ -1501,6 +1503,14 @@ function extractFixRest(
     .trim();
 }
 
+const HEARD_FOR_SAVE_IT = new Set(["say", "safe", "saved", "saving", "the", "it", "that", "eat"]);
+const YES_WORDS = new Set([...YES_PHRASES, ...SAVE_PHRASES].flatMap(phraseWords).filter((w) => [...w].length >= 4));
+/** One letter away from a word people say yes with */
+function soundsLikeYesWord(w: string): boolean {
+  if (/\p{N}/u.test(w)) return false;
+  return HEARD_FOR_SAVE_IT.has(w) || ([...w].length >= 4 && [...YES_WORDS].some((y) => levenshtein(w, y) <= 1));
+}
+
 export function readSpokenAnswer(
   text: string,
   lang: string,
@@ -1528,6 +1538,12 @@ export function readSpokenAnswer(
       return { kind: "done" };
     }
     return { kind: "more", text: trimmed };
+  }
+
+  // "Yes, save it" over traffic is heard as "Yes, say it". That is still nothing but a yes.
+  if (spans[0]!.kind === "yes" && hasContent && !hasNo && !hasContrast) {
+    const odd = spans.filter((x) => x.kind === "content").map((x) => tokens[x.startIdx]!.norm);
+    if (odd.length <= 2 && odd.every(soundsLikeYesWord)) return { kind: "yes" };
   }
 
   // Stage "confirm": saving something wrong is the worst failure.

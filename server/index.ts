@@ -72,6 +72,7 @@ import { createUseHandler } from "./use.js";
 import { planTell, planWithout, standsAlone, tellFirst, MAX_TELL_CHARS, type TellResult } from "./tell.js";
 import { createPaintHandler } from "./paint-route.js";
 import { createTellHandler } from "./tell-route.js";
+import { withoutUnsaidProduct, withRoomForWords } from "./settle.js";
 import { isPage } from "./tell-prompt.js";
 import { createChangeHandler } from "./change.js";
 import { createPageReader, type PageReader } from "./page.js";
@@ -1472,7 +1473,7 @@ export function createServerApp(options: ServerOptions = {}): Hono {
           // Enforce "never more than one question" on follow-up turns, and redact personal identifiers before saving
           const rawReply: Reply = effectivePrevious
             ? { ...chatRes.reply, question: null }
-            : chatRes.reply;
+            : { ...chatRes.reply, app: chatRes.reply.app && withRoomForWords(withoutUnsaidProduct(chatRes.reply.app, meant)) };
           const reply = redactReply(rawReply);
 
           let id: string | null = null;
