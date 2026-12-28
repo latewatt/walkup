@@ -1021,15 +1021,19 @@ export async function tell(opts: {
   };
 }
 
+/** True when the simple design can't be used anyway: more parts, lasting facts, or a long story with records. */
+export const standsAlone = (plan: TellPlan, text: string): boolean =>
+  plan.records && ((plan.parts?.length ?? 0) > 1 || (plan.people?.facts.length ?? 0) > 0 || text.trim().split(/\s+/).length > 40);
+
 /**
  * The first request. A wish for one thing keeps the design it always had. Two
  * kinds of things, or records said along with the wish, become a filled-in app.
  */
 export async function tellFirst(
-  opts: { text: string; lang: string | null; today: string; client: SarvamClient; plan: Promise<TellPlan | null> },
+  opts: { text: string; lang: string | null; today: string; client: SarvamClient; plan: TellPlan | null },
   simple: AppSpec | null,
 ): Promise<TellResult | null> {
-  const plan = await opts.plan;
+  const { plan } = opts;
   if (!plan || (!plan.records && (plan.parts?.length ?? 0) < 2)) return null;
   // An honest "I can't do that" stays one: two lists wouldn't make it true
   if (!simple && !plan.records) return null;

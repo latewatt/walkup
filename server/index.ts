@@ -66,7 +66,7 @@ import {
   type PreviousTurn,
 } from "./understand.js";
 import { createUseHandler } from "./use.js";
-import { planTell, tellFirst, MAX_TELL_CHARS, type TellResult } from "./tell.js";
+import { planTell, standsAlone, tellFirst, MAX_TELL_CHARS, type TellResult } from "./tell.js";
 import { createTellHandler } from "./tell-route.js";
 import { createChangeHandler } from "./change.js";
 
@@ -78,6 +78,8 @@ export const MAX_MULTIPART_BODY_BYTES = 2 * 1024 * 1024 + 256 * 1024; // 2 MB au
 export const MAX_JSON_MAKE_BYTES = 64 * 1024;
 export const MAX_JSON_SAY_BYTES = 4 * 1024;
 export const MAX_TEXT_CHARS = 500;
+/** Three quick calls, or one slow look */
+const UNFINISHED_DESIGN_INR = 0.3;
 /** Two minutes of speech, already turned into text */
 export const MAX_SPOKEN_TEXT_CHARS = MAX_TELL_CHARS;
 
@@ -1343,7 +1345,7 @@ export function createServerApp(options: ServerOptions = {}): Hono {
                 planSpent,
               ).catch(() => null);
 
-          const chatRes = await textToReply(
+          const design = textToReply(
             transcript,
             detectedLang,
             effectivePrevious,
@@ -1354,33 +1356,41 @@ export function createServerApp(options: ServerOptions = {}): Hono {
               },
             },
           );
-          totalCostInr += chatRes.costInr;
-          designMs = chatRes.designMs;
-          checkMs = chatRes.checkMs;
-          callsMade = chatRes.calls;
+          design.catch(() => undefined);
 
           let told: TellResult | null = null;
+          const first = plan ? await plan : null;
+          const tellOpts = { text: transcript, lang: detectedLang, today: istDayKey(), client: sarvamClient };
+          if (first && standsAlone(first, transcript)) {
+            // Its own parts are designed one by one, so there's no need to wait for the simple design
+            told = await tellFirst({ ...tellOpts, plan: first }, null).catch(() => null);
+          }
+          const pending = Symbol("pending");
+          const early = told?.newDoc ? await Promise.race([design, new Promise<typeof pending>((r) => setTimeout(() => r(pending), 0))]) : await design;
+          const chatRes = early === pending ? null : early;
+          // Still running: counted at the most it can cost
+          totalCostInr += chatRes ? chatRes.costInr : UNFINISHED_DESIGN_INR;
+          designMs = chatRes?.designMs ?? 0;
+          checkMs = chatRes?.checkMs ?? 0;
+          callsMade = chatRes?.calls ?? 1;
+
+          if (first && !told) {
+            // the simple design still stands when this fails
+            told = await tellFirst({ ...tellOpts, plan: first }, chatRes?.ok ? chatRes.reply.app : null).catch(() => null);
+          }
           if (plan) {
-            try {
-              told = await tellFirst(
-                { text: transcript, lang: detectedLang, today: istDayKey(), client: sarvamClient, plan },
-                chatRes.ok ? chatRes.reply.app : null,
-              );
-            } catch {
-              told = null; // the simple design still stands
-            }
             totalCostInr += planSpent.costInr + (told?.costInr ?? 0);
             callsMade += planSpent.calls + (told?.calls ?? 0);
           }
 
-          if (told?.newDoc && (!chatRes.ok || chatRes.reply.outcome !== "refuse")) {
+          if (told?.newDoc && (!chatRes?.ok || chatRes.reply.outcome !== "refuse")) {
             const doc = redactDoc(told.newDoc);
             const id = await storage.generateAppId();
             await storage.saveApp(id, doc);
             savedApp = true;
-            const first = isPartsApp(doc) ? doc.parts[0]!.spec : doc;
+            const lead = isPartsApp(doc) ? doc.parts[0]!.spec : doc;
             outcomeCode = "app";
-            resultShape = `${isPartsApp(doc) ? `parts${doc.parts.length}` : first.kind}/${doc.lang}/rows=${told.rows.length}`;
+            resultShape = `${isPartsApp(doc) ? `parts${doc.parts.length}` : lead.kind}/${doc.lang}/rows=${told.rows.length}`;
             const tell: TellReply = {
               ok: true,
               heard: transcript,
@@ -1393,7 +1403,7 @@ export function createServerApp(options: ServerOptions = {}): Hono {
             };
             emit({
               type: "reply",
-              reply: { outcome: "app", app: first, question: null, notice: null },
+              reply: { outcome: "app", app: lead, question: null, notice: null },
               id,
               url: `/a/${id}`,
               publicOrigin,
@@ -1403,8 +1413,8 @@ export function createServerApp(options: ServerOptions = {}): Hono {
             return;
           }
 
-          if (!chatRes.ok) {
-            outcomeCode = chatRes.error.code;
+          if (!chatRes?.ok) {
+            outcomeCode = chatRes?.error.code ?? "MODEL_FAILED";
             emit({ type: "error", code: "MODEL_FAILED" });
             return;
           }
