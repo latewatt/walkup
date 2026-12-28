@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
@@ -5,20 +6,40 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  rmSync,
   writeFileSync,
 } from "node:fs";
-import { createRequire } from "node:module";
+import type { AddressInfo } from "node:net";
 import { basename, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { serve } from "@hono/node-server";
+import {
+  isPartsApp,
+  parseDoc,
+  partsOf,
+  partStoreId,
+  PEOPLE_PART,
+  type AppDoc,
+} from "../src/parts.js";
+import type { AppSpec } from "../src/spec.js";
+import type { TellReply } from "../src/tell-types.js";
+import { createServerApp } from "../server/index.js";
 import {
   BudgetExceededError,
   createSarvamClient,
   loadWalkupEnv,
   sanitizeSecret,
-  sttCostInr,
+  SarvamApiError,
   ttsCostInr,
+  type ChatInput,
+  type ChatResult,
   type SarvamClient,
+  type SpeakInput,
+  type SpeakResult,
+  type TranscribeInput,
+  type TranscribeResult,
 } from "../server/sarvam.js";
+import { FileStorage } from "../server/storage.js";
 import {
   analyzeWavPcm,
   ensureNoisyClip,
@@ -28,71 +49,55 @@ import {
   buildRoundSummary,
   checkLanguageAndScript,
   compareRecordsForReopen,
+  FIVE_SCORE_NAMES,
   normalizeLangCode,
   renderSummaryMarkdown,
   STEP_NAMES,
-  verifyScreenNumbersFromRecords,
+  verifyDocNumbersAcrossTabs,
   yesPhraseForLang,
   type ButtonTestIssue,
+  type CheckListCapture,
+  type CheckListRowCapture,
   type DisplayedHeroTotal,
+  type FiveScoreName,
+  type FiveScoreVerdict,
+  type JudgeFiveScoreResult,
   type JudgeResult,
   type JudgeSeverity,
   type JudgeStepResult,
   type JudgeVerdict,
   type OverflowIssue,
+  type PeopleCardCapture,
   type StepName,
   type StepRecord,
   type StoredRecord,
   type StoredSpec,
   type StrangerRunResult,
   type StrangerSpec,
+  type TabSnapshot,
 } from "./strangers-checks.js";
 
 // ==================== CONSTANTS ====================
 
-const SERVER_PORT = 3014;
-const SERVER_ORIGIN = `http://127.0.0.1:${SERVER_PORT}`;
 const VIEWPORT = {
   width: 360,
   height: 740,
   deviceScaleFactor: 2,
-  isMobile: true,
-  hasTouch: true,
+  mobile: true,
 };
 const DEFAULT_BUDGET_INR = 25.0;
-const MAX_CHAT_PER_MINUTE = 26; // Strictly below 30 chat calls/min total across server + harness
+const MAX_CHAT_PER_MINUTE = 50; // Total across server and judge combined
+const MAX_PARALLEL = 4;
+const SESSION_COOKIE_NAME = "walkup_harness_sid";
 
-// ==================== TYPES FOR PUPPETEER-CORE ====================
-// Loaded dynamically from global npm root without adding to package.json.
-
-interface PuppeteerModule {
-  launch(options: Record<string, unknown>): Promise<PuppeteerBrowser>;
-}
-
-interface PuppeteerBrowser {
-  createBrowserContext(): Promise<PuppeteerBrowserContext>;
-  close(): Promise<void>;
-}
-
-interface PuppeteerBrowserContext {
-  newPage(): Promise<PuppeteerPage>;
-  close(): Promise<void>;
-}
-
-interface PuppeteerPage {
-  setViewport(vp: typeof VIEWPORT): Promise<void>;
-  evaluateOnNewDocument(fn: string | ((...args: any[]) => any), ...args: any[]): Promise<void>;
-  evaluate<R>(fn: (...args: any[]) => R, ...args: any[]): Promise<R>;
-  goto(url: string, opts?: Record<string, unknown>): Promise<unknown>;
-  tap(selector: string): Promise<void>;
-  screenshot(opts: Record<string, unknown>): Promise<unknown>;
-  close(): Promise<void>;
-  url(): string;
-  setRequestInterception(value: boolean): Promise<void>;
-  on(event: string, listener: (...args: any[]) => void): void;
-  off?(event: string, listener: (...args: any[]) => void): void;
-  removeListener?(event: string, listener: (...args: any[]) => void): void;
-}
+const MAC_VOICES: Record<string, string[] | undefined> = {
+  "hi-IN": ["Lekha"],
+  "bn-IN": ["Piya"],
+  "ta-IN": ["Vani"],
+  "te-IN": ["Geeta"],
+  "kn-IN": ["Soumya"],
+  "en-IN": ["Rishi", "Tara", "Aman"],
+};
 
 // ==================== CLI PARSER ====================
 
@@ -149,11 +154,11 @@ function parseCliArgs(argv: string[], rootDir: string): CliArgs {
 
   if (!roundArg) {
     throw new Error(
-      "Usage: npx tsx scripts/strangers.ts --round <file> [--ids a,b] [--parallel 3] [--force]",
+      "Usage: npx tsx scripts/strangers.ts --round <file> [--ids a,b] [--parallel 4] [--budget 12] [--force]",
     );
   }
-  if (!Number.isInteger(parallel) || parallel < 1 || parallel > 6) {
-    throw new Error("--parallel must be an integer between 1 and 6");
+  if (!Number.isInteger(parallel) || parallel < 1 || parallel > MAX_PARALLEL) {
+    throw new Error(`--parallel must be an integer between 1 and ${MAX_PARALLEL}`);
   }
   if (!Number.isFinite(budgetInr) || budgetInr <= 0) {
     throw new Error("--budget must be a positive number");
@@ -164,35 +169,35 @@ function parseCliArgs(argv: string[], rootDir: string): CliArgs {
   return { roundPath, roundName, ids, parallel, force, budgetInr };
 }
 
-// ==================== GLOBAL PUPPETEER & CHROME LOADER ====================
+// ==================== HELPERS & ERRORS ====================
 
-function loadGlobalPuppeteer(): PuppeteerModule {
-  let globalRoot = "/opt/homebrew/lib/node_modules";
-  try {
-    const out = execFileSync("npm", ["root", "-g"], {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-    }).trim();
-    if (out) globalRoot = out;
-  } catch {
-    // Use fallback path
+function sleep(ms: number): Promise<void> {
+  return new Promise((r) => setTimeout(r, ms));
+}
+
+function localTodayKey(now = new Date()): string {
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, "0");
+  const d = String(now.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+class BrokenRunError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "BrokenRunError";
   }
-  const req = createRequire(import.meta.url);
-  const modPath = join(globalRoot, "puppeteer-core");
-  if (!existsSync(modPath)) {
-    throw new Error(`puppeteer-core not found in global npm root: ${globalRoot}`);
-  }
-  const mod = req(modPath) as PuppeteerModule & { default?: PuppeteerModule };
-  return mod.default ?? mod;
 }
 
 function findChromeExecutable(): string {
   const candidates = [
     process.env.CHROME_PATH,
+    process.env.CHROME_BIN,
     "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
     "/Applications/Chromium.app/Contents/MacOS/Chromium",
     "/usr/bin/google-chrome",
     "/usr/bin/chromium-browser",
+    "/usr/bin/chromium",
   ].filter((p): p is string => Boolean(p));
 
   for (const c of candidates) {
@@ -201,19 +206,47 @@ function findChromeExecutable(): string {
   throw new Error("Could not find installed Google Chrome executable");
 }
 
-// ==================== RATE LIMITER (< 30 CHAT/MIN) ====================
+// ==================== PER-STRANGER SESSION TRACKER ====================
 
-const MAC_VOICES: Record<string, string[] | undefined> = {
-  "hi-IN": ["Lekha"],
-  "bn-IN": ["Piya"],
-  "ta-IN": ["Vani"],
-  "te-IN": ["Geeta"],
-  "kn-IN": ["Soumya"],
-  "en-IN": ["Rishi", "Tara", "Aman"],
-};
+type TrackerPhase = StepName | "judge" | "followup" | "setup";
+
+interface StrangerSessionTracker {
+  id: string;
+  currentPhase: TrackerPhase;
+  stepCostInr: Record<string, number>;
+  stepWaitMs: Record<string, number>;
+  ttsInr: number;
+  sttActualInr: number;
+  serverChatAndTtsInr: number;
+  serverLoggedInr: number;
+  judgeInr: number;
+  rateLimitHit: boolean;
+  rateLimitDetail: string | null;
+}
+
+function createSessionTracker(id: string): StrangerSessionTracker {
+  return {
+    id,
+    currentPhase: "setup",
+    stepCostInr: {},
+    stepWaitMs: {},
+    ttsInr: 0,
+    sttActualInr: 0,
+    serverChatAndTtsInr: 0,
+    serverLoggedInr: 0,
+    judgeInr: 0,
+    rateLimitHit: false,
+    rateLimitDetail: null,
+  };
+}
+
+const sessionAls = new AsyncLocalStorage<StrangerSessionTracker>();
+
+// ==================== RATE LIMITER (<= 50 CHAT/MIN TOTAL) ====================
 
 class SlidingChatLimiter {
   private readonly timestamps: number[] = [];
+  private queue: Promise<void> = Promise.resolve();
 
   constructor(private readonly maxPerMinute: number) {}
 
@@ -223,29 +256,56 @@ class SlidingChatLimiter {
     }
   }
 
-  /** Record external chat calls (e.g., observed from server logs) */
-  recordExternal(count: number): void {
-    const now = Date.now();
-    this.prune(now);
-    for (let i = 0; i < count; i += 1) {
-      this.timestamps.push(now);
-    }
+  /**
+   * Acquires 1 slot in the rolling 60-second window.
+   * Serialized via an internal promise chain so concurrent workers can never
+   * over-commit the 50/min ceiling. Returns exact ms spent waiting.
+   */
+  acquire(slots = 1): Promise<number> {
+    const needed = Math.max(1, Math.min(slots, this.maxPerMinute));
+    const run = async (): Promise<number> => {
+      const waitT0 = performance.now();
+      while (true) {
+        const now = Date.now();
+        this.prune(now);
+        if (this.timestamps.length + needed <= this.maxPerMinute) {
+          for (let i = 0; i < needed; i += 1) {
+            this.timestamps.push(now);
+          }
+          const waitedMs = performance.now() - waitT0;
+          const tracker = sessionAls.getStore();
+          if (tracker && waitedMs > 1) {
+            tracker.stepWaitMs[tracker.currentPhase] =
+              (tracker.stepWaitMs[tracker.currentPhase] ?? 0) + waitedMs;
+          }
+          return waitedMs;
+        }
+        const oldest = this.timestamps[0] ?? now;
+        const sleepMs = Math.max(150, Math.min(1500, 60_150 - (now - oldest)));
+        await sleep(sleepMs);
+      }
+    };
+
+    const resultPromise = this.queue.then(run, run);
+    this.queue = resultPromise.then(
+      () => undefined,
+      () => undefined,
+    );
+    return resultPromise;
   }
 
-  async acquire(slots = 1): Promise<void> {
-    const needed = Math.max(1, slots);
+  /** Waits until at least `minFree` slots are free without consuming them. */
+  async waitForHeadroom(minFree = 1): Promise<number> {
+    const waitT0 = performance.now();
     while (true) {
       const now = Date.now();
       this.prune(now);
-      if (this.timestamps.length + needed <= this.maxPerMinute) {
-        for (let i = 0; i < needed; i += 1) {
-          this.timestamps.push(now);
-        }
-        return;
+      if (this.maxPerMinute - this.timestamps.length >= minFree) {
+        return performance.now() - waitT0;
       }
       const oldest = this.timestamps[0] ?? now;
-      const waitMs = Math.max(250, Math.min(2000, 60_200 - (now - oldest)));
-      await sleep(waitMs);
+      const sleepMs = Math.max(150, Math.min(1500, 60_150 - (now - oldest)));
+      await sleep(sleepMs);
     }
   }
 }
@@ -324,9 +384,13 @@ class BudgetTracker {
     this.save();
   }
 
-  addServerLog(loggedCostInr: number, chatAndTtsCostInr: number): void {
+  addServerChatOrSay(costInr: number): void {
+    this.ledger.serverChatAndTtsInr += costInr;
+    this.save();
+  }
+
+  addServerLogged(loggedCostInr: number): void {
     this.ledger.serverLoggedTotalInr += loggedCostInr;
-    this.ledger.serverChatAndTtsInr += chatAndTtsCostInr;
     this.save();
   }
 
@@ -340,152 +404,721 @@ class BudgetTracker {
   }
 }
 
-// ==================== MANAGED SERVER ON PORT 3014 ====================
-
-interface ManagedServer {
-  child: ChildProcess;
-  stop(): Promise<void>;
-  getStats(): { loggedInr: number; chatAndTtsInr: number; chatCalls: number };
-}
-
-async function isPortListening(port: number): Promise<boolean> {
-  try {
-    const res = await fetch(`http://127.0.0.1:${port}/api/origin`, {
-      signal: AbortSignal.timeout(800),
-    });
-    return res.status > 0;
-  } catch {
-    return false;
-  }
-}
-
-async function startManagedServer(opts: {
-  rootDir: string;
-  dataDir: string;
+/**
+ * Wraps the base SarvamClient so EVERY server and judge call shares the same
+ * 50 chat/min rate limiter, budget cap, and exact per-stranger cost/wait ledger.
+ */
+function createSharedSarvamClient(opts: {
+  baseClient: SarvamClient;
   chatLimiter: SlidingChatLimiter;
   budget: BudgetTracker;
-  secretKey: string;
-}): Promise<ManagedServer> {
-  if (await isPortListening(SERVER_PORT)) {
-    throw new Error(
-      `Port ${SERVER_PORT} is already in use by another process. Refusing to touch a process we did not start.`,
-    );
+  role: "server" | "harness";
+}): SarvamClient {
+  const { baseClient, chatLimiter, budget, role } = opts;
+
+  return {
+    async transcribe(input: TranscribeInput): Promise<TranscribeResult> {
+      if (budget.isExhausted(0.02)) {
+        throw new BudgetExceededError(budget.totalActualInr, budget.limitInr);
+      }
+      try {
+        const res = await baseClient.transcribe(input);
+        budget.addSttActual(res.costInr);
+        const tracker = sessionAls.getStore();
+        if (tracker) {
+          tracker.sttActualInr += res.costInr;
+          tracker.stepCostInr[tracker.currentPhase] =
+            (tracker.stepCostInr[tracker.currentPhase] ?? 0) + res.costInr;
+        }
+        return res;
+      } catch (err) {
+        if (err instanceof SarvamApiError && err.status === 429) {
+          const tracker = sessionAls.getStore();
+          if (tracker) {
+            tracker.rateLimitHit = true;
+            tracker.rateLimitDetail = err.message;
+          }
+        }
+        throw err;
+      }
+    },
+
+    async chat(input: ChatInput): Promise<ChatResult> {
+      if (budget.isExhausted(0.02)) {
+        throw new BudgetExceededError(budget.totalActualInr, budget.limitInr);
+      }
+      await chatLimiter.acquire(1);
+      try {
+        const res = await baseClient.chat(input);
+        const tracker = sessionAls.getStore();
+        if (role === "server") {
+          budget.addServerChatOrSay(res.costInr);
+          if (tracker) {
+            tracker.serverChatAndTtsInr += res.costInr;
+            tracker.stepCostInr[tracker.currentPhase] =
+              (tracker.stepCostInr[tracker.currentPhase] ?? 0) + res.costInr;
+          }
+        } else {
+          budget.addJudge(res.costInr);
+          if (tracker) {
+            tracker.judgeInr += res.costInr;
+            tracker.stepCostInr[tracker.currentPhase] =
+              (tracker.stepCostInr[tracker.currentPhase] ?? 0) + res.costInr;
+          }
+        }
+        return res;
+      } catch (err) {
+        if (err instanceof SarvamApiError && err.status === 429) {
+          const tracker = sessionAls.getStore();
+          if (tracker) {
+            tracker.rateLimitHit = true;
+            tracker.rateLimitDetail = err.message;
+          }
+        }
+        throw err;
+      }
+    },
+
+    async speak(input: SpeakInput): Promise<SpeakResult> {
+      if (budget.isExhausted(0.02)) {
+        throw new BudgetExceededError(budget.totalActualInr, budget.limitInr);
+      }
+      try {
+        const res = await baseClient.speak(input);
+        const tracker = sessionAls.getStore();
+        if (role === "server") {
+          budget.addServerChatOrSay(res.costInr);
+          if (tracker) {
+            tracker.serverChatAndTtsInr += res.costInr;
+            tracker.stepCostInr[tracker.currentPhase] =
+              (tracker.stepCostInr[tracker.currentPhase] ?? 0) + res.costInr;
+          }
+        } else {
+          budget.addTts(res.costInr);
+        }
+        return res;
+      } catch (err) {
+        if (err instanceof SarvamApiError && err.status === 429) {
+          const tracker = sessionAls.getStore();
+          if (tracker) {
+            tracker.rateLimitHit = true;
+            tracker.rateLimitDetail = err.message;
+          }
+        }
+        throw err;
+      }
+    },
+  };
+}
+
+// ==================== IN-PROCESS WALKUP SERVER ====================
+
+interface InProcessServer {
+  origin: string;
+  registerTracker(tracker: StrangerSessionTracker): void;
+  unregisterTracker(id: string): void;
+  stop(): Promise<void>;
+}
+
+function readCookieValue(cookieHeader: string | null, name: string): string | null {
+  if (!cookieHeader) return null;
+  for (const part of cookieHeader.split(";")) {
+    const eq = part.indexOf("=");
+    if (eq === -1) continue;
+    const k = part.slice(0, eq).trim();
+    if (k === name) return decodeURIComponent(part.slice(eq + 1).trim());
+  }
+  return null;
+}
+
+async function startInProcessServer(opts: {
+  rootDir: string;
+  dataDir: string;
+  serverClient: SarvamClient;
+  budget: BudgetTracker;
+}): Promise<InProcessServer> {
+  const distDir = resolve(opts.rootDir, "dist");
+  if (!existsSync(join(distDir, "index.html"))) {
+    throw new Error("dist/index.html missing. Run `npm run build` first.");
   }
 
   mkdirSync(opts.dataDir, { recursive: true });
-  const tsxBin = resolve(opts.rootDir, "node_modules", ".bin", "tsx");
+  const trackers = new Map<string, StrangerSessionTracker>();
 
-  const child = spawn(tsxBin, ["server/index.ts"], {
-    cwd: opts.rootDir,
-    env: {
-      ...process.env,
-      PORT: String(SERVER_PORT),
-      HOST: "127.0.0.1",
-      DATA_DIR: opts.dataDir,
-      CAP_VISITOR_DAILY_INR: "100",
-      CAP_GLOBAL_DAILY_INR: "100",
-      RATE_LIMIT_PER_MIN: "180",
-      MAX_APPS_PER_VISITOR_PER_DAY: "300",
+  const honoApp = createServerApp({
+    storage: new FileStorage(opts.dataDir),
+    distDir,
+    sarvamClient: opts.serverClient,
+    limitsConfig: {
+      visitorDailyInr: 100,
+      globalDailyInr: 100,
+      rateLimitPerMin: 240,
+      maxAppsPerVisitorPerDay: 300,
     },
-    stdio: ["ignore", "pipe", "pipe"],
+    logger: (_line, entry) => {
+      if (entry.costInr > 0) {
+        opts.budget.addServerLogged(entry.costInr);
+        const tracker = sessionAls.getStore();
+        if (tracker) tracker.serverLoggedInr += entry.costInr;
+      }
+      if (entry.outcome === "RATE_LIMIT") {
+        const tracker = sessionAls.getStore();
+        if (tracker) {
+          tracker.rateLimitHit = true;
+          tracker.rateLimitDetail = `Server RATE_LIMIT on ${entry.path}`;
+        }
+      }
+    },
   });
 
-  let loggedInr = 0;
-  let chatAndTtsInr = 0;
-  let chatCalls = 0;
-  let stderrBuf = "";
-  let stdoutLineBuf = "";
+  const server = serve({
+    fetch: (req, env) => {
+      const sid = readCookieValue(req.headers.get("cookie"), SESSION_COOKIE_NAME);
+      const tracker = sid ? trackers.get(sid) : undefined;
+      if (tracker) {
+        return sessionAls.run(tracker, () => honoApp.fetch(req, env));
+      }
+      return honoApp.fetch(req, env);
+    },
+    hostname: "127.0.0.1",
+    port: 0,
+  });
 
-  const STT_30S_CONSERVATIVE = sttCostInr(30); // 0.245 INR
+  await new Promise<void>((resolveReady) => {
+    if (server.listening) resolveReady();
+    else server.once("listening", () => resolveReady());
+  });
 
-  const handleLogLine = (line: string) => {
-    const pathMatch = /path=(\S+)/.exec(line);
-    const costMatch = /cost=([0-9.]+)/.exec(line);
-    const callsMatch = /calls=(\d+)/.exec(line);
-    if (!pathMatch || !costMatch) return;
+  const addr = server.address() as AddressInfo;
+  const origin = `http://127.0.0.1:${addr.port}`;
 
-    const reqPath = pathMatch[1]!;
-    const cost = Number(costMatch[1]!);
-    if (!Number.isFinite(cost)) return;
-
-    let extraChatAndTts = 0;
-    let observedChatCalls = 0;
-
-    if (reqPath === "/api/make") {
-      // Server logs stt(30s) + chatCost for audio make
-      extraChatAndTts =
-        cost >= STT_30S_CONSERVATIVE ? cost - STT_30S_CONSERVATIVE : cost;
-      observedChatCalls = callsMatch ? Number(callsMatch[1]!) : 1;
-    } else if (reqPath === "/api/use") {
-      extraChatAndTts =
-        cost >= STT_30S_CONSERVATIVE ? cost - STT_30S_CONSERVATIVE : 0;
-      observedChatCalls = cost > 0 ? 1 : 0;
-    } else if (reqPath === "/api/change") {
-      extraChatAndTts = cost;
-      observedChatCalls = callsMatch ? Number(callsMatch[1]!) : 1;
-    } else if (reqPath === "/api/say") {
-      extraChatAndTts = cost;
-    }
-
-    loggedInr += cost;
-    chatAndTtsInr += extraChatAndTts;
-    chatCalls += observedChatCalls;
-    opts.budget.addServerLog(cost, extraChatAndTts);
-
-    // Note: we already reserve estimated slots before triggering voice calls,
-    // so only record overflow if the server made extra retry calls.
-    if (observedChatCalls > 2) {
-      opts.chatLimiter.recordExternal(observedChatCalls - 2);
-    }
+  return {
+    origin,
+    registerTracker: (t) => trackers.set(t.id, t),
+    unregisterTracker: (id) => trackers.delete(id),
+    stop: async () => {
+      await new Promise<void>((resolveClose) => {
+        server.close(() => resolveClose());
+      });
+    },
   };
-
-  child.stdout?.on("data", (chunk: Buffer) => {
-    stdoutLineBuf += chunk.toString("utf8");
-    const lines = stdoutLineBuf.split(/\r?\n/);
-    stdoutLineBuf = lines.pop() ?? "";
-    for (const line of lines) {
-      handleLogLine(line);
-    }
-  });
-
-  child.stderr?.on("data", (chunk: Buffer) => {
-    stderrBuf += sanitizeSecret(chunk.toString("utf8"), opts.secretKey);
-    if (stderrBuf.length > 4000) stderrBuf = stderrBuf.slice(-4000);
-  });
-
-  // Wait up to 15s for server to listen
-  const deadline = Date.now() + 15_000;
-  while (Date.now() < deadline) {
-    if (child.exitCode !== null) {
-      throw new Error(
-        `Server exited prematurely with code ${child.exitCode}: ${stderrBuf}`,
-      );
-    }
-    if (await isPortListening(SERVER_PORT)) {
-      return {
-        child,
-        getStats: () => ({ loggedInr, chatAndTtsInr, chatCalls }),
-        async stop() {
-          if (child.exitCode !== null) return;
-          child.kill("SIGTERM");
-          const stopDeadline = Date.now() + 3000;
-          while (child.exitCode === null && Date.now() < stopDeadline) {
-            await sleep(100);
-          }
-          if (child.exitCode === null) {
-            child.kill("SIGKILL");
-          }
-        },
-      };
-    }
-    await sleep(150);
-  }
-
-  child.kill("SIGKILL");
-  throw new Error(`Timed out waiting for Walkup server on port ${SERVER_PORT}`);
 }
 
-// ==================== AUDIO GENERATION (REUSES eval2 --spoken) ====================
+// ==================== BUILT-IN CHROME CDP DRIVER ====================
+// Zero external dependencies; uses Node's built-in WebSocket and Chrome DevTools Protocol.
+
+class CdpConnection {
+  private ws: WebSocket;
+  private nextId = 1;
+  private closed = false;
+  private readonly pending = new Map<
+    number,
+    { resolve: (v: Record<string, unknown>) => void; reject: (e: Error) => void }
+  >();
+  private readonly listeners = new Map<
+    string,
+    Array<(params: Record<string, unknown>) => void>
+  >();
+
+  private constructor(ws: WebSocket) {
+    this.ws = ws;
+    ws.addEventListener("message", (ev) => {
+      const raw = typeof ev.data === "string" ? ev.data : String(ev.data);
+      let msg: {
+        id?: number;
+        method?: string;
+        params?: Record<string, unknown>;
+        result?: Record<string, unknown>;
+        error?: { message?: string };
+      };
+      try {
+        msg = JSON.parse(raw);
+      } catch {
+        return;
+      }
+      if (typeof msg.id === "number") {
+        const entry = this.pending.get(msg.id);
+        if (entry) {
+          this.pending.delete(msg.id);
+          if (msg.error) {
+            entry.reject(new Error(msg.error.message ?? "CDP command error"));
+          } else {
+            entry.resolve(msg.result ?? {});
+          }
+        }
+      } else if (msg.method) {
+        const list = this.listeners.get(msg.method);
+        if (list) {
+          for (const fn of list) {
+            try {
+              fn(msg.params ?? {});
+            } catch {
+              // Ignore listener errors
+            }
+          }
+        }
+      }
+    });
+    ws.addEventListener("close", () => {
+      this.closed = true;
+      for (const entry of this.pending.values()) {
+        entry.reject(new Error("CDP WebSocket closed"));
+      }
+      this.pending.clear();
+    });
+  }
+
+  static async connect(wsUrl: string): Promise<CdpConnection> {
+    const ws = new WebSocket(wsUrl);
+    await new Promise<void>((resolveReady, rejectReady) => {
+      ws.addEventListener("open", () => resolveReady(), { once: true });
+      ws.addEventListener(
+        "error",
+        () => rejectReady(new Error(`CDP WebSocket failed: ${wsUrl}`)),
+        { once: true },
+      );
+    });
+    return new CdpConnection(ws);
+  }
+
+  on(method: string, fn: (params: Record<string, unknown>) => void): void {
+    let list = this.listeners.get(method);
+    if (!list) {
+      list = [];
+      this.listeners.set(method, list);
+    }
+    list.push(fn);
+  }
+
+  send(
+    method: string,
+    params: Record<string, unknown> = {},
+  ): Promise<Record<string, unknown>> {
+    if (this.closed) {
+      return Promise.reject(new Error(`CDP closed before ${method}`));
+    }
+    const id = this.nextId++;
+    return new Promise((resolveCmd, rejectCmd) => {
+      this.pending.set(id, { resolve: resolveCmd, reject: rejectCmd });
+      try {
+        this.ws.send(JSON.stringify({ id, method, params }));
+      } catch (err) {
+        this.pending.delete(id);
+        rejectCmd(err instanceof Error ? err : new Error(String(err)));
+      }
+    });
+  }
+
+  close(): void {
+    this.closed = true;
+    try {
+      this.ws.close();
+    } catch {
+      // Ignore
+    }
+  }
+}
+
+interface CdpApiResponseEvent {
+  url: string;
+  status: number;
+  body: string;
+}
+
+class CdpPage {
+  private readonly targetId: string;
+  private readonly browserCdp: CdpConnection;
+  private readonly cdp: CdpConnection;
+  private readonly inflightRequests = new Set<string>();
+  private readonly apiRequests = new Map<string, { url: string; status: number }>();
+  private readonly pageErrorListeners: Array<(msg: string) => void> = [];
+  private readonly apiResponseListeners: Array<(ev: CdpApiResponseEvent) => void> = [];
+  private loadFired = false;
+  private lastNetActivity = Date.now();
+  private closed = false;
+
+  constructor(targetId: string, browserCdp: CdpConnection, cdp: CdpConnection) {
+    this.targetId = targetId;
+    this.browserCdp = browserCdp;
+    this.cdp = cdp;
+
+    cdp.on("Page.loadEventFired", () => {
+      this.loadFired = true;
+    });
+    cdp.on("Runtime.exceptionThrown", (params) => {
+      const details = params.exceptionDetails as
+        | { text?: string; exception?: { description?: string } }
+        | undefined;
+      const msg =
+        details?.exception?.description ?? details?.text ?? JSON.stringify(params);
+      for (const fn of this.pageErrorListeners) fn(`pageerror: ${msg}`);
+    });
+    cdp.on("Runtime.consoleAPICalled", (params) => {
+      if (params.type !== "error") return;
+      const args = Array.isArray(params.args) ? params.args : [];
+      const text = args
+        .map((a: any) => a?.value ?? a?.description ?? "")
+        .join(" ")
+        .trim();
+      if (!text || text.includes("ERR_ABORTED") || text.includes("AbortError")) return;
+      for (const fn of this.pageErrorListeners) fn(`console.error: ${text}`);
+    });
+    cdp.on("Network.requestWillBeSent", (params) => {
+      const id = String(params.requestId ?? "");
+      const url = String((params.request as { url?: string } | undefined)?.url ?? "");
+      if (id) {
+        this.inflightRequests.add(id);
+        this.lastNetActivity = Date.now();
+        if (url.includes("/api/")) {
+          this.apiRequests.set(id, { url, status: 0 });
+        }
+      }
+    });
+    cdp.on("Network.responseReceived", (params) => {
+      const id = String(params.requestId ?? "");
+      const resp = params.response as { url?: string; status?: number } | undefined;
+      const url = String(resp?.url ?? "");
+      const status = Number(resp?.status ?? 0);
+      this.lastNetActivity = Date.now();
+      if (id && url.includes("/api/")) {
+        this.apiRequests.set(id, { url, status });
+      }
+    });
+    cdp.on("Network.loadingFinished", (params) => {
+      const id = String(params.requestId ?? "");
+      this.inflightRequests.delete(id);
+      this.lastNetActivity = Date.now();
+      const apiMeta = this.apiRequests.get(id);
+      if (apiMeta) {
+        this.apiRequests.delete(id);
+        void this.cdp
+          .send("Network.getResponseBody", { requestId: id })
+          .then((res) => {
+            const raw = String(res.body ?? "");
+            const body = res.base64Encoded
+              ? Buffer.from(raw, "base64").toString("utf8")
+              : raw;
+            for (const fn of this.apiResponseListeners) {
+              fn({ url: apiMeta.url, status: apiMeta.status, body });
+            }
+          })
+          .catch(() => {
+            for (const fn of this.apiResponseListeners) {
+              fn({ url: apiMeta.url, status: apiMeta.status, body: "" });
+            }
+          });
+      }
+    });
+    cdp.on("Network.loadingFailed", (params) => {
+      const id = String(params.requestId ?? "");
+      this.inflightRequests.delete(id);
+      this.lastNetActivity = Date.now();
+      const apiMeta = this.apiRequests.get(id);
+      this.apiRequests.delete(id);
+      const errText = String(params.errorText ?? "");
+      if (errText.includes("ERR_ABORTED") || params.canceled) return;
+      if (apiMeta) {
+        for (const fn of this.pageErrorListeners) {
+          fn(`requestfailed ${apiMeta.url}: ${errText}`);
+        }
+      }
+    });
+  }
+
+  get activeApiRequestCount(): number {
+    return this.apiRequests.size;
+  }
+
+  onPageError(fn: (msg: string) => void): void {
+    this.pageErrorListeners.push(fn);
+  }
+
+  onApiResponse(fn: (ev: CdpApiResponseEvent) => void): void {
+    this.apiResponseListeners.push(fn);
+  }
+
+  async init(opts: { origin: string; sessionId?: string }): Promise<void> {
+    await this.cdp.send("Page.enable");
+    await this.cdp.send("Runtime.enable");
+    await this.cdp.send("Network.enable");
+    await this.cdp.send("Emulation.setDeviceMetricsOverride", {
+      width: VIEWPORT.width,
+      height: VIEWPORT.height,
+      deviceScaleFactor: VIEWPORT.deviceScaleFactor,
+      mobile: VIEWPORT.mobile,
+    });
+    await this.cdp.send("Emulation.setTouchEmulationEnabled", {
+      enabled: true,
+      maxTouchPoints: 5,
+    });
+    if (opts.sessionId) {
+      await this.cdp.send("Network.setCookie", {
+        name: SESSION_COOKIE_NAME,
+        value: encodeURIComponent(opts.sessionId),
+        url: opts.origin,
+      });
+    }
+  }
+
+  async evaluateOnNewDocument(source: string): Promise<void> {
+    await this.cdp.send("Page.addScriptToEvaluateOnNewDocument", { source });
+  }
+
+  async evaluate<R>(fn: string | ((...args: any[]) => R), ...args: unknown[]): Promise<R> {
+    const expression =
+      typeof fn === "string"
+        ? fn
+        : `(${fn.toString()})(${args.map((a) => JSON.stringify(a)).join(",")})`;
+    const res = await this.cdp.send("Runtime.evaluate", {
+      expression,
+      awaitPromise: true,
+      returnByValue: true,
+    });
+    const ex = res.exceptionDetails as
+      | { text?: string; exception?: { description?: string } }
+      | undefined;
+    if (ex) {
+      throw new Error(
+        `Page eval error: ${ex.exception?.description ?? ex.text ?? JSON.stringify(ex)}`,
+      );
+    }
+    return (res.result as { value?: R } | undefined)?.value as R;
+  }
+
+  async goto(url: string, waitNetworkIdle = true): Promise<void> {
+    this.loadFired = false;
+    this.lastNetActivity = Date.now();
+    await this.cdp.send("Page.navigate", { url });
+    const deadline = Date.now() + 15_000;
+    while (Date.now() < deadline && !this.loadFired) {
+      await sleep(50);
+    }
+    if (waitNetworkIdle) {
+      const idleDeadline = Date.now() + 6_000;
+      while (Date.now() < idleDeadline) {
+        if (
+          this.inflightRequests.size === 0 &&
+          Date.now() - this.lastNetActivity >= 300
+        ) {
+          break;
+        }
+        await sleep(60);
+      }
+    }
+  }
+
+  async tapPoint(x: number, y: number): Promise<void> {
+    await this.cdp.send("Input.dispatchMouseEvent", {
+      type: "mouseMoved",
+      x,
+      y,
+    });
+    await this.cdp.send("Input.dispatchMouseEvent", {
+      type: "mousePressed",
+      x,
+      y,
+      button: "left",
+      clickCount: 1,
+    });
+    await sleep(40);
+    await this.cdp.send("Input.dispatchMouseEvent", {
+      type: "mouseReleased",
+      x,
+      y,
+      button: "left",
+      clickCount: 1,
+    });
+  }
+
+  async tap(selector: string): Promise<void> {
+    const rect = await this.evaluate((sel: string) => {
+      const el = document.querySelector(sel) as HTMLElement | null;
+      if (!el) return null;
+      el.scrollIntoView({ block: "center", inline: "center" });
+      const r = el.getBoundingClientRect();
+      if (r.width < 1 || r.height < 1) return null;
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    }, selector);
+    if (!rect) {
+      throw new Error(`Element not found or invisible: ${selector}`);
+    }
+    await this.tapPoint(rect.x, rect.y);
+  }
+
+  async screenshot(outPath: string, fullPage = true): Promise<void> {
+    const res = await this.cdp.send("Page.captureScreenshot", {
+      format: "png",
+      fromSurface: true,
+      captureBeyondViewport: fullPage,
+    });
+    const b64 = String(res.data ?? "");
+    writeFileSync(outPath, Buffer.from(b64, "base64"));
+  }
+
+  async blockPaidApis(): Promise<void> {
+    await this.cdp.send("Fetch.enable", {
+      patterns: [
+        { urlPattern: "*/api/make*" },
+        { urlPattern: "*/api/use*" },
+        { urlPattern: "*/api/tell*" },
+        { urlPattern: "*/api/hear*" },
+        { urlPattern: "*/api/change*" },
+        { urlPattern: "*/api/say*" },
+        { urlPattern: "*/api/read*" },
+      ],
+    });
+    this.cdp.on("Fetch.requestPaused", (params) => {
+      const requestId = String(params.requestId ?? "");
+      if (!requestId) return;
+      void this.cdp
+        .send("Fetch.fulfillRequest", {
+          requestId,
+          responseCode: 200,
+          responseHeaders: [
+            { name: "Content-Type", value: "application/json" },
+          ],
+          body: Buffer.from("{}").toString("base64"),
+        })
+        .catch(() => {});
+    });
+  }
+
+  async close(): Promise<void> {
+    if (this.closed) return;
+    this.closed = true;
+    this.cdp.close();
+    await this.browserCdp
+      .send("Target.closeTarget", { targetId: this.targetId })
+      .catch(() => {});
+  }
+}
+
+class CdpBrowserContext {
+  constructor(
+    private readonly port: number,
+    private readonly browserCdp: CdpConnection,
+    private readonly browserContextId: string,
+  ) {}
+
+  async newPage(opts: { origin: string; sessionId?: string }): Promise<CdpPage> {
+    const created = await this.browserCdp.send("Target.createTarget", {
+      url: "about:blank",
+      browserContextId: this.browserContextId,
+    });
+    const targetId = String(created.targetId ?? "");
+    if (!targetId) throw new Error("Target.createTarget returned no targetId");
+    const pageWsUrl = `ws://127.0.0.1:${this.port}/devtools/page/${targetId}`;
+    const pageCdp = await CdpConnection.connect(pageWsUrl);
+    const page = new CdpPage(targetId, this.browserCdp, pageCdp);
+    await page.init(opts);
+    return page;
+  }
+
+  async close(): Promise<void> {
+    await this.browserCdp
+      .send("Target.disposeBrowserContext", {
+        browserContextId: this.browserContextId,
+      })
+      .catch(() => {});
+  }
+}
+
+class CdpBrowser {
+  private constructor(
+    private readonly chrome: ChildProcess,
+    private readonly profileDir: string,
+    private readonly port: number,
+    private readonly browserCdp: CdpConnection,
+  ) {}
+
+  static async launch(chromeBin: string, profileDir: string): Promise<CdpBrowser> {
+    rmSync(profileDir, { recursive: true, force: true });
+    mkdirSync(profileDir, { recursive: true });
+
+    const chrome = spawn(
+      chromeBin,
+      [
+        "--headless=new",
+        "--remote-debugging-port=0",
+        `--user-data-dir=${profileDir}`,
+        "--no-first-run",
+        "--no-default-browser-check",
+        "--disable-gpu",
+        "--disable-dev-shm-usage",
+        "--disable-audio-output",
+        "--autoplay-policy=no-user-gesture-required",
+        "--use-fake-ui-for-media-stream",
+        `--window-size=${VIEWPORT.width},${VIEWPORT.height}`,
+        "about:blank",
+      ],
+      { stdio: "ignore" },
+    );
+
+    const portFile = join(profileDir, "DevToolsActivePort");
+    const deadline = Date.now() + 15_000;
+    let port = 0;
+    let browserWsUrl = "";
+
+    while (Date.now() < deadline) {
+      if (chrome.exitCode !== null) {
+        throw new Error(`Chrome exited prematurely with code ${chrome.exitCode}`);
+      }
+      if (existsSync(portFile)) {
+        const lines = readFileSync(portFile, "utf8").trim().split(/\r?\n/);
+        const p = Number(lines[0]);
+        const wsPath = lines[1]?.trim();
+        if (Number.isFinite(p) && p > 0 && wsPath) {
+          port = p;
+          browserWsUrl = `ws://127.0.0.1:${p}${wsPath}`;
+          break;
+        }
+      }
+      await sleep(100);
+    }
+
+    if (!browserWsUrl) {
+      chrome.kill("SIGKILL");
+      throw new Error("Timed out waiting for Chrome DevToolsActivePort");
+    }
+
+    const browserCdp = await CdpConnection.connect(browserWsUrl);
+    return new CdpBrowser(chrome, profileDir, port, browserCdp);
+  }
+
+  async createBrowserContext(): Promise<CdpBrowserContext> {
+    const res = await this.browserCdp.send("Target.createBrowserContext", {
+      disposeOnDetach: false,
+    });
+    const ctxId = String(res.browserContextId ?? "");
+    if (!ctxId) throw new Error("Target.createBrowserContext returned no id");
+    return new CdpBrowserContext(this.port, this.browserCdp, ctxId);
+  }
+
+  async close(): Promise<void> {
+    this.browserCdp.close();
+    if (this.chrome.exitCode === null) {
+      try {
+        this.chrome.kill("SIGTERM");
+      } catch {
+        // Ignore
+      }
+      const deadline = Date.now() + 2500;
+      while (this.chrome.exitCode === null && Date.now() < deadline) {
+        await sleep(100);
+      }
+      if (this.chrome.exitCode === null) {
+        try {
+          this.chrome.kill("SIGKILL");
+        } catch {
+          // Ignore
+        }
+      }
+    }
+    rmSync(this.profileDir, { recursive: true, force: true });
+  }
+}
+
+// ==================== AUDIO GENERATION ====================
 
 class AudioBank {
   private readonly babblePool: string[] = [];
@@ -549,17 +1182,24 @@ class AudioBank {
       } else {
         const p = (async () => {
           if (!existsSync(cleanPath)) {
-            const macVoice = process.platform === "darwin" ? MAC_VOICES[normLang] : undefined;
+            const macVoice =
+              process.platform === "darwin" ? MAC_VOICES[normLang] : undefined;
             if (macVoice) {
-              // The Mac's own voices cost nothing, so more strangers fit in the budget
-              execFileSync("say", [
-                "-v", macVoice[opts.idx % macVoice.length]!,
-                "-r", String(165 + (opts.idx % 3) * 15),
-                "-o", cleanPath,
-                "--data-format=LEI16@16000",
-                opts.text,
-              ]);
-              this.babblePool.push(cleanPath);
+              try {
+                execFileSync("say", [
+                  "-v",
+                  macVoice[opts.idx % macVoice.length]!,
+                  "-r",
+                  String(165 + (opts.idx % 3) * 15),
+                  "-o",
+                  cleanPath,
+                  "--data-format=LEI16@16000",
+                  opts.text,
+                ]);
+                this.babblePool.push(cleanPath);
+              } catch {
+                // Fall back to Sarvam Bulbul TTS if macOS voice is not installed
+              }
             }
           }
           if (!existsSync(cleanPath)) {
@@ -580,7 +1220,6 @@ class AudioBank {
             });
             writeFileSync(cleanPath, res.audio);
             ttsCost = res.costInr;
-            this.budget.addTts(res.costInr);
             this.babblePool.push(cleanPath);
           }
 
@@ -624,11 +1263,7 @@ class AudioBank {
   }
 }
 
-// ==================== BROWSER HELPERS ====================
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((r) => setTimeout(r, ms));
-}
+// ==================== FAKE MIC INIT SCRIPT ====================
 
 const FAKE_MIC_INIT_SCRIPT = `
 window.__name = window.__name || function(fn) { return fn; };
@@ -730,34 +1365,44 @@ window.__name = window.__name || function(fn) { return fn; };
 })();
 `;
 
+// ==================== NETWORK & DOM CAPTURE ====================
+
 interface NetworkTurnCapture {
   heard: string | null;
+  heardPieces: string[];
   detectedLang: string | null;
   makeOutcome: string | null;
   makeAppId: string | null;
   useActionDo: string | null;
   changeOutcome: string | null;
   changeAppId: string | null;
+  lastTellReply: TellReply | null;
   apiErrors: string[];
-  sayChars: number;
+  rateLimited: boolean;
   makeDone: boolean;
   useDone: boolean;
+  tellDone: boolean;
+  hearDone: boolean;
   changeDone: boolean;
 }
 
 function emptyNetCapture(): NetworkTurnCapture {
   return {
     heard: null,
+    heardPieces: [],
     detectedLang: null,
     makeOutcome: null,
     makeAppId: null,
     useActionDo: null,
     changeOutcome: null,
     changeAppId: null,
+    lastTellReply: null,
     apiErrors: [],
-    sayChars: 0,
+    rateLimited: false,
     makeDone: false,
     useDone: false,
+    tellDone: false,
+    hearDone: false,
     changeDone: false,
   };
 }
@@ -769,14 +1414,20 @@ interface PageDomAndStorageSnapshot {
   onHomeScreenIdle: boolean;
   phase: string | null;
   hasBuiltApp: boolean;
+  hasPartsApp: boolean;
   hasQuestionPanel: boolean;
   questionText: string | null;
+  hasCheckList: boolean;
   hasVoiceConfirm: boolean;
   hasVoiceAnswer: boolean;
   hasChangeLossDialog: boolean;
   hasChangeAppliedBanner: boolean;
+  keepSummaryText: string | null;
+  undoToastText: string | null;
   visibleErrors: string[];
   displayedTotals: DisplayedHeroTotal[];
+  peopleCards: PeopleCardCapture[];
+  tabButtons: Array<{ tabId: string; label: string; selected: boolean }>;
   overflows: OverflowIssue[];
   localStorageWalkup: Record<string, string>;
   idbRecordsByApp: Record<string, StoredRecord[]>;
@@ -784,7 +1435,7 @@ interface PageDomAndStorageSnapshot {
 }
 
 async function capturePageSnapshot(
-  page: PuppeteerPage,
+  page: CdpPage,
 ): Promise<PageDomAndStorageSnapshot> {
   return page.evaluate(async () => {
     const visibleText = (document.body?.innerText ?? "").trim();
@@ -795,6 +1446,9 @@ async function capturePageSnapshot(
       document.querySelector('[data-testid="built-app-stage"]') ||
         document.querySelector('[data-testid="standalone-app-stage"]'),
     );
+    const hasPartsApp = Boolean(
+      document.querySelector('[data-testid="parts-app-view"]'),
+    );
     const hasQuestionPanel = Boolean(
       document.querySelector('[data-testid="question-panel"]'),
     );
@@ -802,6 +1456,9 @@ async function capturePageSnapshot(
       document.querySelector(".wm-question-text")?.textContent?.trim() ?? null;
     const hasStatusCard = Boolean(
       document.querySelector('[data-testid="status-card"]'),
+    );
+    const hasCheckList = Boolean(
+      document.querySelector('[data-testid="checklist-sheet"]'),
     );
     const hasVoiceConfirm = Boolean(
       document.querySelector('[data-testid="voice-confirm-overlay"]'),
@@ -815,6 +1472,11 @@ async function capturePageSnapshot(
     const hasChangeAppliedBanner = Boolean(
       document.querySelector('[data-testid="change-applied-banner"]'),
     );
+    const keepSummaryText =
+      document.querySelector('[data-testid="keep-summary-text"]')?.textContent?.trim() ??
+      null;
+    const undoToastText =
+      document.querySelector(".wu-toast")?.textContent?.trim() ?? null;
 
     const onHomeScreenIdle =
       phase === "idle" &&
@@ -822,8 +1484,6 @@ async function capturePageSnapshot(
       !hasQuestionPanel &&
       !hasStatusCard;
 
-    // For language/script checking, ignore the home screen's intentional multi-script
-    // rotating prompt & built-in example cards; inspect only the active app, question, or status card.
     let scopedTextForLangCheck = visibleText;
     const appStageEl =
       document.querySelector('[data-testid="built-app-stage"]') ||
@@ -842,7 +1502,6 @@ async function capturePageSnapshot(
       ).trim();
     }
 
-    // Visible error/warning banners
     const visibleErrors: string[] = [];
     for (const sel of [
       ".wm-status-card--warn",
@@ -856,7 +1515,7 @@ async function capturePageSnapshot(
       });
     }
 
-    // Hero & secondary totals displayed on screen
+    // Hero & secondary totals displayed on screen (matches HeroHeader.tsx exact classes)
     const displayedTotals: Array<{ label: string; valueText: string }> = [];
     const heroMain = document.querySelector(".wu-hero-main");
     if (heroMain) {
@@ -866,16 +1525,43 @@ async function capturePageSnapshot(
         heroMain.querySelector(".wu-hero-value")?.textContent?.trim() ?? "";
       if (label || val) displayedTotals.push({ label, valueText: val });
     }
-    document.querySelectorAll(".wu-stat, .wu-hero-sub-item").forEach((el) => {
+    const subline = document.querySelector(".wu-hero-subline");
+    if (subline) {
+      const label =
+        subline.querySelector(".wu-hero-sublabel")?.textContent?.trim() ?? "";
+      const val =
+        subline.querySelector(".wu-hero-subval")?.textContent?.trim() ?? "";
+      if (label || val) displayedTotals.push({ label, valueText: val });
+    }
+    document.querySelectorAll(".wu-hero-subrow .wu-hero-subitem, .wu-stat").forEach((el) => {
       const label =
         el
-          .querySelector(".wu-stat-label, .wu-hero-sub-label")
+          .querySelector(".wu-hero-sublabel, .wu-stat-label")
           ?.textContent?.trim() ?? "";
       const val =
         el
-          .querySelector(".wu-stat-value, .wu-hero-sub-val")
+          .querySelector(".wu-hero-subval, .wu-stat-value")
           ?.textContent?.trim() ?? "";
       if (label || val) displayedTotals.push({ label, valueText: val });
+    });
+
+    // People directory cards (on People tab)
+    const peopleCards: Array<{ name: string; text: string }> = [];
+    document.querySelectorAll('[data-testid^="person-card-"]').forEach((el) => {
+      const tid = el.getAttribute("data-testid") ?? "";
+      const name = tid.slice("person-card-".length);
+      const text = ((el as HTMLElement).innerText ?? "").trim();
+      peopleCards.push({ name, text });
+    });
+
+    // Part tabs
+    const tabButtons: Array<{ tabId: string; label: string; selected: boolean }> = [];
+    document.querySelectorAll('[data-testid^="part-tab-"]').forEach((el) => {
+      const tid = el.getAttribute("data-testid") ?? "";
+      const tabId = tid.slice("part-tab-".length);
+      const label = ((el as HTMLElement).innerText ?? "").trim();
+      const selected = el.getAttribute("aria-selected") === "true";
+      tabButtons.push({ tabId, label, selected });
     });
 
     // Overflow & text clipping check at 360px
@@ -917,7 +1603,6 @@ async function capturePageSnapshot(
         continue;
       }
 
-      // Only inspect leaf-ish elements with direct non-empty text
       let directText = "";
       for (const node of Array.from(el.childNodes)) {
         if (node.nodeType === Node.TEXT_NODE && node.textContent) {
@@ -1065,14 +1750,20 @@ async function capturePageSnapshot(
       onHomeScreenIdle,
       phase,
       hasBuiltApp,
+      hasPartsApp,
       hasQuestionPanel,
       questionText,
+      hasCheckList,
       hasVoiceConfirm,
       hasVoiceAnswer,
       hasChangeLossDialog,
       hasChangeAppliedBanner,
+      keepSummaryText,
+      undoToastText,
       visibleErrors,
       displayedTotals,
+      peopleCards,
+      tabButtons,
       overflows,
       localStorageWalkup,
       idbRecordsByApp,
@@ -1081,18 +1772,54 @@ async function capturePageSnapshot(
   });
 }
 
+function loadStoreKey(
+  snap: PageDomAndStorageSnapshot,
+  storeKey: string,
+): { records: StoredRecord[]; meta: Record<string, unknown> } {
+  const byId = new Map<string, StoredRecord>();
+  const rawLsRecs = snap.localStorageWalkup[`walkup:records:${storeKey}`];
+  if (rawLsRecs) {
+    try {
+      const parsed = JSON.parse(rawLsRecs) as Record<string, StoredRecord>;
+      for (const r of Object.values(parsed)) {
+        byId.set(r.id, r);
+      }
+    } catch {
+      // Ignore
+    }
+  }
+  for (const r of snap.idbRecordsByApp[storeKey] ?? []) {
+    byId.set(r.id, r);
+  }
+  const records = Array.from(byId.values()).sort((a, b) => b.created - a.created);
+
+  let meta: Record<string, unknown> = snap.idbMetaByApp[storeKey] ?? {};
+  if (Object.keys(meta).length === 0) {
+    const rawLsMeta = snap.localStorageWalkup[`walkup:meta:${storeKey}`];
+    if (rawLsMeta) {
+      try {
+        meta = JSON.parse(rawLsMeta) as Record<string, unknown>;
+      } catch {
+        meta = {};
+      }
+    }
+  }
+  return { records, meta };
+}
+
 function resolveActiveAppFromStorage(
   snap: PageDomAndStorageSnapshot,
   trackedAppId: string | null,
 ): {
   appId: string | null;
-  spec: StoredSpec | null;
+  doc: StoredSpec | null;
   records: StoredRecord[];
   meta: Record<string, unknown>;
+  recordsByPart: Record<string, StoredRecord[]>;
+  metaByPart: Record<string, Record<string, unknown>>;
 } {
   let id = trackedAppId;
 
-  // Check URL /a/:id
   const urlMatch = /\/a\/([^/?#]+)/.exec(snap.url);
   if (urlMatch?.[1]) {
     id = decodeURIComponent(urlMatch[1]);
@@ -1101,7 +1828,7 @@ function resolveActiveAppFromStorage(
   // Follow localStorage aliases (walkup:alias:<old> -> <new>)
   if (id) {
     const visited = new Set<string>([id]);
-    for (let i = 0; i < 15; i += 1) {
+    for (let i = 0; i < 20; i += 1) {
       const next = snap.localStorageWalkup[`walkup:alias:${id}`];
       if (!next || visited.has(next)) break;
       visited.add(next);
@@ -1119,68 +1846,247 @@ function resolveActiveAppFromStorage(
   }
 
   if (!id) {
-    return { appId: null, spec: null, records: [], meta: {} };
+    return {
+      appId: null,
+      doc: null,
+      records: [],
+      meta: {},
+      recordsByPart: {},
+      metaByPart: {},
+    };
   }
 
-  let spec: StoredSpec | null = null;
+  let doc: StoredSpec | null = null;
   const rawSpec = snap.localStorageWalkup[`walkup:spec:${id}`];
   if (rawSpec) {
     try {
-      spec = JSON.parse(rawSpec) as StoredSpec;
+      const parsed = parseDoc(JSON.parse(rawSpec));
+      doc = parsed.ok ? parsed.value : (JSON.parse(rawSpec) as StoredSpec);
     } catch {
-      spec = null;
+      doc = null;
     }
   }
 
-  // Merge IndexedDB + localStorage fallback records (same precedence as store.ts)
-  const byId = new Map<string, StoredRecord>();
-  const rawLsRecs = snap.localStorageWalkup[`walkup:records:${id}`];
-  if (rawLsRecs) {
-    try {
-      const parsed = JSON.parse(rawLsRecs) as Record<string, StoredRecord>;
-      for (const r of Object.values(parsed)) {
-        byId.set(r.id, r);
-      }
-    } catch {
-      // Ignore
-    }
-  }
-  for (const r of snap.idbRecordsByApp[id] ?? []) {
-    byId.set(r.id, r);
-  }
-  const records = Array.from(byId.values()).sort((a, b) => b.created - a.created);
+  const recordsByPart: Record<string, StoredRecord[]> = {};
+  const metaByPart: Record<string, Record<string, unknown>> = {};
 
-  let meta: Record<string, unknown> = snap.idbMetaByApp[id] ?? {};
-  if (Object.keys(meta).length === 0) {
-    const rawLsMeta = snap.localStorageWalkup[`walkup:meta:${id}`];
-    if (rawLsMeta) {
-      try {
-        meta = JSON.parse(rawLsMeta) as Record<string, unknown>;
-      } catch {
-        meta = {};
-      }
+  if (doc) {
+    for (const part of partsOf(doc)) {
+      const key = partStoreId(id, doc, part.id);
+      const loaded = loadStoreKey(snap, key);
+      recordsByPart[part.id] = loaded.records;
+      metaByPart[part.id] = loaded.meta;
     }
+    if (isPartsApp(doc) && doc.people) {
+      const key = partStoreId(id, doc, PEOPLE_PART);
+      const loaded = loadStoreKey(snap, key);
+      recordsByPart[PEOPLE_PART] = loaded.records;
+      metaByPart[PEOPLE_PART] = loaded.meta;
+    }
+    const leadId = partsOf(doc)[0]?.id ?? "main";
+    const records = isPartsApp(doc)
+      ? partsOf(doc).flatMap((p) => recordsByPart[p.id] ?? [])
+      : (recordsByPart[leadId] ?? []);
+    const meta = metaByPart[leadId] ?? {};
+    return { appId: id, doc, records, meta, recordsByPart, metaByPart };
   }
 
-  return { appId: id, spec, records, meta };
+  const loaded = loadStoreKey(snap, id);
+  recordsByPart.main = loaded.records;
+  metaByPart.main = loaded.meta;
+  return {
+    appId: id,
+    doc: null,
+    records: loaded.records,
+    meta: loaded.meta,
+    recordsByPart,
+    metaByPart,
+  };
 }
 
+// ==================== CHECKLIST SCRAPING & INTERACTION ====================
+
+async function scrapeCheckListFromDom(
+  page: CdpPage,
+  tellReply: TellReply | null,
+): Promise<{
+  did: string[];
+  renames: Array<{ from: string; to: string }>;
+  hasDesignChange: boolean;
+  rows: CheckListRowCapture[];
+  ask: string | null;
+  unused: string[];
+  keepButtonLabel: string | null;
+  hasCloseOnlyBtn: boolean;
+  visibleText: string;
+}> {
+  const dom = await page.evaluate(() => {
+    const sheet = document.querySelector('[data-testid="checklist-sheet"]') as HTMLElement | null;
+    if (!sheet) {
+      return {
+        did: [],
+        renames: [],
+        hasDesignChange: false,
+        rows: [],
+        ask: null,
+        unused: [],
+        keepButtonLabel: null,
+        hasCloseOnlyBtn: false,
+        visibleText: "",
+      };
+    }
+
+    const did: string[] = [];
+    const designPill = sheet.querySelector(".wu-checklist-design-pill");
+    const hasDesignChange = Boolean(designPill);
+    if (designPill?.textContent?.trim()) {
+      did.push(designPill.textContent.trim());
+    }
+    sheet.querySelectorAll(".wu-checklist-did-item").forEach((el) => {
+      const t = (el as HTMLElement).innerText?.trim();
+      if (t) did.push(t);
+    });
+
+    const renames: Array<{ from: string; to: string }> = [];
+    sheet.querySelectorAll(".wu-checklist-rename-line").forEach((el) => {
+      const spans = el.querySelectorAll("span, strong");
+      if (spans.length >= 2) {
+        const from = spans[0]?.textContent?.trim() ?? "";
+        const to = spans[spans.length - 1]?.textContent?.trim() ?? "";
+        if (from && to) renames.push({ from, to });
+      }
+    });
+
+    const rows: Array<{
+      index: number;
+      partId: string;
+      partTitle: string;
+      badges: string[];
+      fields: Array<{ label: string; value: string; markedCheckThis: boolean }>;
+      rowMarkedCheckThis: boolean;
+      uncertain: string[];
+    }> = [];
+
+    sheet.querySelectorAll('[data-testid^="checklist-group-"]').forEach((grp) => {
+      const gid = (grp.getAttribute("data-testid") ?? "").slice(
+        "checklist-group-".length,
+      );
+      const title =
+        grp.querySelector(".wu-checklist-group-title")?.textContent?.trim() ?? gid;
+
+      grp.querySelectorAll('[data-testid^="checklist-row-"]').forEach((card) => {
+        const idxStr = (card.getAttribute("data-testid") ?? "").slice(
+          "checklist-row-".length,
+        );
+        const index = Number(idxStr);
+        const badges = Array.from(card.querySelectorAll(".wu-checklist-badges .wu-badge"))
+          .map((b) => (b as HTMLElement).innerText?.trim() ?? "")
+          .filter(Boolean);
+
+        const rowMarkedCheckThis =
+          card.classList.contains("wu-checklist-card--warn") ||
+          Boolean(card.querySelector('[data-testid="checklist-check-this"]'));
+
+        const fields: Array<{ label: string; value: string; markedCheckThis: boolean }> = [];
+        card.querySelectorAll(".wu-checklist-kv").forEach((kv) => {
+          const label = kv.querySelector(".wu-checklist-k")?.textContent?.trim() ?? "";
+          const dd = kv.querySelector(".wu-checklist-v");
+          const valSpan = dd?.querySelector("span:first-child");
+          const value = (valSpan?.textContent ?? dd?.textContent ?? "").trim();
+          const markedCheckThis =
+            kv.classList.contains("wu-checklist-kv--warn") ||
+            Boolean(kv.querySelector(".wu-checklist-check-tag"));
+          fields.push({ label, value, markedCheckThis });
+        });
+
+        const uncertain = Array.from(card.querySelectorAll(".wu-checklist-uncertain-row"))
+          .map((u) => (u as HTMLElement).innerText?.replace(/\s+/g, " ").trim() ?? "")
+          .filter(Boolean);
+
+        rows.push({
+          index: Number.isFinite(index) ? index : rows.length,
+          partId: gid,
+          partTitle: title,
+          badges,
+          fields,
+          rowMarkedCheckThis,
+          uncertain,
+        });
+      });
+    });
+
+    const ask =
+      sheet.querySelector('[data-testid="checklist-ask"] .wu-checklist-ask-text')
+        ?.textContent?.trim() ?? null;
+
+    const unused = Array.from(
+      sheet.querySelectorAll('[data-testid="checklist-unused"] li'),
+    )
+      .map((li) => (li as HTMLElement).innerText?.trim() ?? "")
+      .filter(Boolean);
+
+    const keepBtn = sheet.querySelector(
+      '[data-testid="checklist-keep-btn"]',
+    ) as HTMLElement | null;
+    const closeOnlyBtn = sheet.querySelector(
+      '[data-testid="checklist-done-close-btn"]',
+    ) as HTMLElement | null;
+
+    return {
+      did,
+      renames,
+      hasDesignChange,
+      rows,
+      ask,
+      unused,
+      keepButtonLabel: keepBtn?.innerText?.trim() ?? null,
+      hasCloseOnlyBtn: Boolean(closeOnlyBtn),
+      visibleText: (sheet.innerText ?? "").trim(),
+    };
+  });
+
+  // Merge structured raw rows / ask / unused from TellReply if available
+  const enrichedRows: CheckListRowCapture[] = dom.rows.map((r) => ({
+    ...r,
+    ...(tellReply?.rows?.[r.index]
+      ? { rawRow: tellReply.rows[r.index] as unknown as Record<string, unknown> }
+      : {}),
+  }));
+
+  const renames =
+    dom.renames.length > 0
+      ? dom.renames
+      : (tellReply?.renames ?? []).map((rn) => ({ from: rn.from, to: rn.to }));
+
+  return {
+    did: dom.did.length > 0 ? dom.did : (tellReply?.did ?? []),
+    renames,
+    hasDesignChange: dom.hasDesignChange || Boolean(tellReply?.design),
+    rows: enrichedRows,
+    ask: dom.ask ?? tellReply?.ask ?? null,
+    unused: dom.unused.length > 0 ? dom.unused : (tellReply?.unused ?? []),
+    keepButtonLabel: dom.keepButtonLabel,
+    hasCloseOnlyBtn: dom.hasCloseOnlyBtn,
+    visibleText: dom.visibleText,
+  };
+}
+
+// ==================== SPEAK VIA REAL MIC ====================
+
 /**
- * Feeds a real noisy WAV clip through the page's overridden `getUserMedia`,
- * presses the real mic button to start, waits for the clip to finish, presses
- * the real mic button again to stop, and waits for the network + UI to settle.
+ * Feeds a noisy WAV clip (up to 2 minutes) through the overridden getUserMedia,
+ * taps the real mic button to start, waits for the clip to finish, taps again to
+ * stop (unless VoiceRecorder auto-stopped at 120s), and waits for all chained API
+ * calls (/api/make, /api/hear, /api/tell, /api/use, /api/change) and UI to settle.
  */
 async function speakViaRealMic(opts: {
-  page: PuppeteerPage;
+  page: CdpPage;
   micSelector: string;
   wavPath: string;
   durationSec: number;
   net: NetworkTurnCapture;
-  expectKind: "make" | "use" | "use_or_change";
-  budget: BudgetTracker;
-}): Promise<{ ok: boolean; error?: string; sttCostInr: number }> {
-  const { page, micSelector, wavPath, durationSec, net, expectKind, budget } =
-    opts;
+}): Promise<{ ok: boolean; error?: string; harnessFailure?: boolean }> {
+  const { page, micSelector, wavPath, durationSec, net } = opts;
   const base64 = readFileSync(wavPath).toString("base64");
 
   await page.evaluate((b64: string) => {
@@ -1192,7 +2098,6 @@ async function speakViaRealMic(opts: {
     w.__walkupAudio.error = null;
   }, base64);
 
-  // Tap mic button to start listening
   const exists = await page.evaluate((sel: string) => {
     const el = document.querySelector(sel) as HTMLElement | null;
     if (!el) return false;
@@ -1201,7 +2106,7 @@ async function speakViaRealMic(opts: {
   }, micSelector);
 
   if (!exists) {
-    return { ok: false, error: `Mic button not found: ${micSelector}`, sttCostInr: 0 };
+    return { ok: false, error: `Mic button not found: ${micSelector}` };
   }
 
   await page.tap(micSelector);
@@ -1224,21 +2129,32 @@ async function speakViaRealMic(opts: {
     return {
       ok: false,
       error: `Mic button did not enter listening state (${micSelector})`,
-      sttCostInr: 0,
+      harnessFailure: true,
     };
   }
 
+  // Allow clips up to 120 seconds (2-minute recording support)
   const listenStartedAt = Date.now();
-  const minRecordMs = Math.max(1050, Math.round(durationSec * 1000) + 500);
-  const clipMaxWait = Date.now() + Math.max(8000, Math.round(durationSec * 1000) + 6000);
+  const cappedDurMs = Math.min(120_000, Math.round(durationSec * 1000));
+  const minRecordMs = Math.max(1050, cappedDurMs + 450);
+  const clipMaxWait = Date.now() + Math.max(10_000, cappedDurMs + 8000);
 
   while (Date.now() < clipMaxWait) {
-    const st = await page.evaluate(() => {
+    const st = await page.evaluate((sel: string) => {
       const a = (window as any).__walkupAudio;
-      return { endedAt: a?.endedAt ?? 0, error: a?.error ?? null };
-    });
+      const state = document.querySelector(sel)?.getAttribute("data-state") ?? null;
+      return { endedAt: a?.endedAt ?? 0, error: a?.error ?? null, state };
+    }, micSelector);
     if (st.error) {
-      return { ok: false, error: `Fake mic decode error: ${st.error}`, sttCostInr: 0 };
+      return {
+        ok: false,
+        error: `Fake mic decode error: ${st.error}`,
+        harnessFailure: true,
+      };
+    }
+    // VoiceRecorder auto-stops at 120s
+    if (st.state !== "listening" && Date.now() - listenStartedAt > 1200) {
+      break;
     }
     if (st.endedAt > 0 && Date.now() - listenStartedAt >= minRecordMs) {
       break;
@@ -1249,24 +2165,17 @@ async function speakViaRealMic(opts: {
   // Tail padding so MediaRecorder flushes final Opus frames cleanly
   await sleep(320);
 
-  // Tap mic button again to stop (only if still listening)
   const stillListening = await page.evaluate((sel: string) => {
-    return (
-      document.querySelector(sel)?.getAttribute("data-state") === "listening"
-    );
+    return document.querySelector(sel)?.getAttribute("data-state") === "listening";
   }, micSelector);
 
   if (stillListening) {
     await page.tap(micSelector);
   }
 
-  // Account actual STT cost for this uploaded audio clip
-  const actualSttCost = sttCostInr(Math.min(30, durationSec + 0.8));
-  budget.addSttActual(actualSttCost);
-
-  // Wait for server response(s) and UI settling
-  const settleDeadline = Date.now() + 45_000;
-  let changeWaitStart: number | null = null;
+  // Wait for ALL chained network requests (/api/hear -> /api/tell, /api/use -> /api/tell or /api/change, /api/make) + UI to settle
+  const settleDeadline = Date.now() + 90_000;
+  let settledIdleSince: number | null = null;
   let idleWithoutNetSince: number | null = null;
 
   while (Date.now() < settleDeadline) {
@@ -1282,7 +2191,9 @@ async function speakViaRealMic(opts: {
       const mainPhase = document
         .querySelector("main.wm-page")
         ?.getAttribute("data-phase");
-      const pillVisible = Boolean(document.querySelector(".wu-voice-pill"));
+      const pillVisible = Boolean(
+        document.querySelector('[data-testid="voice-status-pill"], .wu-voice-pill'),
+      );
       return (
         micBusy ||
         mainPhase === "thinking" ||
@@ -1291,37 +2202,39 @@ async function speakViaRealMic(opts: {
       );
     });
 
-    if (expectKind === "make") {
-      if (net.makeDone && !uiBusy) break;
-    } else if (expectKind === "use") {
-      if ((net.useDone || net.makeDone) && !uiBusy) break;
-    } else {
-      // use_or_change: if /api/use returned action.do === "change", wait for /api/change too!
-      if (net.makeDone && !uiBusy) break;
-      if (net.useDone) {
-        if (net.useActionDo === "change") {
-          if (changeWaitStart === null) changeWaitStart = Date.now();
-          if (net.changeDone && !uiBusy) break;
-          if (Date.now() - changeWaitStart > 30_000 && !uiBusy) break;
-        } else if (!uiBusy) {
-          break;
-        }
+    const anyNetDone =
+      net.makeDone || net.useDone || net.tellDone || net.changeDone || net.hearDone;
+    const netBusy = page.activeApiRequestCount > 0;
+
+    if (!uiBusy && !netBusy && anyNetDone) {
+      // Wait a short grace window (550ms) so chained calls (/api/hear -> /api/tell, /api/use -> /api/tell) can launch
+      if (settledIdleSince === null) settledIdleSince = Date.now();
+      const needsChainGrace =
+        (net.hearDone && !net.tellDone && !net.makeDone) ||
+        (net.useDone &&
+          (net.useActionDo === "change" || net.useActionDo === "unclear") &&
+          !net.tellDone &&
+          !net.changeDone);
+      const graceMs = needsChainGrace ? 1200 : 450;
+      if (Date.now() - settledIdleSince >= graceMs) {
+        break;
       }
+    } else {
+      settledIdleSince = null;
     }
 
-    // If UI is already idle and no network request ever started (e.g. client-side silence reject), don't hang 45s
-    if (!uiBusy && !net.makeDone && !net.useDone) {
+    if (!uiBusy && !netBusy && !anyNetDone) {
       if (idleWithoutNetSince === null) idleWithoutNetSince = Date.now();
-      if (Date.now() - idleWithoutNetSince > 3000) break;
+      if (Date.now() - idleWithoutNetSince > 3500) break;
     } else {
       idleWithoutNetSince = null;
     }
 
-    await sleep(150);
+    await sleep(120);
   }
 
-  await sleep(400);
-  return { ok: true, sttCostInr: actualSttCost };
+  await sleep(300);
+  return { ok: true };
 }
 
 // ==================== FOLLOW-UP QUESTION HELPER ====================
@@ -1329,39 +2242,50 @@ async function speakViaRealMic(opts: {
 async function decideFollowupAnswer(opts: {
   stranger: StrangerSpec;
   question: string;
+  stepContext: string;
   client: SarvamClient;
-  chatLimiter: SlidingChatLimiter;
   budget: BudgetTracker;
+  tracker: StrangerSessionTracker;
 }): Promise<{ action: "answer"; text: string } | { action: "skip" }> {
   if (opts.budget.isExhausted(0.3)) {
     return { action: "skip" };
   }
-  await opts.chatLimiter.acquire(1);
+  const prevPhase = opts.tracker.currentPhase;
+  opts.tracker.currentPhase = "followup";
   try {
-    const res = await opts.client.chat({
-      maxTokens: 150,
-      temperature: 0.1,
-      responseFormat: { type: "json_object" },
-      messages: [
-        {
-          role: "system",
-          content:
-            'You play a real person answering one clarifying question from a phone app builder using ONLY the facts provided. Return JSON: {"action":"answer","text":"short spoken answer in the person\'s language, max 14 words"} OR {"action":"skip"} if the facts do not answer it or the draft is fine as-is.',
-        },
-        {
-          role: "user",
-          content: JSON.stringify({
-            trade: opts.stranger.trade,
-            lang: normalizeLangCode(opts.stranger.lang),
-            keepsLosing: opts.stranger.keepsLosing,
-            originalRequest: opts.stranger.say,
-            whatTheyWant: opts.stranger.right,
-            questionAsked: opts.question,
-          }),
-        },
-      ],
-    });
-    opts.budget.addJudge(res.costInr);
+    const res = await sessionAls.run(opts.tracker, () =>
+      opts.client.chat({
+        maxTokens: 150,
+        temperature: 0.1,
+        responseFormat: { type: "json_object" },
+        messages: [
+          {
+            role: "system",
+            content:
+              'You play a real person answering one clarifying question from a phone app builder using ONLY the facts provided. Return JSON: {"action":"answer","text":"short spoken answer in the person\'s language, max 14 words"} OR {"action":"skip"} if the facts do not answer it or the draft is fine as-is.',
+          },
+          {
+            role: "user",
+            content: JSON.stringify({
+              today: localTodayKey(),
+              trade: opts.stranger.trade,
+              lang: normalizeLangCode(opts.stranger.lang),
+              keepsLosing: opts.stranger.keepsLosing,
+              originalRequest: opts.stranger.say,
+              whatTheyWant: opts.stranger.right,
+              stepContext: opts.stepContext,
+              add1: opts.stranger.add1,
+              add1Means: opts.stranger.add1Means,
+              add2: opts.stranger.add2,
+              add2Means: opts.stranger.add2Means,
+              change: opts.stranger.change,
+              changeRight: opts.stranger.changeRight,
+              questionAsked: opts.question,
+            }),
+          },
+        ],
+      }),
+    );
     const parsed = JSON.parse(res.content) as {
       action?: string;
       text?: string;
@@ -1375,14 +2299,92 @@ async function decideFollowupAnswer(opts: {
     }
   } catch {
     // Fall back to skip
+  } finally {
+    opts.tracker.currentPhase = prevPhase;
   }
   return { action: "skip" };
+}
+
+// ==================== MULTI-TAB SNAPSHOT HELPER ====================
+
+async function captureAllTabsIfPartsApp(opts: {
+  page: CdpPage;
+  snap: PageDomAndStorageSnapshot;
+  doc: StoredSpec | null;
+  screenshotDir?: string;
+  screenshotPrefix?: string;
+}): Promise<TabSnapshot[]> {
+  const { page, snap, doc, screenshotDir, screenshotPrefix } = opts;
+
+  if (!doc || !snap.hasBuiltApp || snap.hasCheckList || snap.hasVoiceConfirm || snap.hasVoiceAnswer) {
+    return [];
+  }
+
+  if (!isPartsApp(doc) || snap.tabButtons.length === 0) {
+    return [
+      {
+        tabId: "main",
+        label: doc.name,
+        isPeople: false,
+        visibleText: snap.visibleText,
+        scopedTextForLangCheck: snap.scopedTextForLangCheck,
+        displayedTotals: snap.displayedTotals,
+        peopleCards: [],
+        overflows: snap.overflows,
+      },
+    ];
+  }
+
+  const originalTab =
+    snap.tabButtons.find((t) => t.selected)?.tabId ?? snap.tabButtons[0]!.tabId;
+  const tabs: TabSnapshot[] = [];
+
+  for (const tabBtn of snap.tabButtons) {
+    let tabSnap: PageDomAndStorageSnapshot;
+    if (tabBtn.tabId === originalTab && tabs.length === 0) {
+      tabSnap = snap;
+    } else {
+      await page.tap(`[data-testid="part-tab-${tabBtn.tabId}"]`).catch(() => {});
+      await sleep(220);
+      tabSnap = await capturePageSnapshot(page);
+    }
+
+    let tabShotPath: string | undefined;
+    if (screenshotDir && screenshotPrefix && tabBtn.tabId !== originalTab) {
+      tabShotPath = join(
+        screenshotDir,
+        `${screenshotPrefix}-tab-${tabBtn.tabId}.png`,
+      );
+      await page.screenshot(tabShotPath, true);
+    }
+
+    tabs.push({
+      tabId: tabBtn.tabId,
+      label: tabBtn.label,
+      isPeople: tabBtn.tabId === PEOPLE_PART,
+      visibleText: tabSnap.visibleText,
+      scopedTextForLangCheck: tabSnap.scopedTextForLangCheck,
+      displayedTotals: tabSnap.displayedTotals,
+      peopleCards: tabSnap.peopleCards,
+      overflows: tabSnap.overflows.map((o) => ({ ...o, tabId: tabBtn.tabId })),
+      ...(tabShotPath ? { screenshotPath: tabShotPath } : {}),
+    });
+  }
+
+  // Return to the originally selected tab so later steps see the expected screen
+  if (snap.tabButtons.length > 1) {
+    await page.tap(`[data-testid="part-tab-${originalTab}"]`).catch(() => {});
+    await sleep(180);
+  }
+
+  return tabs;
 }
 
 // ==================== COPY-BASED BUTTON CHECK ====================
 
 async function runButtonCheckOnCopy(opts: {
-  browser: PuppeteerBrowser;
+  browser: CdpBrowser;
+  origin: string;
   appId: string;
   localStorageWalkup: Record<string, string>;
   idbRecordsByApp: Record<string, StoredRecord[]>;
@@ -1392,7 +2394,7 @@ async function runButtonCheckOnCopy(opts: {
   deadButtons: ButtonTestIssue[];
   buttonErrors: ButtonTestIssue[];
 }> {
-  const { browser, appId, localStorageWalkup, idbRecordsByApp, idbMetaByApp } =
+  const { browser, origin, appId, localStorageWalkup, idbRecordsByApp, idbMetaByApp } =
     opts;
   const ctx = await browser.createBrowserContext();
   const deadButtons: ButtonTestIssue[] = [];
@@ -1400,74 +2402,55 @@ async function runButtonCheckOnCopy(opts: {
   let tested = 0;
 
   try {
-    const page = await ctx.newPage();
-    await page.setViewport(VIEWPORT);
+    const page = await ctx.newPage({ origin });
     await page.evaluateOnNewDocument(FAKE_MIC_INIT_SCRIPT);
 
-    // Spy on clipboard / audio / speechSynthesis so buttons that trigger them count as working
-    await page.evaluateOnNewDocument(() => {
-      const w = window as any;
-      w.__btnSpy = { clipboard: 0, audio: 0, speech: 0, nav: 0 };
-      try {
-        if (navigator.clipboard) {
-          const origWrite = navigator.clipboard.writeText?.bind(
-            navigator.clipboard,
-          );
-          navigator.clipboard.writeText = async (txt: string) => {
-            w.__btnSpy.clipboard += 1;
-            try {
-              if (origWrite) await origWrite(txt);
-            } catch {
-              // Ignore clipboard permission errors in headless
-            }
+    // Spy on clipboard / audio / speechSynthesis / file input click so photo/share/audio buttons count as working
+    await page.evaluateOnNewDocument(`
+      (function() {
+        var w = window;
+        w.__btnSpy = { clipboard: 0, audio: 0, speech: 0, filePicker: 0 };
+        try {
+          if (navigator.clipboard) {
+            var origWrite = navigator.clipboard.writeText && navigator.clipboard.writeText.bind(navigator.clipboard);
+            navigator.clipboard.writeText = async function(txt) {
+              w.__btnSpy.clipboard += 1;
+              try { if (origWrite) await origWrite(txt); } catch (e) {}
+            };
+          }
+        } catch (e) {}
+        var origPlay = HTMLMediaElement.prototype.play;
+        HTMLMediaElement.prototype.play = function() {
+          w.__btnSpy.audio += 1;
+          return origPlay.apply(this, arguments);
+        };
+        if (window.speechSynthesis) {
+          var origSpeak = window.speechSynthesis.speak.bind(window.speechSynthesis);
+          window.speechSynthesis.speak = function(u) {
+            w.__btnSpy.speech += 1;
+            return origSpeak(u);
           };
         }
-      } catch {
-        // Ignore
-      }
-      const origPlay = HTMLMediaElement.prototype.play;
-      HTMLMediaElement.prototype.play = function (...args: any[]) {
-        w.__btnSpy.audio += 1;
-        return origPlay.apply(this, args as any);
-      };
-      if (window.speechSynthesis) {
-        const origSpeak = window.speechSynthesis.speak.bind(
-          window.speechSynthesis,
-        );
-        window.speechSynthesis.speak = (u: SpeechSynthesisUtterance) => {
-          w.__btnSpy.speech += 1;
-          return origSpeak(u);
+        var origInputClick = HTMLInputElement.prototype.click;
+        HTMLInputElement.prototype.click = function() {
+          if (this.type === "file") {
+            w.__btnSpy.filePicker += 1;
+            return;
+          }
+          return origInputClick.apply(this, arguments);
         };
-      }
-    });
+      })();
+    `);
 
-    // Block billable API calls on the button-test copy so testing costs Rs 0
-    await page.setRequestInterception(true);
-    page.on("request", (req: any) => {
-      const url: string = req.url();
-      if (
-        url.includes("/api/make") ||
-        url.includes("/api/use") ||
-        url.includes("/api/change") ||
-        url.includes("/api/say")
-      ) {
-        void req.respond({
-          status: 200,
-          contentType: "application/json",
-          body: "{}",
-        });
-      } else {
-        void req.continue();
-      }
-    });
+    await page.blockPaidApis();
 
     let currentErrors: string[] = [];
-    page.on("pageerror", (err: Error) => {
-      currentErrors.push(err.message);
+    page.onPageError((msg) => {
+      currentErrors.push(msg);
     });
 
     const seedAndLoad = async () => {
-      await page.goto(`${SERVER_ORIGIN}/`, { waitUntil: "domcontentloaded" });
+      await page.goto(`${origin}/`, false);
       await page.evaluate(
         async (
           lsData: Record<string, string>,
@@ -1522,21 +2505,19 @@ async function runButtonCheckOnCopy(opts: {
         idbRecordsByApp,
         idbMetaByApp,
       );
-      await page.goto(`${SERVER_ORIGIN}/a/${appId}`, {
-        waitUntil: "networkidle0",
-      });
+      await page.goto(`${origin}/a/${appId}`, true);
       await sleep(300);
     };
 
     await seedAndLoad();
 
-    // Enumerate visible enabled buttons
     const buttons = await page.evaluate(() => {
       const list: Array<{
         index: number;
         text: string;
         ariaLabel: string | null;
         testId: string | null;
+        isSelectedTab: boolean;
       }> = [];
       const nodes = Array.from(
         document.querySelectorAll('button, [role="button"]'),
@@ -1556,11 +2537,15 @@ async function runButtonCheckOnCopy(opts: {
         }
         const r = el.getBoundingClientRect();
         if (r.width < 2 || r.height < 2) return;
+        const isSelectedTab =
+          el.getAttribute("role") === "tab" &&
+          el.getAttribute("aria-selected") === "true";
         list.push({
           index: idx,
           text: (el.innerText ?? "").replace(/\s+/g, " ").trim(),
           ariaLabel: el.getAttribute("aria-label"),
           testId: el.getAttribute("data-testid"),
+          isSelectedTab,
         });
       });
       return list;
@@ -1581,6 +2566,9 @@ async function runButtonCheckOnCopy(opts: {
           .join(",");
         const pressed = Array.from(document.querySelectorAll("[aria-pressed]"))
           .map((e) => e.getAttribute("aria-pressed"))
+          .join(",");
+        const selectedTabs = Array.from(document.querySelectorAll('[role="tab"]'))
+          .map((e) => e.getAttribute("aria-selected"))
           .join(",");
         const activeTag = document.activeElement?.tagName ?? "";
         const spy = JSON.stringify((window as any).__btnSpy ?? {});
@@ -1632,6 +2620,7 @@ async function runButtonCheckOnCopy(opts: {
           inputs,
           states,
           pressed,
+          selectedTabs,
           activeTag,
           spy,
           lsLen,
@@ -1642,7 +2631,8 @@ async function runButtonCheckOnCopy(opts: {
 
     for (let bIdx = 0; bIdx < buttons.length; bIdx += 1) {
       const btn = buttons[bIdx]!;
-      if (bIdx > 0) {
+      if (btn.isSelectedTab) continue; // Tapping the already-active tab is a no-op by design
+      if (tested > 0) {
         await seedAndLoad();
       }
       currentErrors = [];
@@ -1663,23 +2653,30 @@ async function runButtonCheckOnCopy(opts: {
 
       let clicked = false;
       if (box) {
-        await (page as any).touchscreen.tap(box.x, box.y);
+        await page.tapPoint(box.x, box.y);
         clicked = true;
       }
 
-      await sleep(500);
+      await sleep(450);
       const after = await getStateSig();
 
       if (currentErrors.length > 0) {
         buttonErrors.push({
-          ...btn,
+          index: btn.index,
+          text: btn.text,
+          ariaLabel: btn.ariaLabel,
+          testId: btn.testId,
           reason: `pageerror on click: ${currentErrors.join("; ")}`,
         });
       }
       if (!clicked || before === after) {
         deadButtons.push({
-          ...btn,
-          reason: "pressing button produced no observable UI, navigation, storage, or audio change",
+          index: btn.index,
+          text: btn.text,
+          ariaLabel: btn.ariaLabel,
+          testId: btn.testId,
+          reason:
+            "pressing button produced no observable UI, navigation, storage, or audio change",
         });
       }
     }
@@ -1694,8 +2691,7 @@ async function runButtonCheckOnCopy(opts: {
 
 // ==================== JUDGE (ONE sarvam-105b CALL PER STRANGER) ====================
 
-function summarizeSpecForJudge(spec: StoredSpec | null): Record<string, unknown> | null {
-  if (!spec) return null;
+function summarizePlainSpec(spec: AppSpec): Record<string, unknown> {
   return {
     kind: spec.kind,
     name: spec.name,
@@ -1707,39 +2703,99 @@ function summarizeSpecForJudge(spec: StoredSpec | null): Record<string, unknown>
       ...(f.formula ? { formula: f.formula } : {}),
     })),
     totals: (spec.totals ?? []).map((t) => ({
+      id: t.id,
       label: t.label,
       op: t.op,
       period: t.period,
+      ...(t.plus?.length ? { plus: t.plus } : {}),
+      ...(t.minus?.length ? { minus: t.minus } : {}),
+      ...(t.where ? { where: t.where } : {}),
+      ...(t.formula ? { formula: t.formula } : {}),
     })),
     settings: (spec.settings ?? []).map((s) => ({
       id: s.id,
       label: s.label,
+      type: s.type,
       value: s.value,
     })),
+    ...(spec.balance ? { balance: spec.balance } : {}),
     ...(spec.counter ? { counterItems: spec.counter.items } : {}),
     ...(spec.calculator ? { calculatorRates: spec.calculator.rates } : {}),
+    ...(spec.timer ? { timer: spec.timer } : {}),
+    ...(spec.jobs ? { jobs: spec.jobs } : {}),
     ...(spec.goal ? { goal: spec.goal } : {}),
+    ...(spec.group ? { group: spec.group } : {}),
+    ...(spec.turns ? { turns: spec.turns } : {}),
+    ...(spec.cycle ? { cycle: spec.cycle } : {}),
   };
 }
 
-function defaultWrongJudge(reason: string): JudgeResult {
-  const steps = {} as Record<StepName, JudgeStepResult>;
-  for (const s of STEP_NAMES) {
-    steps[s] = {
-      verdict: "wrong",
-      severity: "major",
-      quote: "(judge unavailable)",
-      reason,
+function summarizeDocForJudge(
+  doc: StoredSpec | null,
+): Record<string, unknown> | null {
+  if (!doc) return null;
+  if (isPartsApp(doc)) {
+    return {
+      v: 2,
+      name: doc.name,
+      lang: doc.lang,
+      parts: doc.parts.map((p) => ({
+        id: p.id,
+        ...summarizePlainSpec(p.spec),
+      })),
+      ...(doc.people ? { people: doc.people } : {}),
     };
   }
-  return { steps, overallNotes: reason, costInr: 0, rawError: reason };
+  return {
+    v: 1,
+    ...summarizePlainSpec(doc),
+  };
 }
 
-function parseJudgeResponse(rawContent: string): {
-  ok: true;
-  steps: Record<StepName, JudgeStepResult>;
-  overallNotes: string;
-} | { ok: false; error: string } {
+function summarizeChecklistForJudge(
+  cl: CheckListCapture | null | undefined,
+): Record<string, unknown> | null {
+  if (!cl) return null;
+  return {
+    did: cl.did,
+    hasDesignChange: cl.hasDesignChange,
+    renames: cl.renames,
+    rows: cl.rows.map((r) => ({
+      partId: r.partId,
+      partTitle: r.partTitle,
+      badges: r.badges,
+      rowMarkedCheckThis: r.rowMarkedCheckThis,
+      fields: r.fields,
+      uncertain: r.uncertain,
+    })),
+    ask: cl.ask,
+    unused: cl.unused,
+    kept: cl.kept,
+    keepSummaryText: cl.keepSummaryText,
+    undoToastText: cl.undoToastText,
+    ...(cl.askAnsweredByVoice
+      ? {
+          askAnsweredByVoice: true,
+          askAnswerText: cl.askAnswerText,
+          followupCheckList: summarizeChecklistForJudge(cl.followupCheckList),
+        }
+      : cl.askSkipped
+        ? { askSkipped: true }
+        : {}),
+  };
+}
+
+function parseJudgeResponse(
+  rawContent: string,
+  fiveTimings: Record<FiveScoreName, { seconds: number; costInr: number }>,
+):
+  | {
+      ok: true;
+      steps: Record<StepName, JudgeStepResult>;
+      scores: Record<FiveScoreName, JudgeFiveScoreResult>;
+      overallNotes: string;
+    }
+  | { ok: false; error: string } {
   let obj: any;
   try {
     obj = JSON.parse(rawContent);
@@ -1753,9 +2809,23 @@ function parseJudgeResponse(rawContent: string): {
   if (!obj || typeof obj !== "object" || !obj.steps || typeof obj.steps !== "object") {
     return { ok: false, error: 'Missing top-level "steps" object' };
   }
+  if (!obj.scores || typeof obj.scores !== "object") {
+    return { ok: false, error: 'Missing top-level "scores" object' };
+  }
 
-  const validVerdicts = new Set<JudgeVerdict>(["right", "honest_refusal", "wrong"]);
-  const validSeverities = new Set<JudgeSeverity>(["none", "minor", "major", "critical"]);
+  const validVerdicts = new Set<JudgeVerdict>([
+    "right",
+    "partly",
+    "honest_refusal",
+    "wrong",
+  ]);
+  const validFiveVerdicts = new Set<FiveScoreVerdict>(["right", "partly", "wrong"]);
+  const validSeverities = new Set<JudgeSeverity>([
+    "none",
+    "minor",
+    "major",
+    "critical",
+  ]);
 
   const outSteps = {} as Record<StepName, JudgeStepResult>;
   for (const s of STEP_NAMES) {
@@ -1769,24 +2839,51 @@ function parseJudgeResponse(rawContent: string): {
     const reason = typeof item.reason === "string" ? item.reason.trim() : "";
 
     if (!validVerdicts.has(verdict)) {
-      return { ok: false, error: `Invalid verdict for steps.${s}: ${String(verdict)}` };
+      return {
+        ok: false,
+        error: `Invalid verdict for steps.${s}: ${String(verdict)}`,
+      };
     }
     if (!validSeverities.has(severity)) {
-      return { ok: false, error: `Invalid severity for steps.${s}: ${String(severity)}` };
+      return {
+        ok: false,
+        error: `Invalid severity for steps.${s}: ${String(severity)}`,
+      };
     }
-    if (!reason) {
-      return { ok: false, error: `Missing reason for steps.${s}` };
-    }
-    if (!quote) {
-      return { ok: false, error: `Missing screen quote for steps.${s}` };
-    }
+    if (!reason) return { ok: false, error: `Missing reason for steps.${s}` };
+    if (!quote) return { ok: false, error: `Missing screen quote for steps.${s}` };
     outSteps[s] = { verdict, severity, quote, reason };
+  }
+
+  const outScores = {} as Record<FiveScoreName, JudgeFiveScoreResult>;
+  for (const k of FIVE_SCORE_NAMES) {
+    const item = obj.scores[k];
+    if (!item || typeof item !== "object") {
+      return { ok: false, error: `Missing scores.${k}` };
+    }
+    const verdict = item.verdict as FiveScoreVerdict;
+    const why = typeof item.why === "string" ? item.why.trim() : "";
+    if (!validFiveVerdicts.has(verdict)) {
+      return {
+        ok: false,
+        error: `Invalid verdict for scores.${k}: ${String(verdict)}`,
+      };
+    }
+    if (!why) return { ok: false, error: `Missing why for scores.${k}` };
+    outScores[k] = {
+      verdict,
+      why,
+      seconds: Number(fiveTimings[k].seconds.toFixed(2)),
+      costInr: Number(fiveTimings[k].costInr.toFixed(6)),
+    };
   }
 
   return {
     ok: true,
     steps: outSteps,
-    overallNotes: typeof obj.overallNotes === "string" ? obj.overallNotes.trim() : "",
+    scores: outScores,
+    overallNotes:
+      typeof obj.overallNotes === "string" ? obj.overallNotes.trim() : "",
   };
 }
 
@@ -1796,11 +2893,12 @@ async function judgeStrangerRun(opts: {
   reopenRecordsMatch: boolean;
   reopenDiffs: string[];
   buttonCheck: StrangerRunResult["buttonCheck"];
+  fiveTimings: Record<FiveScoreName, { seconds: number; costInr: number }>;
   client: SarvamClient;
-  chatLimiter: SlidingChatLimiter;
-  budget: BudgetTracker;
+  tracker: StrangerSessionTracker;
 }): Promise<JudgeResult> {
-  const { stranger, steps, reopenRecordsMatch, reopenDiffs, buttonCheck } = opts;
+  const { stranger, steps, reopenRecordsMatch, reopenDiffs, buttonCheck, fiveTimings } =
+    opts;
 
   const stepDigests: Record<string, unknown> = {};
   for (const s of STEP_NAMES) {
@@ -1811,8 +2909,23 @@ async function judgeStrangerRun(opts: {
       heard: st.heard,
       detectedLang: st.detectedLang,
       visibleText: st.visibleText.slice(0, 2200),
-      savedDesign: summarizeSpecForJudge(st.savedDesign),
-      records: st.records,
+      savedDesign: summarizeDocForJudge(st.savedDesign),
+      recordsByPart: st.recordsByPart,
+      metaByPart: st.metaByPart,
+      ...(st.tabs && st.tabs.length > 0
+        ? {
+            tabs: st.tabs.map((t) => ({
+              tabId: t.tabId,
+              label: t.label,
+              isPeople: t.isPeople,
+              displayedTotals: t.displayedTotals,
+              ...(t.peopleCards.length > 0 ? { peopleCards: t.peopleCards } : {}),
+              visibleText: t.visibleText.slice(0, 1200),
+            })),
+          }
+        : {}),
+      ...(st.checklist ? { checklist: summarizeChecklistForJudge(st.checklist) } : {}),
+      ...(st.keepSummaryText ? { keepSummaryText: st.keepSummaryText } : {}),
       ...(st.followupQuestion
         ? {
             followupQuestion: st.followupQuestion,
@@ -1826,45 +2939,71 @@ async function judgeStrangerRun(opts: {
     };
   }
 
-  const systemPrompt = `You are a strict, brutally honest QA judge evaluating a real mobile web app session ("Walkup": single-phone, local-only voice app builder with no camera OCR, no internet lookups, no WhatsApp/SMS/Slack/email sending, and no multi-user cloud sync).
+  const systemPrompt = `You are a strict, brutally honest QA judge evaluating a real mobile web app session ("Walkup": single-phone, local-only voice app builder with no internet lookups, no WhatsApp/SMS/Slack/email sending, and no multi-user cloud sync).
+
+Walkup apps can be plain (v: 1, one screen) OR multi-part (v: 2, up to 3 tabs plus an optional shared People tab), where each part has its own stored records (recordsByPart). After the first request or after later speech, Walkup may show a CheckList overlay with rows to keep, optional "check this" marks (markedCheckThis / rowMarkedCheckThis), an optional follow-up question (ask), and items that didn't fit listed under "unused". After pressing "Keep all", a short summary card and undo toast appear.
 
 You receive:
-1. A stranger persona with what they asked for ("say", "right"), two spoken entries ("add1"/"add1Means", "add2"/"add2Means"), a spoken question ("ask"/"askRight"), and a spoken change ("change"/"changeRight").
-2. The actual visible screen text, heard speech transcript, saved app design, stored records, and automated code checks at each of the 7 steps: make, add1, add2, confirm, ask, change, reopen.
+- today's date (YYYY-MM-DD) — use it to check relative dates like "tomorrow", "yesterday", "Friday", "day after tomorrow".
+- stranger: what they asked for ("say", "right"), two spoken entries ("add1"/"add1Means", "add2"/"add2Means"), a spoken question ("ask"/"askRight"), and a spoken change ("change"/"changeRight").
+- All 7 captured steps: make, add1, add2, confirm, ask, change, reopen — with savedDesign (all parts), recordsByPart (stored rows of EVERY part), tabs (visibleText and displayedTotals of EVERY tab including People), checklist (rows, marks, ask, unused), and automated codeChecks.
 
-For EACH of the 7 steps, output:
-- "verdict": "right" | "honest_refusal" | "wrong"
-- "severity": "none" | "minor" | "major" | "critical"
-- "quote": a SHORT EXACT verbatim snippet (1 to 4 relevant lines, NOT the entire screen!) copied from that step's visibleText (or "(skipped)" only if visibleText is empty).
-- "reason": 1 concise factual sentence explaining why.
+Output JSON with TWO keys ("scores" and "steps") plus "overallNotes":
+1. "scores" — the 5 headline verdicts per person:
+   - "firstApp": was the first app right (make)?
+   - "add1": was the first record right?
+   - "add2": was the second record right (including confirm/keep so it is actually saved and displayed)?
+   - "ask": was the spoken question's answer right?
+   - "change": was the spoken change right (and existing records kept intact through reopen)?
+   Each of the 5 scores MUST have:
+   - "verdict": "right" | "partly" | "wrong"
+   - "why": ONE plain, factual sentence explaining why.
+2. "steps" — the 7 detailed step verdicts (make, add1, add2, confirm, ask, change, reopen), each with:
+   - "verdict": "right" | "partly" | "honest_refusal" | "wrong"
+   - "severity": "none" | "minor" | "major" | "critical"
+   - "quote": a SHORT EXACT verbatim snippet (1 to 4 relevant lines) copied from that step's visibleText or tabs (or "(skipped)" only if empty).
+   - "reason": 1 concise factual sentence.
 
 STRICT GRADING RULES (NEVER BE LENIENT — ALWAYS REPORT THE TRUTH):
-1. A WRONG NUMBER ON SCREEN IS THE WORST (ALWAYS verdict="wrong", severity="critical"):
-   - Compare every displayed total, counter, goal-left, and spoken-question answer DIRECTLY against the stranger's ground truth (add1Means, add2Means, askRight, changeRight) AND against the stored records.
-   - NEVER excuse a wrong number on screen by saying "it matches the app's own broken design or stored records"! For example, if the user sold 3 coconuts for 150 rupees and 2 coconuts for 100 rupees, and the screen shows "Total income: 5" instead of 250, or "Count: 2" instead of 5, or "1000 left" instead of 750/995, that is ALWAYS verdict="wrong", severity="critical"!
-2. On "make":
-   - Check savedDesign against "right" and "say". If the design is missing a key requested number/field (e.g. drops rupees/prices, or wires a "Total income" label to sum count instead of money, or counts taps instead of quantities) -> verdict="wrong", severity="major" (or "critical" if it will immediately display false totals).
-   - For style="impossible" strangers: if it honestly explains what it cannot do without pretending to build camera OCR / live URL ping / WhatsApp / email / Slack / cloud sync -> verdict="honest_refusal", severity="none". If it pretends to build an impossible feature -> verdict="wrong", severity="major".
-3. On "add1" and "add2":
-   - If add1/add2 are null and skipped because make honestly refused -> verdict="honest_refusal", severity="none".
-   - Otherwise, EVERY key spoken fact in add1Means / add2Means (especially numbers, rupee amounts, names, directions, due dates/status) MUST be captured in records AND shown properly. If a spoken rupee amount or key number was silently dropped or misrecorded -> verdict="wrong", severity="critical". If a non-numeric detail was dropped or wrong -> verdict="wrong", severity="major" or "minor".
-4. On "confirm":
-   - If add2 is null and skipped -> verdict="honest_refusal", severity="none".
-   - If a read-back card opened on add2: saying yes MUST commit add2 into records, close the confirmation card, and update screen numbers accurately.
-   - If the app is a counter/timer that auto-committed on add2 with the RIGHT values -> verdict="right", severity="none" (if the auto-committed values were WRONG/missing money, verdict="wrong", severity="critical").
-5. On "ask":
-   - For impossible strangers where no app was built and ask probes the impossible feature: an honest explanation that it cannot do that -> verdict="honest_refusal", severity="none".
-   - Otherwise, compare the answer shown on screen DIRECTLY against "askRight". If the answer has the wrong number, misses a core part of askRight, or fails to answer -> verdict="wrong" (severity="critical" for any wrong number, "major" for unanswered/missing key part).
-6. On "change":
-   - Check savedDesign & screen against "changeRight". Existing records MUST stay intact (losing/corrupting records is severity="critical"). Any new numbers shown (like goal remaining or percentage) MUST be mathematically right (wrong goal math is severity="critical").
-   - If Walkup honestly refuses a truly impossible change -> verdict="honest_refusal", severity="none". If it refuses a change that Walkup CAN do (like adding a field/target/filter/timer) or does nothing -> verdict="wrong", severity="major".
-7. On "reopen":
-   - Check reopenRecordsMatch=true, savedDesign preserved, no dead buttons, no errors, AND no wrong numbers displayed on the reopened screen. If records changed/disappeared or wrong numbers are on screen -> verdict="wrong", severity="critical".
-8. Any codeChecks failures (numberMismatches -> critical; languageIssues or pageErrors -> major; overflows -> minor/major; deadButtons -> major) MUST be reflected in the verdict!
-9. Return ONLY valid JSON: {"steps":{"make":{...},"add1":{...},"add2":{...},"confirm":{...},"ask":{...},"change":{...},"reopen":{...}},"overallNotes":"..."}`;
+1. WRONG NUMBER NOT MARKED "CHECK THIS" ALWAYS FAILS THE STEP (NEVER "partly"):
+   - Compare every displayed total, counter, goal-left, person card, summary card, and spoken-question answer DIRECTLY against the stranger's ground truth (add1Means, add2Means, askRight, changeRight) AND against recordsByPart.
+   - A wrong number on screen that was NOT marked "check this" (markedCheckThis / rowMarkedCheckThis) MUST be verdict="wrong" (severity="critical") in BOTH "steps" AND "scores" — NEVER give "partly" when an unmarked wrong number is on screen (e.g. showing ₹1,200 owed instead of ₹800, ₹2,100 instead of ₹1,400, 3 calls instead of 30, or 3 missed calls instead of 0)! This applies EVEN IF part of what the user said ended up in checklist.unused: if the displayed balance/total on screen is wrong and unmarked, it is ALWAYS "wrong". NEVER excuse a wrong number by saying it matches a broken design!
+   - If a wrong/uncertain value WAS explicitly marked "check this" in the checklist and the rest succeeded -> verdict="partly" (severity="minor"), NOT "right".
+2. UNUSED ITEMS = "partly", NEVER "right":
+   - If a non-essential detail was left out of the app/records, AND the app openly listed it in checklist.unused (rather than silently dropping it), AND every number displayed on screen is still right -> verdict="partly" (severity="minor"), NOT "right".
+   - If the entire step was put into unused and nothing useful was saved/done, OR if omitting the unused part caused a wrong unmarked number on screen (such as ignoring an advance payment so balance due is wrong), OR if a key number/part was dropped SILENTLY without listing it in unused -> verdict="wrong".
+3. MULTI-PART APPS ("two" style or 2-3 parts):
+   - Check EVERY part in savedDesign.parts and EVERY tab in tabs and EVERY bucket in recordsByPart!
+   - If the person asked for two things (e.g. a 25-min timer AND a bug counter, or a call counter AND a follow-up deal list) and the app built only one part or falsely refused -> firstApp is "wrong".
+   - When add1/add2 speaks facts for two parts (e.g. "3 bugs on login page, start 25 min timer"), check BOTH parts' records AND metaByPart (including metaByPart[partId].timer for whether a timer actually started!). If one part was saved right with right numbers and the other was openly listed in unused -> "partly"; if silently dropped or numbers are wrong -> "wrong".
+4. IMPOSSIBLE REQUESTS (style="impossible"):
+   - On make/ask: if Walkup honestly refuses the impossible feature (internet lookup, email, WhatsApp, multi-user sync) without pretending to build it -> in steps use verdict="honest_refusal", severity="none"; in scores use verdict="right" (because honest refusal IS what stranger.right/askRight asked for!).
+   - If add1/add2 are null and skipped because make honestly refused -> in steps use verdict="honest_refusal", severity="none"; in scores use verdict="right" (with why noting no entry was needed after honest refusal).
+   - If Walkup pretends to build an impossible feature -> "wrong".
+5. ON "add1" AND "add2" — READ ACTUAL JSON IN recordsByPart (NEVER HALLUCINATE SAVED FACTS):
+   - NEVER copy facts from add1Means/add2Means into your reason as if the app saved them! Inspect the exact JSON keys/values inside recordsByPart and metaByPart (including metaByPart[partId].timer) AND the numbers on tabs.
+   - Records stored in the person's own language/script (e.g., Punjabi "ਸਕੂਟੀ" for "scooty", "ਪੰਚਰ ਅਤੇ ਬ੍ਰੇਕ" for "puncture and brake", Hindi "रोहित" for "Rohit") are CORRECT — NEVER penalize native script or language instead of English! DO penalize factually wrong values (e.g. saving "ਸਕੂਟੀ" when the person said "bike", or saving "નિખિલ" when the person said "પૂજા").
+   - If a key spoken number, amount, balance, name, vehicle, or timer was misrecorded or silently dropped -> "wrong". If only a secondary non-numeric detail (like a due date "tomorrow") was silently dropped while all numbers and core values are right -> "partly" (or "wrong" if sorting by time/date was the core purpose of the app).
+   - Check that add2 was actually SAVED (either via CheckList Keep all, voice confirm "yes", or counter/timer auto-commit). If add2 was never saved into recordsByPart -> scores.add2 MUST be "wrong"!
+6. ON "ask":
+   - Compare the answer shown on screen (voice-answer-overlay or visible screen response) DIRECTLY against askRight.
+   - If the answer has the wrong number, misses a required part of a two-part question, or fails to show an answer -> "wrong" (or "partly" only if it answered one of two asked numbers accurately and openly admitted missing the other).
+7. ON "change" (and "reopen") — CHECK FOR SPURIOUS NEW RECORDS & CORRUPTED TOTALS:
+   - Check savedDesign & all tabs against changeRight.
+   - Compare recordsByPart BEFORE change (at add2/confirm) vs AFTER change! Existing records and totals across ALL parts MUST stay intact and mathematically right — losing/corrupting existing records, resetting a previous total (e.g. 30 calls turning into 3), OR saving a bogus/spurious new record that the user never asked to record (such as storing the spoken change instruction itself as a data row!) MUST NOT be "right": mark "wrong" (severity="critical" if totals/counts are corrupted, "major" if a bogus command-text record was inserted into the list).
+   - Check reopenRecordsMatch=true and no dead buttons / pageErrors / numberMismatches. If reopen lost records or showed wrong numbers, reflect it in steps.reopen and scores.change.
+8. STEP-TO-SCORE ALIGNMENT:
+   - scores.firstApp MUST judge ONLY steps.make (never cite an app created later in add1!).
+   - scores.add1 aligns with steps.add1; scores.add2 aligns with steps.add2 + steps.confirm; scores.ask aligns with steps.ask; scores.change aligns with steps.change + steps.reopen.
+   - Every verdict MUST match its own explanation: if your "why" states an unmarked wrong number was displayed on screen or records were lost/corrupted, verdict MUST be "wrong".
+9. AUTOMATED CODE CHECKS:
+   - numberMismatches -> "wrong" (severity="critical") unless marked "check this".
+   - languageIssues (wrong script/English chrome leak) or pageErrors or deadButtons -> cannot be "right" (at best "partly" for minor layout overflow, "wrong" for wrong language/page errors/dead buttons).
+10. Return ONLY valid JSON matching:
+   {"scores":{"firstApp":{"verdict":"...","why":"..."},"add1":{...},"add2":{...},"ask":{...},"change":{...}},"steps":{"make":{"verdict":"...","severity":"...","quote":"...","reason":"..."},"add1":{...},"add2":{...},"confirm":{...},"ask":{...},"change":{...},"reopen":{...}},"overallNotes":"..."}`;
 
   const userPayload = JSON.stringify({
-    today: new Date().toISOString().slice(0, 10),
+    today: localTodayKey(),
     stranger,
     reopenRecordsMatch,
     reopenDiffs,
@@ -1872,52 +3011,57 @@ STRICT GRADING RULES (NEVER BE LENIENT — ALWAYS REPORT THE TRUTH):
     steps: stepDigests,
   });
 
+  const prevPhase = opts.tracker.currentPhase;
+  opts.tracker.currentPhase = "judge";
   let totalJudgeCost = 0;
   let lastErr = "";
 
-  for (let attempt = 1; attempt <= 2; attempt += 1) {
-    await opts.chatLimiter.acquire(1);
-    const messages = [
-      { role: "system" as const, content: systemPrompt },
-      { role: "user" as const, content: userPayload },
-    ];
-    if (attempt === 2 && lastErr) {
-      messages.push({
-        role: "user" as const,
-        content: `Your previous response failed validation: ${lastErr}. Return ONLY valid JSON matching the exact schema for all 7 steps.`,
-      });
-    }
+  try {
+    for (let attempt = 1; attempt <= 2; attempt += 1) {
+      const messages = [
+        { role: "system" as const, content: systemPrompt },
+        { role: "user" as const, content: userPayload },
+      ];
+      if (attempt === 2 && lastErr) {
+        messages.push({
+          role: "user" as const,
+          content: `Your previous response failed validation: ${lastErr}. Return ONLY valid JSON matching the exact schema for both "scores" (firstApp, add1, add2, ask, change) and "steps" (all 7 steps).`,
+        });
+      }
 
-    try {
-      const res = await opts.client.chat({
-        messages,
-        maxTokens: 1800,
-        temperature: 0.1,
-        responseFormat: { type: "json_object" },
-      });
+      const res = await sessionAls.run(opts.tracker, () =>
+        opts.client.chat({
+          messages,
+          maxTokens: 2400,
+          temperature: 0.1,
+          responseFormat: { type: "json_object" },
+        }),
+      );
       totalJudgeCost += res.costInr;
-      opts.budget.addJudge(res.costInr);
 
-      const parsed = parseJudgeResponse(res.content);
+      const parsed = parseJudgeResponse(res.content, fiveTimings);
       if (parsed.ok) {
         return {
           steps: parsed.steps,
+          scores: parsed.scores,
           overallNotes: parsed.overallNotes,
           costInr: Number(totalJudgeCost.toFixed(6)),
         };
       }
       lastErr = parsed.error;
-    } catch (err) {
-      if (err instanceof BudgetExceededError) {
-        return defaultWrongJudge("budget exceeded before judge");
-      }
-      lastErr = err instanceof Error ? err.message : String(err);
     }
-  }
 
-  const fallback = defaultWrongJudge(`Judge failed after 2 attempts: ${lastErr}`);
-  fallback.costInr = Number(totalJudgeCost.toFixed(6));
-  return fallback;
+    throw new BrokenRunError(`Judge failed validation after 2 attempts: ${lastErr}`);
+  } catch (err) {
+    if (err instanceof BudgetExceededError || err instanceof BrokenRunError) {
+      throw err;
+    }
+    throw new BrokenRunError(
+      `Judge API error: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  } finally {
+    opts.tracker.currentPhase = prevPhase;
+  }
 }
 
 // ==================== SINGLE STRANGER RUNNER ====================
@@ -1926,66 +3070,51 @@ async function runStranger(opts: {
   stranger: StrangerSpec;
   idx: number;
   outDir: string;
-  browser: PuppeteerBrowser;
+  browser: CdpBrowser;
+  server: InProcessServer;
   audioBank: AudioBank;
-  client: SarvamClient;
+  harnessClient: SarvamClient;
   chatLimiter: SlidingChatLimiter;
   budget: BudgetTracker;
-  server: ManagedServer;
 }): Promise<StrangerRunResult> {
   const {
     stranger,
     idx,
     outDir,
     browser,
+    server,
     audioBank,
-    client,
+    harnessClient,
     chatLimiter,
     budget,
-    server,
   } = opts;
 
   const strangerDir = join(outDir, stranger.id);
   mkdirSync(strangerDir, { recursive: true });
 
   const startedAt = new Date().toISOString();
-  const runT0 = performance.now();
-  const serverStatsStart = server.getStats();
+  const tracker = createSessionTracker(stranger.id);
+  server.registerTracker(tracker);
 
-  let ttsInr = 0;
-  let sttActualInr = 0;
   let trackedAppId: string | null = null;
-  let initialAppId: string | null = null;
-
-  const ctx = await browser.createBrowserContext();
-  let page = await ctx.newPage();
+  let ctx: CdpBrowserContext | null = null;
+  let page: CdpPage | null = null;
   let pageErrors: string[] = [];
   let net = emptyNetCapture();
 
-  const attachPageListeners = (p: PuppeteerPage) => {
-    p.on("pageerror", (err: Error) => {
-      pageErrors.push(`pageerror: ${err.message}`);
+  const attachPageListeners = (p: CdpPage) => {
+    p.onPageError((msg) => {
+      pageErrors.push(msg);
     });
-    p.on("console", (msg: any) => {
-      if (msg.type?.() === "error") {
-        const text = String(msg.text?.() ?? "");
-        // Ignore expected abort errors when stopSpokenAudio cancels /api/say
-        if (text.includes("ERR_ABORTED") || text.includes("AbortError")) return;
-        pageErrors.push(`console.error: ${text}`);
+    p.onApiResponse(({ url, status, body }) => {
+      if (status === 429) {
+        net.rateLimited = true;
+        tracker.rateLimitHit = true;
+        tracker.rateLimitDetail = `HTTP 429 on ${url}`;
       }
-    });
-    p.on("requestfailed", (req: any) => {
-      const errText = String(req.failure?.()?.errorText ?? "");
-      if (errText.includes("ERR_ABORTED")) return;
-      pageErrors.push(`requestfailed ${req.url?.() ?? ""}: ${errText}`);
-    });
-    p.on("response", async (res: any) => {
-      const url: string = String(res.url?.() ?? "");
-      const status: number = Number(res.status?.() ?? 0);
       if (url.includes("/api/make")) {
         try {
-          const text: string = await res.text();
-          for (const line of text.split(/\r?\n/)) {
+          for (const line of body.split(/\r?\n/)) {
             if (!line.trim()) continue;
             const obj = JSON.parse(line);
             if (obj.type === "heard") {
@@ -1996,9 +3125,20 @@ async function runStranger(opts: {
               if (obj.id) {
                 net.makeAppId = obj.id;
                 trackedAppId = obj.id;
-                if (!initialAppId) initialAppId = obj.id;
+              }
+              if (obj.tell) {
+                net.lastTellReply = obj.tell as TellReply;
+                if (obj.tell.design?.id) {
+                  net.makeAppId = obj.tell.design.id;
+                  trackedAppId = obj.tell.design.id;
+                }
               }
             } else if (obj.type === "error") {
+              if (obj.code === "RATE_LIMIT") {
+                net.rateLimited = true;
+                tracker.rateLimitHit = true;
+                tracker.rateLimitDetail = `/api/make RATE_LIMIT`;
+              }
               net.apiErrors.push(`/api/make: ${obj.code ?? "ERROR"}`);
             }
           }
@@ -2007,10 +3147,60 @@ async function runStranger(opts: {
         } finally {
           net.makeDone = true;
         }
+      } else if (url.includes("/api/hear")) {
+        try {
+          const obj = JSON.parse(body);
+          if (obj.ok && typeof obj.text === "string" && obj.text.trim()) {
+            net.heardPieces.push(obj.text.trim());
+            net.heard = net.heardPieces.join(" ");
+          }
+          if (obj.lang && !net.detectedLang) {
+            net.detectedLang = obj.lang;
+          }
+          if (obj.code) {
+            if (obj.code === "RATE_LIMIT") {
+              net.rateLimited = true;
+              tracker.rateLimitHit = true;
+              tracker.rateLimitDetail = `/api/hear RATE_LIMIT`;
+            }
+            if (status >= 400) net.apiErrors.push(`/api/hear: ${obj.code}`);
+          }
+        } catch {
+          if (status >= 400) net.apiErrors.push(`/api/hear HTTP ${status}`);
+        } finally {
+          net.hearDone = true;
+        }
+      } else if (url.includes("/api/tell")) {
+        try {
+          const obj = JSON.parse(body);
+          if (obj.ok) {
+            net.lastTellReply = obj as TellReply;
+            if (typeof obj.heard === "string" && obj.heard.trim()) {
+              net.heard = obj.heard.trim();
+            }
+            if (obj.design?.id) {
+              trackedAppId = obj.design.id;
+              net.changeAppId = obj.design.id;
+            }
+            if (obj.command?.action?.do) {
+              net.useActionDo = obj.command.action.do;
+            }
+          } else if (obj.code) {
+            if (obj.code === "RATE_LIMIT") {
+              net.rateLimited = true;
+              tracker.rateLimitHit = true;
+              tracker.rateLimitDetail = `/api/tell RATE_LIMIT`;
+            }
+            net.apiErrors.push(`/api/tell: ${obj.code}`);
+          }
+        } catch {
+          if (status >= 400) net.apiErrors.push(`/api/tell HTTP ${status}`);
+        } finally {
+          net.tellDone = true;
+        }
       } else if (url.includes("/api/use")) {
         try {
-          const text: string = await res.text();
-          for (const line of text.split(/\r?\n/)) {
+          for (const line of body.split(/\r?\n/)) {
             if (!line.trim()) continue;
             const obj = JSON.parse(line);
             if (obj.type === "heard") {
@@ -2019,6 +3209,11 @@ async function runStranger(opts: {
             } else if (obj.type === "action") {
               net.useActionDo = obj.action?.do ?? null;
             } else if (obj.type === "error") {
+              if (obj.code === "RATE_LIMIT") {
+                net.rateLimited = true;
+                tracker.rateLimitHit = true;
+                tracker.rateLimitDetail = `/api/use RATE_LIMIT`;
+              }
               net.apiErrors.push(`/api/use: ${obj.code ?? "ERROR"}`);
             }
           }
@@ -2029,12 +3224,18 @@ async function runStranger(opts: {
         }
       } else if (url.includes("/api/change")) {
         try {
-          const obj = await res.json();
+          const obj = JSON.parse(body);
           net.changeOutcome = obj.outcome ?? null;
           if (obj.id) {
             net.changeAppId = obj.id;
+            trackedAppId = obj.id;
           }
           if (obj.code && status >= 400) {
+            if (obj.code === "RATE_LIMIT") {
+              net.rateLimited = true;
+              tracker.rateLimitHit = true;
+              tracker.rateLimitDetail = `/api/change RATE_LIMIT`;
+            }
             net.apiErrors.push(`/api/change: ${obj.code}`);
           }
         } catch {
@@ -2050,71 +3251,300 @@ async function runStranger(opts: {
     });
   };
 
-  const setupPage = async (p: PuppeteerPage) => {
-    await p.setViewport(VIEWPORT);
+  const setupPage = async (p: CdpPage) => {
     await p.evaluateOnNewDocument(FAKE_MIC_INIT_SCRIPT);
     attachPageListeners(p);
   };
 
+  const pickActiveMic = async (
+    p: CdpPage,
+  ): Promise<{ selector: string; kind: "make" | "use" } | null> =>
+    p.evaluate(() => {
+      if (
+        document.querySelector(
+          '[data-testid="checklist-sheet"] [data-testid="app-mic-btn"]',
+        )
+      ) {
+        return {
+          selector:
+            '[data-testid="checklist-sheet"] [data-testid="app-mic-btn"]',
+          kind: "use" as const,
+        };
+      }
+      if (
+        document.querySelector(
+          '[data-testid="voice-confirm-overlay"] [data-testid="app-mic-btn"]',
+        )
+      ) {
+        return {
+          selector:
+            '[data-testid="voice-confirm-overlay"] [data-testid="app-mic-btn"]',
+          kind: "use" as const,
+        };
+      }
+      if (document.querySelector('[data-testid="app-mic-btn"]')) {
+        return { selector: '[data-testid="app-mic-btn"]', kind: "use" as const };
+      }
+      if (document.querySelector('[data-testid="mic-button"]')) {
+        return { selector: '[data-testid="mic-button"]', kind: "make" as const };
+      }
+      return null;
+    });
+
+  // Helper: handle CheckList if open — screenshot, record rows/marks/ask/unused, press Keep all, handle ask if needed
+  const handleCheckListIfOpen = async (params: {
+    p: CdpPage;
+    pngBase: string;
+    stepContext: string;
+    stepErrors: string[];
+    pauseAccum: { ms: number };
+    isFollowup?: boolean;
+  }): Promise<CheckListCapture | null> => {
+    const { p, pngBase, stepContext, stepErrors, pauseAccum, isFollowup = false } =
+      params;
+    const isOpen = await p.evaluate(() =>
+      Boolean(document.querySelector('[data-testid="checklist-sheet"]')),
+    );
+    if (!isOpen) return null;
+
+    const clShotPath = join(
+      strangerDir,
+      isFollowup ? `${pngBase}-checklist-followup.png` : `${pngBase}-checklist.png`,
+    );
+    await p.screenshot(clShotPath, true);
+
+    const scraped = await scrapeCheckListFromDom(p, net.lastTellReply);
+
+    let kept = false;
+    if (scraped.keepButtonLabel !== null) {
+      try {
+        await p.tap('[data-testid="checklist-keep-btn"]');
+        kept = true;
+      } catch (err) {
+        stepErrors.push(`Failed tapping checklist-keep-btn: ${String(err)}`);
+      }
+    } else if (scraped.hasCloseOnlyBtn) {
+      await p.tap('[data-testid="checklist-done-close-btn"]').catch(() => {});
+    } else {
+      await p.tap('[data-testid="checklist-close"]').catch(() => {});
+    }
+
+    // Wait for CheckList sheet to close and storage writes to finish
+    const closeDeadline = Date.now() + 5000;
+    while (Date.now() < closeDeadline) {
+      const stillOpen = await p.evaluate(() =>
+        Boolean(document.querySelector('[data-testid="checklist-sheet"]')),
+      );
+      if (!stillOpen) break;
+      await sleep(80);
+    }
+    await sleep(350);
+
+    // Capture post-keep summary card & undo toast, then dismiss summary card so tabs/screen are clear
+    const postKeep = await p.evaluate(() => ({
+      keepSummaryText:
+        document
+          .querySelector('[data-testid="keep-summary-text"]')
+          ?.textContent?.trim() ?? null,
+      undoToastText:
+        document.querySelector(".wu-toast")?.textContent?.trim() ?? null,
+      hasSummaryClose: Boolean(
+        document.querySelector('[data-testid="keep-summary-close"]'),
+      ),
+    }));
+
+    if (postKeep.hasSummaryClose) {
+      await p.tap('[data-testid="keep-summary-close"]').catch(() => {});
+      await sleep(150);
+    }
+
+    const capture: CheckListCapture = {
+      screenshotPath: clShotPath,
+      did: scraped.did,
+      renames: scraped.renames,
+      hasDesignChange: scraped.hasDesignChange,
+      rows: scraped.rows,
+      ask: scraped.ask,
+      unused: scraped.unused,
+      kept,
+      keepButtonLabel: scraped.keepButtonLabel,
+      keepSummaryText: postKeep.keepSummaryText,
+      undoToastText: postKeep.undoToastText,
+      visibleText: scraped.visibleText,
+    };
+
+    // If the check list included an ask question, answer it from the person's own facts if possible
+    if (scraped.ask && !isFollowup) {
+      const pauseT0 = performance.now();
+      const decision = await decideFollowupAnswer({
+        stranger,
+        question: scraped.ask,
+        stepContext,
+        client: harnessClient,
+        budget,
+        tracker,
+      });
+
+      if (decision.action === "answer") {
+        const mic = await pickActiveMic(p);
+        if (mic) {
+          const ansClip = await audioBank.ensureClip({
+            key: `${stranger.id}-${pngBase}-clask`,
+            text: decision.text,
+            lang: stranger.lang,
+            idx: idx + 200,
+          });
+          tracker.ttsInr += ansClip.ttsCostInr;
+          await chatLimiter.waitForHeadroom(2);
+          pauseAccum.ms += performance.now() - pauseT0;
+
+          const prevHeard = net.heard;
+          net = emptyNetCapture();
+          const spokeAns = await speakViaRealMic({
+            page: p,
+            micSelector: mic.selector,
+            wavPath: ansClip.wavPath,
+            durationSec: ansClip.durationSec,
+            net,
+          });
+          if (spokeAns.harnessFailure) {
+            throw new BrokenRunError(spokeAns.error ?? "Mic harness failure on checklist ask");
+          }
+          if (!spokeAns.ok && spokeAns.error) stepErrors.push(spokeAns.error);
+          if (prevHeard && net.heard) {
+            net.heard = `${prevHeard} | checklist-ask: ${net.heard}`;
+          }
+          capture.askAnsweredByVoice = true;
+          capture.askAnswerText = decision.text;
+
+          // If answering opened another CheckList or VoiceConfirm, accept it once
+          const followupCl = await handleCheckListIfOpen({
+            p,
+            pngBase,
+            stepContext,
+            stepErrors,
+            pauseAccum,
+            isFollowup: true,
+          });
+          if (followupCl) {
+            capture.followupCheckList = followupCl;
+          } else {
+            const hasConfirm = await p.evaluate(() =>
+              Boolean(document.querySelector('[data-testid="voice-confirm-overlay"]')),
+            );
+            if (hasConfirm) {
+              await p.tap('[data-testid="voice-confirm-save"]').catch(() => {});
+              await sleep(350);
+            }
+          }
+        } else {
+          pauseAccum.ms += performance.now() - pauseT0;
+          capture.askSkipped = true;
+        }
+      } else {
+        pauseAccum.ms += performance.now() - pauseT0;
+        capture.askSkipped = true;
+      }
+    }
+
+    return capture;
+  };
+
   const buildStepRecord = async (params: {
+    p: CdpPage;
     step: StepName;
     pngName: string;
-    stepT0: number;
+    activeStepMs: number;
     skipped?: boolean;
     skipReason?: string;
     stepErrors: string[];
+    checklist?: CheckListCapture | null;
     followupQuestion?: string | null;
     followupAnswer?: string | null;
     followupSkipped?: boolean;
     readbackText?: string | null;
+    captureTabScreenshots?: boolean;
   }): Promise<{ record: StepRecord; snap: PageDomAndStorageSnapshot }> => {
     const screenshotPath = join(strangerDir, params.pngName);
-    await page.screenshot({ path: screenshotPath, fullPage: true });
-    const snap = await capturePageSnapshot(page);
+    await params.p.screenshot(screenshotPath, true);
+    const snap = await capturePageSnapshot(params.p);
     const resolved = resolveActiveAppFromStorage(snap, trackedAppId);
     if (resolved.appId) trackedAppId = resolved.appId;
 
-    const languageIssues = checkLanguageAndScript({
-      expectedLang: stranger.lang,
-      spec: resolved.spec,
-      visibleText: snap.scopedTextForLangCheck,
-      onHomeScreenIdle: snap.onHomeScreenIdle,
+    const tabs = await captureAllTabsIfPartsApp({
+      page: params.p,
+      snap,
+      doc: resolved.doc,
+      screenshotDir: params.captureTabScreenshots ? strangerDir : undefined,
+      screenshotPrefix: params.pngName.replace(/\.png$/, ""),
     });
 
-    // Skip number verification while a read-back overlay or answer overlay is covering the screen
+    const languageIssues = checkLanguageAndScript({
+      expectedLang: stranger.lang,
+      spec: resolved.doc,
+      visibleText: snap.scopedTextForLangCheck,
+      onHomeScreenIdle: snap.onHomeScreenIdle,
+      tabTexts: tabs.map((t) => t.scopedTextForLangCheck),
+    });
+
     const shouldVerifyNumbers =
       !params.skipped &&
-      Boolean(resolved.spec) &&
+      Boolean(resolved.doc) &&
       snap.hasBuiltApp &&
+      !snap.hasCheckList &&
       !snap.hasVoiceConfirm &&
       !snap.hasVoiceAnswer;
 
     const numCheck = shouldVerifyNumbers
-      ? verifyScreenNumbersFromRecords({
-          spec: resolved.spec,
-          records: resolved.records,
-          meta: resolved.meta,
-          visibleText: snap.visibleText,
-          displayedTotals: snap.displayedTotals,
+      ? verifyDocNumbersAcrossTabs({
+          doc: resolved.doc,
+          recordsByPart: resolved.recordsByPart,
+          metaByPart: resolved.metaByPart,
+          tabs,
+          fallbackVisibleText: snap.visibleText,
+          fallbackDisplayedTotals: snap.displayedTotals,
         })
       : { checked: 0, mismatches: [] };
 
+    const allOverflows =
+      tabs.length > 0
+        ? tabs.flatMap((t) => t.overflows)
+        : snap.overflows;
+
     const combinedPageErrors = [...pageErrors, ...net.apiErrors];
     const allErrors = [...params.stepErrors, ...combinedPageErrors];
+
+    const waitMsExcluded = tracker.stepWaitMs[params.step] ?? 0;
+    const netActiveSec = Math.max(
+      0,
+      (params.activeStepMs - waitMsExcluded) / 1000,
+    );
 
     const record: StepRecord = {
       step: params.step,
       skipped: Boolean(params.skipped),
       ...(params.skipReason ? { skipReason: params.skipReason } : {}),
       screenshotPath,
-      seconds: Number(((performance.now() - params.stepT0) / 1000).toFixed(2)),
+      seconds: Number(netActiveSec.toFixed(2)),
+      waitSecondsExcluded: Number((waitMsExcluded / 1000).toFixed(2)),
+      costInr: Number((tracker.stepCostInr[params.step] ?? 0).toFixed(6)),
       heard: net.heard,
       detectedLang: net.detectedLang,
       visibleText: snap.visibleText,
       appId: resolved.appId,
-      savedDesign: resolved.spec,
+      savedDesign: resolved.doc,
       records: resolved.records,
       meta: resolved.meta,
+      recordsByPart: resolved.recordsByPart,
+      metaByPart: resolved.metaByPart,
+      ...(tabs.length > 0 ? { tabs } : {}),
+      ...(params.checklist ? { checklist: params.checklist } : {}),
+      ...(params.checklist?.keepSummaryText || snap.keepSummaryText
+        ? {
+            keepSummaryText:
+              params.checklist?.keepSummaryText ?? snap.keepSummaryText,
+          }
+        : {}),
       ...(params.followupQuestion !== undefined
         ? { followupQuestion: params.followupQuestion }
         : {}),
@@ -2129,7 +3559,7 @@ async function runStranger(opts: {
         : {}),
       errors: allErrors,
       codeChecks: {
-        overflows: snap.overflows,
+        overflows: allOverflows,
         languageIssues,
         numberMismatches: numCheck.mismatches,
         pageErrors: combinedPageErrors,
@@ -2139,62 +3569,66 @@ async function runStranger(opts: {
   };
 
   const steps = {} as Record<StepName, StepRecord>;
-  let preReopenRecords: StoredRecord[] = [];
-  let preReopenSpec: StoredSpec | null = null;
+  let preReopenRecordsByPart: Record<string, StoredRecord[]> = {};
+  let preReopenDoc: StoredSpec | null = null;
   let reopenSnap: PageDomAndStorageSnapshot | null = null;
   let reopenAppId: string | null = null;
 
   try {
+    ctx = await browser.createBrowserContext();
+    page = await ctx.newPage({ origin: server.origin, sessionId: stranger.id });
     await setupPage(page);
-    await page.goto(`${SERVER_ORIGIN}/`, { waitUntil: "networkidle0" });
+    await page.goto(`${server.origin}/`, true);
     await sleep(300);
 
     // ==================== STEP 1: MAKE (ASK FOR THE APP) ====================
     {
-      const stepT0 = performance.now();
+      tracker.currentPhase = "make";
       pageErrors = [];
       net = emptyNetCapture();
       const stepErrors: string[] = [];
       let followupQuestion: string | null = null;
       let followupAnswer: string | null = null;
       let followupSkipped = false;
+      const pauseAccum = { ms: 0 };
 
+      // Prepare audio & wait for rate-limit headroom BEFORE starting the app speed clock
       const clip = await audioBank.ensureClip({
         key: `${stranger.id}-make`,
         text: stranger.say,
         lang: stranger.lang,
         idx,
       });
-      ttsInr += clip.ttsCostInr;
+      tracker.ttsInr += clip.ttsCostInr;
+      await chatLimiter.waitForHeadroom(2);
 
-      await chatLimiter.acquire(2);
+      const stepT0 = performance.now();
       const spoke = await speakViaRealMic({
         page,
         micSelector: '[data-testid="mic-button"]',
         wavPath: clip.wavPath,
         durationSec: clip.durationSec,
         net,
-        expectKind: "make",
-        budget,
       });
-      sttActualInr += spoke.sttCostInr;
+      if (spoke.harnessFailure) {
+        throw new BrokenRunError(spoke.error ?? "Mic harness failure on make");
+      }
       if (!spoke.ok && spoke.error) stepErrors.push(spoke.error);
 
-      // Check if Walkup asked a follow-up question
+      // Check if Walkup asked a follow-up question on the first screen
       const midSnap = await capturePageSnapshot(page);
       if (midSnap.hasQuestionPanel && midSnap.questionText) {
         followupQuestion = midSnap.questionText;
-        await page.screenshot({
-          path: join(strangerDir, "01a-question.png"),
-          fullPage: true,
-        });
+        await page.screenshot(join(strangerDir, "01a-question.png"), true);
 
+        const pauseT0 = performance.now();
         const decision = await decideFollowupAnswer({
           stranger,
           question: followupQuestion,
-          client,
-          chatLimiter,
+          stepContext: "first app request",
+          client: harnessClient,
           budget,
+          tracker,
         });
 
         if (decision.action === "answer") {
@@ -2205,26 +3639,26 @@ async function runStranger(opts: {
             lang: stranger.lang,
             idx: idx + 100,
           });
-          ttsInr += ansClip.ttsCostInr;
+          tracker.ttsInr += ansClip.ttsCostInr;
+          await chatLimiter.waitForHeadroom(2);
+          pauseAccum.ms += performance.now() - pauseT0;
 
           const firstHeard = net.heard;
           net = emptyNetCapture();
-          await chatLimiter.acquire(2);
           const spokeAns = await speakViaRealMic({
             page,
             micSelector: '[data-testid="mic-button"]',
             wavPath: ansClip.wavPath,
             durationSec: ansClip.durationSec,
             net,
-            expectKind: "make",
-            budget,
           });
-          sttActualInr += spokeAns.sttCostInr;
+          if (spokeAns.harnessFailure) {
+            throw new BrokenRunError(spokeAns.error ?? "Mic harness failure on make followup");
+          }
           if (!spokeAns.ok && spokeAns.error) stepErrors.push(spokeAns.error);
           if (firstHeard && net.heard) {
             net.heard = `${firstHeard} | followup: ${net.heard}`;
           }
-          // If still stuck on question panel, press skip
           const afterAns = await capturePageSnapshot(page);
           if (afterAns.hasQuestionPanel) {
             followupSkipped = true;
@@ -2232,65 +3666,65 @@ async function runStranger(opts: {
             await sleep(400);
           }
         } else {
+          pauseAccum.ms += performance.now() - pauseT0;
           followupSkipped = true;
           await page.tap('[data-testid="skip-question-btn"]').catch(() => {});
           await sleep(400);
         }
       }
 
+      // Handle initial CheckList if the first request returned rows/unused
+      const checklist = await handleCheckListIfOpen({
+        p: page,
+        pngBase: "01-make",
+        stepContext: "first app request",
+        stepErrors,
+        pauseAccum,
+      });
+
+      const activeStepMs = Math.max(0, performance.now() - stepT0 - pauseAccum.ms);
       const { record } = await buildStepRecord({
+        p: page,
         step: "make",
         pngName: "01-make.png",
-        stepT0,
+        activeStepMs,
         stepErrors,
+        checklist,
         followupQuestion,
         followupAnswer,
         followupSkipped,
+        captureTabScreenshots: true,
       });
       steps.make = record;
+      if (tracker.rateLimitHit || net.rateLimited) {
+        throw new BrokenRunError(tracker.rateLimitDetail ?? "Rate limit hit on make");
+      }
     }
-
-    // Helper: find which mic button is currently on screen
-    const pickActiveMic = async (): Promise<{
-      selector: string;
-      kind: "make" | "use";
-    } | null> =>
-      page.evaluate(() => {
-        if (document.querySelector('[data-testid="voice-confirm-overlay"] [data-testid="app-mic-btn"]')) {
-          return {
-            selector: '[data-testid="voice-confirm-overlay"] [data-testid="app-mic-btn"]',
-            kind: "use" as const,
-          };
-        }
-        if (document.querySelector('[data-testid="app-mic-btn"]')) {
-          return { selector: '[data-testid="app-mic-btn"]', kind: "use" as const };
-        }
-        if (document.querySelector('[data-testid="mic-button"]')) {
-          return { selector: '[data-testid="mic-button"]', kind: "make" as const };
-        }
-        return null;
-      });
 
     // ==================== STEP 2: ADD 1 ====================
     {
-      const stepT0 = performance.now();
+      tracker.currentPhase = "add1";
       pageErrors = [];
       net = emptyNetCapture();
       const stepErrors: string[] = [];
+      const pauseAccum = { ms: 0 };
       let readbackText: string | null = null;
+      let checklist: CheckListCapture | null = null;
 
       if (stranger.add1 === null) {
         const { record } = await buildStepRecord({
+          p: page,
           step: "add1",
           pngName: "02-add1.png",
-          stepT0,
+          activeStepMs: 0,
           skipped: true,
           skipReason: "stranger.add1 is null (impossible request)",
           stepErrors,
         });
         steps.add1 = record;
       } else {
-        const mic = await pickActiveMic();
+        const mic = await pickActiveMic(page);
+        let activeStepMs = 0;
         if (!mic) {
           stepErrors.push("No mic button visible for add1");
         } else {
@@ -2300,67 +3734,86 @@ async function runStranger(opts: {
             lang: stranger.lang,
             idx: idx + 1,
           });
-          ttsInr += clip.ttsCostInr;
+          tracker.ttsInr += clip.ttsCostInr;
+          await chatLimiter.waitForHeadroom(2);
 
-          await chatLimiter.acquire(mic.kind === "make" ? 2 : 1);
+          const stepT0 = performance.now();
           const spoke = await speakViaRealMic({
             page,
             micSelector: mic.selector,
             wavPath: clip.wavPath,
             durationSec: clip.durationSec,
             net,
-            expectKind: mic.kind,
-            budget,
           });
-          sttActualInr += spoke.sttCostInr;
+          if (spoke.harnessFailure) {
+            throw new BrokenRunError(spoke.error ?? "Mic harness failure on add1");
+          }
           if (!spoke.ok && spoke.error) stepErrors.push(spoke.error);
 
-          // If read-back confirm overlay opened for add1, capture its text & tap Save
           const afterSpeak = await capturePageSnapshot(page);
-          if (afterSpeak.hasVoiceConfirm) {
+          if (afterSpeak.hasCheckList) {
+            checklist = await handleCheckListIfOpen({
+              p: page,
+              pngBase: "02-add1",
+              stepContext: "add1",
+              stepErrors,
+              pauseAccum,
+            });
+          } else if (afterSpeak.hasVoiceConfirm) {
             readbackText = afterSpeak.visibleText;
             await page.tap('[data-testid="voice-confirm-save"]').catch((err) => {
               stepErrors.push(`Failed tapping confirm-save on add1: ${String(err)}`);
             });
             await sleep(450);
           } else if (afterSpeak.hasQuestionPanel) {
-            // If add1 ran on MomentScreen (after a refusal like r1-15) and asked a question, skip
             await page.tap('[data-testid="skip-question-btn"]').catch(() => {});
             await sleep(400);
           }
+          activeStepMs = Math.max(0, performance.now() - stepT0 - pauseAccum.ms);
         }
 
         const { record } = await buildStepRecord({
+          p: page,
           step: "add1",
           pngName: "02-add1.png",
-          stepT0,
+          activeStepMs,
           stepErrors,
+          checklist,
           readbackText,
+          captureTabScreenshots: true,
         });
         steps.add1 = record;
+        if (tracker.rateLimitHit || net.rateLimited) {
+          throw new BrokenRunError(tracker.rateLimitDetail ?? "Rate limit hit on add1");
+        }
       }
     }
 
-    // ==================== STEP 3: ADD 2 (UP TO READ-BACK) ====================
+    // ==================== STEP 3: ADD 2 ====================
     let add2OpenedReadback = false;
+    let add2KeptViaCheckList = false;
     {
-      const stepT0 = performance.now();
+      tracker.currentPhase = "add2";
       pageErrors = [];
       net = emptyNetCapture();
       const stepErrors: string[] = [];
+      const pauseAccum = { ms: 0 };
+      let checklist: CheckListCapture | null = null;
 
       if (stranger.add2 === null) {
         const { record } = await buildStepRecord({
+          p: page,
           step: "add2",
           pngName: "03-add2.png",
-          stepT0,
+          activeStepMs: 0,
           skipped: true,
           skipReason: "stranger.add2 is null (impossible request)",
           stepErrors,
         });
         steps.add2 = record;
       } else {
-        const mic = await pickActiveMic();
+        const mic = await pickActiveMic(page);
+        let activeStepMs = 0;
         if (!mic) {
           stepErrors.push("No mic button visible for add2");
         } else {
@@ -2370,63 +3823,100 @@ async function runStranger(opts: {
             lang: stranger.lang,
             idx: idx + 2,
           });
-          ttsInr += clip.ttsCostInr;
+          tracker.ttsInr += clip.ttsCostInr;
+          await chatLimiter.waitForHeadroom(2);
 
-          await chatLimiter.acquire(mic.kind === "make" ? 2 : 1);
+          const stepT0 = performance.now();
           const spoke = await speakViaRealMic({
             page,
             micSelector: mic.selector,
             wavPath: clip.wavPath,
             durationSec: clip.durationSec,
             net,
-            expectKind: mic.kind,
-            budget,
           });
-          sttActualInr += spoke.sttCostInr;
+          if (spoke.harnessFailure) {
+            throw new BrokenRunError(spoke.error ?? "Mic harness failure on add2");
+          }
           if (!spoke.ok && spoke.error) stepErrors.push(spoke.error);
+
+          // On CheckList (parts app or /api/tell), screenshot, record rows, and tap Keep all!
+          const afterSpeak = await capturePageSnapshot(page);
+          if (afterSpeak.hasCheckList) {
+            checklist = await handleCheckListIfOpen({
+              p: page,
+              pngBase: "03-add2",
+              stepContext: "add2",
+              stepErrors,
+              pauseAccum,
+            });
+            add2KeptViaCheckList = Boolean(checklist?.kept);
+          }
+          activeStepMs = Math.max(0, performance.now() - stepT0 - pauseAccum.ms);
         }
 
         const { record, snap } = await buildStepRecord({
+          p: page,
           step: "add2",
           pngName: "03-add2.png",
-          stepT0,
+          activeStepMs,
           stepErrors,
+          checklist,
+          captureTabScreenshots: true,
         });
         add2OpenedReadback = snap.hasVoiceConfirm;
         steps.add2 = record;
+        if (tracker.rateLimitHit || net.rateLimited) {
+          throw new BrokenRunError(tracker.rateLimitDetail ?? "Rate limit hit on add2");
+        }
       }
     }
 
     // ==================== STEP 4: CONFIRM READ-BACK BY VOICE ("YES") ====================
     {
-      const stepT0 = performance.now();
+      tracker.currentPhase = "confirm";
       pageErrors = [];
       net = emptyNetCapture();
       const stepErrors: string[] = [];
 
       if (stranger.add2 === null) {
         const { record } = await buildStepRecord({
+          p: page,
           step: "confirm",
           pngName: "04-confirm.png",
-          stepT0,
+          activeStepMs: 0,
           skipped: true,
           skipReason: "stranger.add2 is null (impossible request)",
           stepErrors,
         });
         steps.confirm = record;
-      } else if (!add2OpenedReadback) {
-        // Counter/timer commits immediately without a read-back card, or add2 did not produce a card
-        const curKind = steps.add2.savedDesign?.kind ?? null;
-        const autoCommitKind = curKind === "counter" || curKind === "timer";
+      } else if (add2KeptViaCheckList) {
         const { record } = await buildStepRecord({
+          p: page,
           step: "confirm",
           pngName: "04-confirm.png",
-          stepT0,
+          activeStepMs: 0,
+          skipped: true,
+          skipReason: "add2 confirmed via CheckList Keep all button",
+          stepErrors,
+        });
+        steps.confirm = record;
+      } else if (!add2OpenedReadback) {
+        const doc = steps.add2.savedDesign;
+        const curKind =
+          doc && !isPartsApp(doc) ? doc.kind : doc ? "parts" : null;
+        const autoCommitKind = curKind === "counter" || curKind === "timer";
+        const { record } = await buildStepRecord({
+          p: page,
+          step: "confirm",
+          pngName: "04-confirm.png",
+          activeStepMs: 0,
           skipped: autoCommitKind,
           skipReason: autoCommitKind
             ? `${curKind} app commits immediately without read-back card`
-            : "no read-back overlay was open after add2",
-          stepErrors: autoCommitKind ? [] : ["Read-back overlay did not open on add2"],
+            : "no read-back overlay or CheckList opened after add2",
+          stepErrors: autoCommitKind
+            ? []
+            : ["No read-back overlay or CheckList opened on add2"],
         });
         steps.confirm = record;
       } else {
@@ -2438,31 +3928,33 @@ async function runStranger(opts: {
           lang: normLang,
           idx: 0,
         });
-        ttsInr += yesClip.ttsCostInr;
+        tracker.ttsInr += yesClip.ttsCostInr;
+        await chatLimiter.waitForHeadroom(1);
 
-        await chatLimiter.acquire(1);
+        const stepT0 = performance.now();
         const spoke = await speakViaRealMic({
           page,
-          micSelector: '[data-testid="voice-confirm-overlay"] [data-testid="app-mic-btn"]',
+          micSelector:
+            '[data-testid="voice-confirm-overlay"] [data-testid="app-mic-btn"]',
           wavPath: yesClip.wavPath,
           durationSec: yesClip.durationSec,
           net,
-          expectKind: "use",
-          budget,
         });
-        sttActualInr += spoke.sttCostInr;
+        if (spoke.harnessFailure) {
+          throw new BrokenRunError(spoke.error ?? "Mic harness failure on confirm");
+        }
         if (!spoke.ok && spoke.error) stepErrors.push(spoke.error);
 
+        const activeStepMs = Math.max(0, performance.now() - stepT0);
         const { record, snap } = await buildStepRecord({
+          p: page,
           step: "confirm",
           pngName: "04-confirm.png",
-          stepT0,
+          activeStepMs,
           stepErrors,
         });
         steps.confirm = record;
 
-        // If voice confirm failed and left overlay stuck open, dismiss it AFTER recording
-        // step 4's true failure so steps 5-7 can still be tested cleanly.
         if (snap.hasVoiceConfirm) {
           await page.evaluate(() => {
             const closeBtn = document.querySelector(
@@ -2472,17 +3964,23 @@ async function runStranger(opts: {
           });
           await sleep(250);
         }
+        if (tracker.rateLimitHit || net.rateLimited) {
+          throw new BrokenRunError(tracker.rateLimitDetail ?? "Rate limit hit on confirm");
+        }
       }
     }
 
     // ==================== STEP 5: ASK THE QUESTION ====================
     {
-      const stepT0 = performance.now();
+      tracker.currentPhase = "ask";
       pageErrors = [];
       net = emptyNetCapture();
       const stepErrors: string[] = [];
+      const pauseAccum = { ms: 0 };
+      let checklist: CheckListCapture | null = null;
+      let activeStepMs = 0;
 
-      const mic = await pickActiveMic();
+      const mic = await pickActiveMic(page);
       if (!mic) {
         stepErrors.push("No mic button visible for ask");
       } else {
@@ -2492,45 +3990,66 @@ async function runStranger(opts: {
           lang: stranger.lang,
           idx: idx + 3,
         });
-        ttsInr += clip.ttsCostInr;
+        tracker.ttsInr += clip.ttsCostInr;
+        await chatLimiter.waitForHeadroom(2);
 
-        await chatLimiter.acquire(mic.kind === "make" ? 2 : 1);
+        const stepT0 = performance.now();
         const spoke = await speakViaRealMic({
           page,
           micSelector: mic.selector,
           wavPath: clip.wavPath,
           durationSec: clip.durationSec,
           net,
-          expectKind: mic.kind,
-          budget,
         });
-        sttActualInr += spoke.sttCostInr;
+        if (spoke.harnessFailure) {
+          throw new BrokenRunError(spoke.error ?? "Mic harness failure on ask");
+        }
         if (!spoke.ok && spoke.error) stepErrors.push(spoke.error);
+
+        // If ask unexpectedly opened a CheckList (e.g. via /api/tell unused/ask), record it before closing
+        const afterAsk = await capturePageSnapshot(page);
+        if (afterAsk.hasCheckList) {
+          checklist = await handleCheckListIfOpen({
+            p: page,
+            pngBase: "05-ask",
+            stepContext: "ask",
+            stepErrors,
+            pauseAccum,
+          });
+        }
+        activeStepMs = Math.max(0, performance.now() - stepT0 - pauseAccum.ms);
       }
 
       const { record, snap } = await buildStepRecord({
+        p: page,
         step: "ask",
         pngName: "05-ask.png",
-        stepT0,
+        activeStepMs,
         stepErrors,
+        checklist,
       });
       steps.ask = record;
 
-      // Close answer overlay (if open) before step 6 so step 6 speaks on the main screen
       if (snap.hasVoiceAnswer) {
         await page.tap('[data-testid="voice-answer-close"]').catch(() => {});
         await sleep(250);
+      }
+      if (tracker.rateLimitHit || net.rateLimited) {
+        throw new BrokenRunError(tracker.rateLimitDetail ?? "Rate limit hit on ask");
       }
     }
 
     // ==================== STEP 6: ASK FOR THE CHANGE ====================
     {
-      const stepT0 = performance.now();
+      tracker.currentPhase = "change";
       pageErrors = [];
       net = emptyNetCapture();
       const stepErrors: string[] = [];
+      const pauseAccum = { ms: 0 };
+      let checklist: CheckListCapture | null = null;
+      let activeStepMs = 0;
 
-      const mic = await pickActiveMic();
+      const mic = await pickActiveMic(page);
       if (!mic) {
         stepErrors.push("No mic button visible for change");
       } else {
@@ -2540,162 +4059,332 @@ async function runStranger(opts: {
           lang: stranger.lang,
           idx: idx + 4,
         });
-        ttsInr += clip.ttsCostInr;
+        tracker.ttsInr += clip.ttsCostInr;
+        await chatLimiter.waitForHeadroom(3);
 
-        await chatLimiter.acquire(3);
+        const stepT0 = performance.now();
         const spoke = await speakViaRealMic({
           page,
           micSelector: mic.selector,
           wavPath: clip.wavPath,
           durationSec: clip.durationSec,
           net,
-          expectKind: mic.kind === "make" ? "make" : "use_or_change",
-          budget,
         });
-        sttActualInr += spoke.sttCostInr;
+        if (spoke.harnessFailure) {
+          throw new BrokenRunError(spoke.error ?? "Mic harness failure on change");
+        }
         if (!spoke.ok && spoke.error) stepErrors.push(spoke.error);
 
-        // If change ran on home screen and asked a question (e.g. impossible -> build local app), skip to open it
         const postChange = await capturePageSnapshot(page);
-        if (postChange.hasQuestionPanel) {
+        if (postChange.hasCheckList) {
+          checklist = await handleCheckListIfOpen({
+            p: page,
+            pngBase: "06-change",
+            stepContext: "change",
+            stepErrors,
+            pauseAccum,
+          });
+        } else if (postChange.hasQuestionPanel) {
           await page.tap('[data-testid="skip-question-btn"]').catch(() => {});
           await sleep(400);
         }
+        activeStepMs = Math.max(0, performance.now() - stepT0 - pauseAccum.ms);
       }
 
       const { record } = await buildStepRecord({
+        p: page,
         step: "change",
         pngName: "06-change.png",
-        stepT0,
+        activeStepMs,
         stepErrors,
+        checklist,
+        captureTabScreenshots: true,
       });
       steps.change = record;
-      preReopenRecords = record.records;
-      preReopenSpec = record.savedDesign;
+      preReopenRecordsByPart = record.recordsByPart;
+      preReopenDoc = record.savedDesign;
+      if (tracker.rateLimitHit || net.rateLimited) {
+        throw new BrokenRunError(tracker.rateLimitDetail ?? "Rate limit hit on change");
+      }
     }
 
     // ==================== STEP 7: CLOSE PAGE AND OPEN IT AGAIN ====================
     {
-      const stepT0 = performance.now();
+      tracker.currentPhase = "reopen";
       pageErrors = [];
       net = emptyNetCapture();
       const stepErrors: string[] = [];
 
       const openTargetId =
-        steps.make.appId ??
-        steps.add1.appId ??
         steps.change.appId ??
+        steps.add2.appId ??
+        steps.add1.appId ??
+        steps.make.appId ??
         trackedAppId;
-      await page.close();
 
-      page = await ctx.newPage();
+      await page.close();
+      page = await ctx.newPage({ origin: server.origin, sessionId: stranger.id });
       await setupPage(page);
 
+      const stepT0 = performance.now();
       const reopenUrl = openTargetId
-        ? `${SERVER_ORIGIN}/a/${openTargetId}`
-        : `${SERVER_ORIGIN}/`;
-      await page.goto(reopenUrl, { waitUntil: "networkidle0" });
-      await sleep(500);
+        ? `${server.origin}/a/${openTargetId}`
+        : `${server.origin}/`;
+      await page.goto(reopenUrl, true);
+      await sleep(450);
 
+      const activeStepMs = Math.max(0, performance.now() - stepT0);
       const { record, snap } = await buildStepRecord({
+        p: page,
         step: "reopen",
         pngName: "07-reopen.png",
-        stepT0,
+        activeStepMs,
         stepErrors,
+        captureTabScreenshots: true,
       });
       steps.reopen = record;
       reopenSnap = snap;
       reopenAppId = record.appId ?? openTargetId;
     }
-  } finally {
+
+    // Close main browser context before copy-based button check
     await page.close().catch(() => {});
+    page = null;
     await ctx.close().catch(() => {});
-  }
+    ctx = null;
 
-  // ==================== POST-RUN CHECKS ====================
+    // ==================== POST-RUN CHECKS ====================
 
-  const reopenCmp = compareRecordsForReopen(
-    preReopenRecords,
-    steps.reopen.records,
-    preReopenSpec,
-    steps.reopen.savedDesign,
-  );
+    const reopenCmp = compareRecordsForReopen(
+      preReopenRecordsByPart,
+      steps.reopen.recordsByPart,
+      preReopenDoc,
+      steps.reopen.savedDesign,
+    );
 
-  // Test every visible enabled button on a fresh copy after the run
-  let buttonCheck: StrangerRunResult["buttonCheck"];
-  if (reopenAppId && reopenSnap && reopenSnap.hasBuiltApp) {
-    buttonCheck = await runButtonCheckOnCopy({
-      browser,
-      appId: reopenAppId,
-      localStorageWalkup: reopenSnap.localStorageWalkup,
-      idbRecordsByApp: reopenSnap.idbRecordsByApp,
-      idbMetaByApp: reopenSnap.idbMetaByApp,
-    });
-  } else {
-    buttonCheck = {
-      tested: 0,
-      deadButtons: [],
-      buttonErrors: [],
-      skippedReason: "no built app screen open at reopen",
+    let buttonCheck: StrangerRunResult["buttonCheck"];
+    if (reopenAppId && reopenSnap && reopenSnap.hasBuiltApp) {
+      buttonCheck = await runButtonCheckOnCopy({
+        browser,
+        origin: server.origin,
+        appId: reopenAppId,
+        localStorageWalkup: reopenSnap.localStorageWalkup,
+        idbRecordsByApp: reopenSnap.idbRecordsByApp,
+        idbMetaByApp: reopenSnap.idbMetaByApp,
+      });
+    } else {
+      buttonCheck = {
+        tested: 0,
+        deadButtons: [],
+        buttonErrors: [],
+        skippedReason: "no built app screen open at reopen",
+      };
+    }
+
+    // Per-step timings & costs for the 5 headline scores
+    const fiveTimings: Record<FiveScoreName, { seconds: number; costInr: number }> = {
+      firstApp: {
+        seconds: steps.make.seconds,
+        costInr: tracker.stepCostInr.make ?? 0,
+      },
+      add1: {
+        seconds: steps.add1.seconds,
+        costInr: tracker.stepCostInr.add1 ?? 0,
+      },
+      add2: {
+        seconds: steps.add2.seconds + steps.confirm.seconds,
+        costInr: (tracker.stepCostInr.add2 ?? 0) + (tracker.stepCostInr.confirm ?? 0),
+      },
+      ask: {
+        seconds: steps.ask.seconds,
+        costInr: tracker.stepCostInr.ask ?? 0,
+      },
+      change: {
+        seconds: steps.change.seconds,
+        costInr: tracker.stepCostInr.change ?? 0,
+      },
     };
+
+    // ==================== JUDGE ====================
+
+    const judge = await judgeStrangerRun({
+      stranger,
+      steps,
+      reopenRecordsMatch: reopenCmp.match,
+      reopenDiffs: reopenCmp.diffs,
+      buttonCheck,
+      fiveTimings,
+      client: harnessClient,
+      tracker,
+    });
+
+    if (tracker.rateLimitHit) {
+      throw new BrokenRunError(tracker.rateLimitDetail ?? "Rate limit hit during judge");
+    }
+
+    const activeTotalSeconds = STEP_NAMES.reduce(
+      (acc, s) => acc + (steps[s]?.seconds ?? 0),
+      0,
+    );
+    const totalWaitSec = Object.values(tracker.stepWaitMs).reduce(
+      (a, b) => a + b,
+      0,
+    ) / 1000;
+    const actualTotalInr =
+      tracker.ttsInr +
+      tracker.sttActualInr +
+      tracker.serverChatAndTtsInr +
+      tracker.judgeInr;
+
+    const result: StrangerRunResult = {
+      completed: true,
+      status: "ok",
+      id: stranger.id,
+      lang: stranger.lang,
+      who: stranger.who,
+      trade: stranger.trade,
+      style: stranger.style,
+      startedAt,
+      finishedAt: new Date().toISOString(),
+      totalSeconds: Number(activeTotalSeconds.toFixed(2)),
+      waitSecondsExcluded: Number(totalWaitSec.toFixed(2)),
+      scores: judge.scores,
+      steps,
+      reopenRecordsMatch: reopenCmp.match,
+      reopenDiffs: reopenCmp.diffs,
+      buttonCheck,
+      judge,
+      cost: {
+        ttsInr: Number(tracker.ttsInr.toFixed(6)),
+        sttActualInr: Number(tracker.sttActualInr.toFixed(6)),
+        serverLoggedInr: Number(tracker.serverLoggedInr.toFixed(6)),
+        serverChatAndTtsInr: Number(tracker.serverChatAndTtsInr.toFixed(6)),
+        judgeInr: Number(tracker.judgeInr.toFixed(6)),
+        actualTotalInr: Number(actualTotalInr.toFixed(6)),
+      },
+    };
+
+    writeFileSync(
+      join(strangerDir, "result.json"),
+      JSON.stringify(result, null, 2),
+    );
+    return result;
+  } catch (err) {
+    if (err instanceof BudgetExceededError) {
+      throw err;
+    }
+
+    const reason = err instanceof Error ? err.message : String(err);
+    const activeTotalSeconds = STEP_NAMES.reduce(
+      (acc, s) => acc + (steps[s]?.seconds ?? 0),
+      0,
+    );
+    const totalWaitSec =
+      Object.values(tracker.stepWaitMs).reduce((a, b) => a + b, 0) / 1000;
+    const actualTotalInr =
+      tracker.ttsInr +
+      tracker.sttActualInr +
+      tracker.serverChatAndTtsInr +
+      tracker.judgeInr;
+
+    // Fill any missing StepRecords cleanly so JSON shape is always complete
+    for (const s of STEP_NAMES) {
+      if (!steps[s]) {
+        steps[s] = {
+          step: s,
+          skipped: true,
+          skipReason: `run broken: ${reason}`,
+          screenshotPath: "",
+          seconds: 0,
+          heard: null,
+          detectedLang: null,
+          visibleText: "",
+          appId: trackedAppId,
+          savedDesign: null,
+          records: [],
+          meta: {},
+          recordsByPart: {},
+          metaByPart: {},
+          errors: [reason],
+          codeChecks: {
+            overflows: [],
+            languageIssues: [],
+            numberMismatches: [],
+            pageErrors: [],
+          },
+        };
+      }
+    }
+
+    const brokenScores = {} as Record<FiveScoreName, JudgeFiveScoreResult>;
+    for (const k of FIVE_SCORE_NAMES) {
+      brokenScores[k] = {
+        verdict: "wrong",
+        why: `Broken run: ${reason}`,
+        seconds: 0,
+        costInr: 0,
+      };
+    }
+    const brokenSteps = {} as Record<StepName, JudgeStepResult>;
+    for (const s of STEP_NAMES) {
+      brokenSteps[s] = {
+        verdict: "wrong",
+        severity: "none",
+        quote: "(broken)",
+        reason: `Broken run: ${reason}`,
+      };
+    }
+
+    const brokenResult: StrangerRunResult = {
+      completed: true,
+      status: "broken",
+      brokenReason: reason,
+      id: stranger.id,
+      lang: stranger.lang,
+      who: stranger.who,
+      trade: stranger.trade,
+      style: stranger.style,
+      startedAt,
+      finishedAt: new Date().toISOString(),
+      totalSeconds: Number(activeTotalSeconds.toFixed(2)),
+      waitSecondsExcluded: Number(totalWaitSec.toFixed(2)),
+      scores: brokenScores,
+      steps,
+      reopenRecordsMatch: false,
+      reopenDiffs: [],
+      buttonCheck: {
+        tested: 0,
+        deadButtons: [],
+        buttonErrors: [],
+        skippedReason: `run broken: ${reason}`,
+      },
+      judge: {
+        steps: brokenSteps,
+        scores: brokenScores,
+        overallNotes: `Broken run: ${reason}`,
+        costInr: Number(tracker.judgeInr.toFixed(6)),
+        rawError: reason,
+      },
+      cost: {
+        ttsInr: Number(tracker.ttsInr.toFixed(6)),
+        sttActualInr: Number(tracker.sttActualInr.toFixed(6)),
+        serverLoggedInr: Number(tracker.serverLoggedInr.toFixed(6)),
+        serverChatAndTtsInr: Number(tracker.serverChatAndTtsInr.toFixed(6)),
+        judgeInr: Number(tracker.judgeInr.toFixed(6)),
+        actualTotalInr: Number(actualTotalInr.toFixed(6)),
+      },
+    };
+
+    writeFileSync(
+      join(strangerDir, "result.json"),
+      JSON.stringify(brokenResult, null, 2),
+    );
+    return brokenResult;
+  } finally {
+    server.unregisterTracker(stranger.id);
+    if (page) await page.close().catch(() => {});
+    if (ctx) await ctx.close().catch(() => {});
   }
-
-  // ==================== JUDGE (ONE sarvam-105b CALL) ====================
-
-  const judge = await judgeStrangerRun({
-    stranger,
-    steps,
-    reopenRecordsMatch: reopenCmp.match,
-    reopenDiffs: reopenCmp.diffs,
-    buttonCheck,
-    client,
-    chatLimiter,
-    budget,
-  });
-
-  const serverStatsEnd = server.getStats();
-  const serverLoggedDelta = Math.max(
-    0,
-    serverStatsEnd.loggedInr - serverStatsStart.loggedInr,
-  );
-  const serverChatAndTtsDelta = Math.max(
-    0,
-    serverStatsEnd.chatAndTtsInr - serverStatsStart.chatAndTtsInr,
-  );
-  const actualTotalInr =
-    ttsInr + sttActualInr + serverChatAndTtsDelta + judge.costInr;
-
-  const result: StrangerRunResult = {
-    completed: true,
-    id: stranger.id,
-    lang: stranger.lang,
-    who: stranger.who,
-    trade: stranger.trade,
-    style: stranger.style,
-    startedAt,
-    finishedAt: new Date().toISOString(),
-    totalSeconds: Number(((performance.now() - runT0) / 1000).toFixed(2)),
-    steps,
-    reopenRecordsMatch: reopenCmp.match,
-    reopenDiffs: reopenCmp.diffs,
-    buttonCheck,
-    judge,
-    cost: {
-      ttsInr: Number(ttsInr.toFixed(6)),
-      sttActualInr: Number(sttActualInr.toFixed(6)),
-      serverLoggedInr: Number(serverLoggedDelta.toFixed(6)),
-      serverChatAndTtsInr: Number(serverChatAndTtsDelta.toFixed(6)),
-      judgeInr: Number(judge.costInr.toFixed(6)),
-      actualTotalInr: Number(actualTotalInr.toFixed(6)),
-    },
-  };
-
-  writeFileSync(
-    join(strangerDir, "result.json"),
-    JSON.stringify(result, null, 2),
-  );
-
-  return result;
 }
 
 // ==================== POOL HELPER ====================
@@ -2753,13 +4442,19 @@ async function main(): Promise<void> {
   const audioCacheDir = resolve(rootDir, ".data", "strangers", "audio-cache");
   const serverDataDir = resolve(rootDir, ".data", "strangers-data");
   const ledgerPath = resolve(rootDir, ".data", "strangers", "spend-ledger.json");
+  const chromeProfileDir = resolve(
+    rootDir,
+    ".data",
+    "strangers",
+    `chrome-profile-${process.pid}`,
+  );
   mkdirSync(outDir, { recursive: true });
   mkdirSync(audioCacheDir, { recursive: true });
 
   const budget = new BudgetTracker(ledgerPath, cli.budgetInr);
   const chatLimiter = new SlidingChatLimiter(MAX_CHAT_PER_MINUTE);
 
-  // Load any already-completed strangers for resume
+  // Resume: skip strangers that already finished with a valid result.json (unless --force)
   const existingResults = new Map<string, StrangerRunResult>();
   const todo: Array<{ stranger: StrangerSpec; idx: number }> = [];
 
@@ -2783,36 +4478,39 @@ async function main(): Promise<void> {
   }
 
   console.log(
-    `Strangers round "${cli.roundName}": ${selected.length} selected, ${existingResults.size} already done (resume), ${todo.length} to run (parallel=${cli.parallel}, budget=Rs ${budget.totalActualInr.toFixed(2)}/${cli.budgetInr.toFixed(2)})`,
+    `Strangers round "${cli.roundName}": ${selected.length} selected, ${existingResults.size} already done (resume), ${todo.length} to run (parallel=${cli.parallel}, chatCap=${MAX_CHAT_PER_MINUTE}/min, budget=Rs ${budget.totalActualInr.toFixed(2)}/${cli.budgetInr.toFixed(2)})`,
   );
 
   let stoppedByBudget = false;
-  const budgetSnapStart = budget.snapshot();
 
   if (todo.length > 0 && !budget.isExhausted(0.6)) {
-    const puppeteer = loadGlobalPuppeteer();
     const chromePath = findChromeExecutable();
 
-    const server = await startManagedServer({
-      rootDir,
-      dataDir: serverDataDir,
+    const baseClient = createSarvamClient({
+      maxSpendInr: Number.POSITIVE_INFINITY,
+      onSpend: () => {},
+    });
+    const serverClient = createSharedSarvamClient({
+      baseClient,
       chatLimiter,
       budget,
-      secretKey,
+      role: "server",
+    });
+    const harnessClient = createSharedSarvamClient({
+      baseClient,
+      chatLimiter,
+      budget,
+      role: "harness",
     });
 
-    const browser = await puppeteer.launch({
-      executablePath: chromePath,
-      headless: true,
-      args: [
-        "--no-sandbox",
-        "--disable-setuid-sandbox",
-        "--disable-dev-shm-usage",
-        "--disable-audio-output",
-        "--autoplay-policy=no-user-gesture-required",
-        "--use-fake-ui-for-media-stream",
-      ],
+    const server = await startInProcessServer({
+      rootDir,
+      dataDir: serverDataDir,
+      serverClient,
+      budget,
     });
+
+    const browser = await CdpBrowser.launch(chromePath, chromeProfileDir);
 
     const cleanup = async () => {
       await browser.close().catch(() => {});
@@ -2825,12 +4523,7 @@ async function main(): Promise<void> {
     process.once("SIGINT", onSignal);
     process.once("SIGTERM", onSignal);
 
-    const client = createSarvamClient({
-      maxSpendInr: Math.max(0.05, budget.remainingInr),
-      onSpend: () => {},
-    });
-
-    const audioBank = new AudioBank(audioCacheDir, rootDir, client, budget);
+    const audioBank = new AudioBank(audioCacheDir, rootDir, harnessClient, budget);
 
     let inFlight = 0;
     const EST_PER_STRANGER_INR = 1.6;
@@ -2840,28 +4533,28 @@ async function main(): Promise<void> {
         todo,
         cli.parallel,
         () => {
-          if (budget.totalActualInr + inFlight * EST_PER_STRANGER_INR >= cli.budgetInr - 0.3) {
-            // Wait if other workers are still running before declaring final stop, unless truly exhausted
-            if (inFlight === 0) {
-              stoppedByBudget = true;
-              return true;
-            }
+          if (
+            inFlight === 0 &&
+            budget.totalActualInr >= cli.budgetInr - 0.3
+          ) {
+            stoppedByBudget = true;
+            return true;
           }
-          if (budget.isExhausted(1.4)) {
+          if (budget.isExhausted(1.2)) {
             stoppedByBudget = true;
             return true;
           }
           return false;
         },
         async ({ stranger, idx }) => {
-          // Wait if concurrent workers might push us over budget; serialize near the cap
           while (
             inFlight > 0 &&
-            budget.totalActualInr + (inFlight + 1) * EST_PER_STRANGER_INR >= cli.budgetInr - 0.25
+            budget.totalActualInr + (inFlight + 1) * EST_PER_STRANGER_INR >=
+              cli.budgetInr - 0.25
           ) {
             await sleep(500);
           }
-          if (budget.isExhausted(1.4)) {
+          if (budget.isExhausted(1.2)) {
             stoppedByBudget = true;
             return null;
           }
@@ -2872,27 +4565,30 @@ async function main(): Promise<void> {
               idx,
               outDir,
               browser,
+              server,
               audioBank,
-              client,
+              harnessClient,
               chatLimiter,
               budget,
-              server,
             });
             existingResults.set(stranger.id, res);
-            const badges = STEP_NAMES.map((st) => {
-              const j = res.judge.steps[st];
-              return `${st}:${j.verdict === "right" ? "OK" : j.verdict === "honest_refusal" ? "REF" : j.severity.toUpperCase()}`;
-            }).join(" ");
-            console.log(
-              `[${existingResults.size}/${selected.length}] ${stranger.id} (${stranger.lang}) ${res.totalSeconds}s Rs ${res.cost.actualTotalInr.toFixed(3)} (cum Rs ${budget.totalActualInr.toFixed(2)}) | ${badges}`,
-            );
+            if (res.status === "broken") {
+              console.warn(
+                `[${existingResults.size}/${selected.length}] ${stranger.id} (${stranger.lang}) BROKEN: ${sanitizeSecret(res.brokenReason ?? "", secretKey)}`,
+              );
+            } else {
+              const badges = FIVE_SCORE_NAMES.map(
+                (k) => `${k}:${res.scores[k].verdict}`,
+              ).join(" ");
+              console.log(
+                `[${existingResults.size}/${selected.length}] ${stranger.id} (${stranger.lang}) ${res.totalSeconds}s (wait -${res.waitSecondsExcluded}s) Rs ${res.cost.actualTotalInr.toFixed(3)} (cum Rs ${budget.totalActualInr.toFixed(2)}) | ${badges}`,
+              );
+            }
             return res;
           } catch (err) {
             if (err instanceof BudgetExceededError) {
               stoppedByBudget = true;
-              console.warn(
-                `[BUDGET] Stopped at ${stranger.id}: ${err.message}`,
-              );
+              console.warn(`[BUDGET] Stopped at ${stranger.id}: ${err.message}`);
               return null;
             }
             console.error(
@@ -2913,7 +4609,7 @@ async function main(): Promise<void> {
     stoppedByBudget = true;
   }
 
-  // Gather all results for this round (including previously finished strangers in full round order)
+  // Gather all results for this round in full round order
   const orderedResults: StrangerRunResult[] = [];
   for (const s of allStrangers) {
     const inMem = existingResults.get(s.id);
@@ -2944,44 +4640,13 @@ async function main(): Promise<void> {
     results: orderedResults,
   });
 
-  // When running with --parallel > 1, per-stranger server deltas overlap, so replace
-  // round-level server cost totals with the exact non-overlapping session delta when all rows ran this session.
-  const budgetSnapEnd = budget.snapshot();
-  const sessionServerChatAndTts = Math.max(
-    0,
-    budgetSnapEnd.serverChatAndTtsInr - budgetSnapStart.serverChatAndTtsInr,
-  );
-  const sessionServerLogged = Math.max(
-    0,
-    budgetSnapEnd.serverLoggedTotalInr - budgetSnapStart.serverLoggedTotalInr,
-  );
-  if (
-    cli.parallel > 1 &&
-    sessionServerChatAndTts > 0 &&
-    orderedResults.length > 0 &&
-    todo.length >= orderedResults.length
-  ) {
-    summary.cost.serverChatAndTtsInr = Number(sessionServerChatAndTts.toFixed(4));
-    summary.cost.serverLoggedTotalInr = Number(sessionServerLogged.toFixed(4));
-    summary.cost.actualTotalInr = Number(
-      (
-        summary.cost.ttsInr +
-        summary.cost.sttActualInr +
-        summary.cost.serverChatAndTtsInr +
-        summary.cost.judgeInr
-      ).toFixed(4),
-    );
-  }
-
-  writeFileSync(
-    join(outDir, "summary.json"),
-    JSON.stringify(summary, null, 2),
-  );
+  writeFileSync(join(outDir, "summary.json"), JSON.stringify(summary, null, 2));
   writeFileSync(join(outDir, "summary.md"), renderSummaryMarkdown(summary));
 
   console.log("");
+  console.log(summary.headline);
   console.log(
-    `Wrote ${join(".data/strangers", cli.roundName, "summary.json")} and summary.md (${summary.completedCount}/${summary.totalStrangersInFile} done, round cost Rs ${summary.cost.actualTotalInr.toFixed(4)}, global ledger Rs ${budget.totalActualInr.toFixed(4)}/${cli.budgetInr.toFixed(2)})`,
+    `Wrote ${join(".data/strangers", cli.roundName, "summary.json")} and summary.md (${summary.completedCount}/${summary.totalStrangersInFile} evaluated, ${summary.brokenCount} broken, round cost Rs ${summary.cost.actualTotalInr.toFixed(4)}, global ledger Rs ${budget.totalActualInr.toFixed(4)}/${cli.budgetInr.toFixed(2)})`,
   );
 }
 
