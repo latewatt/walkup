@@ -491,6 +491,12 @@ export function checkRows(
       }
     }
     const checked = checkOne(spec, { ...r, values }, text, names);
+    // "She was off on the 5th" is one day off. Left empty it would count as none.
+    const count = spec.fields.filter((f) => f.type === "number" && f.formula === undefined && DAYS_RE.test(f.label));
+    if (checked && count.length === 1 && checked.values[count[0]!.id] === undefined && spec.fields.some((f) => f.type === "date" && checked.values[f.id] !== undefined) && !spec.fields.some((f) => f.type === "money" && checked.values[f.id] !== undefined)) {
+      checked.values[count[0]!.id] = 1;
+      checked.unsure = [...new Set([...(checked.unsure ?? []), count[0]!.id])];
+    }
     if (!checked || saysNothing(spec, checked)) continue;
     rows.push({
       part,
@@ -845,6 +851,7 @@ export function tidyRows(rows: readonly TellRow[], doc: AppDoc, pieces: readonly
   return out.filter((row, i) => !isLeftover(row, i, out, specs, pieces) && (Object.keys(row.values).length > 0 || row.item !== undefined));
 }
 
+const DAYS_RE = /\b(?:days?|times|leaves?|absen\w*)\b|दिन|बार|छुट्ट|दिवस|வேளை|நாள்|நாட்கள்|రోజు|ದಿನ|দিন|દિવસ|ਦਿਨ|ദിവസ|ଦିନ/iu;
 const NOBODY_RE = /^(?:i|me|my|mine|we|us|our|you|he|she|him|her|they|them|it|myself|मैं|मेरा|मेरी|मुझे|हम|वो|वह|वे|मी|मला|আমি|আমার|હું|મને|ਮੈਂ|ਮੈਨੂੰ|நான்|எனக்கு|నేను|నాకు|ನಾನು|ನನಗೆ|ഞാൻ|എനിക്ക്|ମୁଁ|ମୋର)$/iu;
 
 /** "Vishal paid 9,500 and the tap is leaking": a part of it is in a row, a part of it is not */
