@@ -389,7 +389,7 @@ describe("Task 12 free checks and 105B check before showing", () => {
     expect(res.ok && res.reply.outcome).toBe("app");
   });
 
-  it("emits draft, runs compact check call, retries once on rejection, and caps at 4 calls", async () => {
+  it("emits draft, runs compact check call, retries once on rejection, and caps at 4 quick calls and one slow look", async () => {
     const drafts: string[] = [];
     const { client, chatCalls } = makeMockClient({
       chatHandler: (_input, idx) => {
@@ -415,9 +415,9 @@ describe("Task 12 free checks and 105B check before showing", () => {
     );
 
     expect(drafts).toEqual(["Phone Savings"]);
-    expect(chatCalls.length).toBe(4);
+    expect(chatCalls.length).toBe(5);
     expect(res.ok).toBe(true);
-    expect(res.calls).toBe(4);
+    expect(res.calls).toBe(5);
     expect(res.checkRejections).toBe(2);
     if (res.ok) {
       expect(res.reply.outcome).toBe("cannot");
@@ -688,7 +688,7 @@ describe("Task 12 server PROTOCOL2, logging, limits, and old saved apps", () => 
     expect(chatCalls.length).toBe(2);
   });
 
-  it("returns cannot with honest notice and offer after two failed designs (when API calls succeeded)", async () => {
+  it("returns cannot with honest notice and offer after two quick designs and a slow one failed (when API calls succeeded)", async () => {
     const { client, chatCalls } = makeMockClient({
       chatHandler: () => '{"outcome":"app","app":{"v":1,"kind":"counter"}}',
     });
@@ -697,7 +697,7 @@ describe("Task 12 server PROTOCOL2, logging, limits, and old saved apps", () => 
       client,
     });
     expect(res.ok).toBe(true);
-    expect(chatCalls.length).toBe(2);
+    expect(chatCalls.length).toBe(3);
     if (res.ok) {
       expect(res.reply.outcome).toBe("cannot");
       expect(res.reply.notice).toBeTruthy();

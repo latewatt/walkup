@@ -134,7 +134,9 @@ function getDefaultClient(): SarvamClient {
   return defaultClient;
 }
 
-const MAX_MODEL_CALLS = 4;
+const MAX_MODEL_CALLS = 4; // Two quick designs and two checks. One slow look may follow.
+const THINKING_TIMEOUT_MS = 16_000;
+const THINKING_MAX_TOKENS = 4500;
 export const RETRY_REASONING_EFFORT = (process.env.WALKUP_RETRY_REASONING ?? "low") as NonNullable<ChatInput["reasoningEffort"]>;
 const DEFAULT_CHECK_TIMEOUT_MS = 1500;
 
@@ -3147,7 +3149,7 @@ export async function textToReply(
 
   const client = options.client ?? getDefaultClient();
   const firstEffort = options.reasoningEffort ?? "none";
-  // A quick design is right most of the time. When it isn't, a slower second look beats a refusal.
+  // Two quick designs are right most of the time. When they aren't, one slow look beats a refusal.
   const retryEffort = options.retryReasoningEffort ?? RETRY_REASONING_EFFORT;
   const messages: ChatMessage[] = [
     { role: "system", content: SYSTEM_PROMPT },
@@ -3204,7 +3206,7 @@ export async function textToReply(
 
   // Everything they write down is still worth keeping, even when the sums didn't work out
   const lastResort = (lang: string): Reply => {
-    for (const design of designs.reverse()) {
+    for (const design of [...designs].reverse()) {
       const plain = plainList(design, text, previous);
       if (plain) return plain;
     }
@@ -3215,24 +3217,39 @@ export async function textToReply(
   // The first design, when it passed our own checks and only the checking call objected
   let challenged: Reply | null = null;
 
-  for (let attempt = 1; attempt <= 2; attempt += 1) {
-    if (totalCalls >= MAX_MODEL_CALLS) break;
+  // What we would show if the slow look doesn't help
+  let fallback: Reply | null = null;
+
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    if (attempt === 3 ? !fallback : totalCalls >= MAX_MODEL_CALLS) break;
+    /** True when a slow look is worth trying before settling for this reply. */
+    const thinkFirst = (reply: Reply, content: string, errors: string[]): boolean => {
+      if (attempt !== 2 || retryEffort === "none") return false;
+      fallback = reply;
+      messages.push({ role: "assistant", content }, { role: "user", content: buildRetryMessage(errors) });
+      return true;
+    };
+    const orFallback = (reply: Reply): TextToReplyResult =>
+      makeOk(attempt === 3 && fallback && reply.outcome !== "app" ? fallback : reply);
     designAttempts = attempt;
     totalCalls += 1;
 
-    const effort = attempt === 1 ? firstEffort : retryEffort;
+    const effort = attempt === 3 ? retryEffort : firstEffort;
     const chatInput: ChatInput = {
       messages: [...messages],
-      maxTokens: effort === "none" ? 1500 : 6000,
+      maxTokens: effort === "none" ? 1500 : THINKING_MAX_TOKENS,
       temperature: 0.1,
       reasoningEffort: effort,
-      responseFormat: { type: "json_object" },
+      // Sarvam skips reasoning without saying so when a JSON format is asked for
+      responseFormat: effort === "none" ? { type: "json_object" } : null,
+      ...(effort === "none" ? {} : { timeoutMs: THINKING_TIMEOUT_MS }),
     };
 
     let chatRes: ChatResult;
     try {
       chatRes = await client.chat(chatInput);
     } catch (err) {
+      if (attempt === 3 && fallback) return makeOk(fallback);
       return makeFail({
         code: "API_ERROR",
         message: err instanceof Error ? err.message : String(err),
@@ -3258,6 +3275,7 @@ export async function textToReply(
         });
         continue;
       }
+      if (attempt === 3 && fallback) return makeOk(fallback);
       // Two unreadable replies say nothing about the request, so don't claim we can't do it
       return makeFail(lastError);
     }
@@ -3279,10 +3297,9 @@ export async function textToReply(
         });
         continue;
       }
-      const rescued = dropBrokenTotals(normalized, text, previous);
-      if (rescued) return makeOk(rescued);
-      // After two failed design attempts (when the API itself succeeded), return an honest "cannot"
-      return makeOk(lastResort(fallbackLang));
+      const settled = dropBrokenTotals(normalized, text, previous) ?? lastResort(fallbackLang);
+      if (thinkFirst(settled, chatRes.content, validated.errors)) continue;
+      return orFallback(settled);
     }
 
     let candidate = validated.value;
@@ -3378,16 +3395,18 @@ export async function textToReply(
           (e) => !e.startsWith("missing stated number"),
         );
         if (remainingFree.length > 0) {
-          const rescued = dropBrokenTotals(candidate, text, previous);
-          if (rescued) return makeOk(rescued);
-          return makeOk(lastResort(fallbackLang));
+          const settled = dropBrokenTotals(candidate, text, previous) ?? lastResort(fallbackLang);
+          if (thinkFirst(settled, chatRes.content, remainingFree)) continue;
+          return orFallback(settled);
         }
       }
     }
 
     // Non-app replies ("cannot", "refuse", "unclear") skip the app check call
     if (candidate.outcome !== "app" || !candidate.app) {
-      return makeOk(candidate);
+      const hasty = attempt === 2 ? findUnnecessaryCannotError(candidate, text) : [];
+      if (hasty.length > 0 && thinkFirst(candidate, chatRes.content, hasty)) continue;
+      return orFallback(candidate);
     }
 
     // Emit the first valid design as a draft before running the check call
@@ -3440,15 +3459,17 @@ export async function textToReply(
         return makeOk(candidate);
       }
 
-      // Still rejected after retry -> honest "cannot" with notice & offer in right language
-      return makeOk(lastResort(fallbackLang));
+      // Still rejected after the retry
+      const settled = lastResort(fallbackLang);
+      if (thinkFirst(settled, chatRes.content, [`App check rejected design: ${checkRes.why}`])) continue;
+      return orFallback(settled);
     }
 
     // Budget of 4 calls reached and our own free checks passed
     return makeOk(candidate);
   }
 
-  return makeFail(lastError);
+  return fallback ? makeOk(fallback) : makeFail(lastError);
 }
 
 export async function audioToReply(

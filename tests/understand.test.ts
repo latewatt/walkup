@@ -173,7 +173,7 @@ describe("understand pipeline", () => {
     expect(result.costInr).toBeCloseTo(chatCostInr(1000, 200) * 3, 10);
   });
 
-  it("says it cannot, and never returns an invalid app, after two failed designs", async () => {
+  it("says it cannot, and never returns an invalid app, after two quick designs and a slow one", async () => {
     const invalidReply = {
       outcome: "app",
       app: { v: 1, kind: "counter", name: "Broken" },
@@ -196,8 +196,8 @@ describe("understand pipeline", () => {
     );
 
     expect(result.ok).toBe(true);
-    expect(result.attempts).toBe(2);
-    expect(chatCalls.length).toBe(2);
+    expect(result.attempts).toBe(3);
+    expect(chatCalls.length).toBe(3);
     if (result.ok) {
       expect(result.reply.outcome).toBe("cannot");
       expect(result.reply.app).toBeNull();

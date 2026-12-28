@@ -201,7 +201,7 @@ export function repairShape(app: Obj, isPerPersonLabel: (label: string) => boole
   if (isObj(app.goal) && /(?:^|_)(?:min(?:ute)?s?|hours?|sec(?:ond)?s?|duration)(?:_|$)/.test(String(app.goal.target))) {
     const goal = app.goal;
     const of = objects(app.totals).find((t) => t.id === goal.of);
-    if (of ? of.op === "count" : app.kind === "counter") {
+    if (app.kind === "counter" || of?.op === "count") {
       delete app.goal;
       const rest = JSON.stringify({ ...app, settings: [] });
       app.settings = objects(app.settings).filter((x) => x.id !== goal.target || rest.includes(String(x.id)));

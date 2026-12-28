@@ -160,7 +160,9 @@ export interface ChatInput {
   maxTokens?: number;
   temperature?: number;
   reasoningEffort?: "none" | "low" | "medium" | "high";
+  /** null asks for no format at all, the only way to get reasoning */
   responseFormat?:
+    | null
     | { type: "json_object" }
     | { type: "json_schema"; json_schema: Record<string, unknown> };
   /** Optional per-call timeout override in milliseconds. */
@@ -449,7 +451,7 @@ export function createSarvamClient(options: SarvamClientOptions = {}): SarvamCli
         model: "sarvam-105b",
         messages: input.messages,
         reasoning_effort: input.reasoningEffort ?? "none",
-        response_format: input.responseFormat ?? { type: "json_object" },
+        ...(input.responseFormat === null ? {} : { response_format: input.responseFormat ?? { type: "json_object" } }),
         max_tokens: input.maxTokens ?? 1400,
         temperature: input.temperature ?? 0.1,
       };
