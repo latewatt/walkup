@@ -41,6 +41,15 @@ EXAMPLE
 SAID (en-IN): "I have two drivers, I want their trips and their advance money separately. Salim joined in June 2023 and his salary is fourteen thousand. Salim took two thousand advance and returned five hundred. Joseph did three trips today."
 {"partial":"Salim took two thousand advance and returned five hundred","command":"","parts":[{"id":"","name":"Trips","need":"Write down each driver's trips: driver, date, how many trips. Show total trips today.","money":"none","tick":false,"edit":""},{"id":"","name":"Advance","need":"Keep each driver's advance: what they took and what they gave back, and how much is still pending in all.","money":"running","tick":false,"edit":""}],"people":{"label":"Drivers","facts":[{"id":"joined","label":"Joined","type":"date"},{"id":"salary","label":"Monthly salary","type":"money"}]},"name":"My drivers","renames":[],"records":true}`;
 
+const PAGE_PLAN = `SAID is a photo of a page from their notebook, one written line per line. They want this page as an app: every line on it must fit in a box. "records" is true, "command" is "". Decide from what the lines hold. Columns are separated by |. The heading says what the page is about. A list of who owes or paid is ONE part. Lines with "jama", "udhaar", "baki", received or balance, or with money taken and given back, are "running". A page of prices or expenses is "none". "people" only when lasting facts (a phone, a joining date, a monthly rent) are written on the page.`;
+
+const PAGE_ROWS = `The TEXT is a photo of a notebook page. Each piece is one written line.
+- Copy each line into its own row. A line with several things that happened gives several rows.
+- A heading, a column title, a shop's or person's own title at the top, or a page number is "wish". A date in a heading belongs to every line under it, until the next date.
+- A written total of the lines above ("total", "kul", "jod") is never a row: put it in "wish".
+- A line that starts with an item or an amount and no name belongs to the last name above it, when the lines are grouped under names. Ditto marks (", do) repeat the word above.
+- The reader makes small mistakes. When a name, date or amount looks garbled, copy it as it is and put its box in "unsure". Never repair an amount.`;
+
 const planSummary = (doc: AppDoc) => ({
   name: doc.name,
   lang: doc.lang,
@@ -58,6 +67,7 @@ export function buildPlanMessage(text: string, lang: string | null, doc: AppDoc 
   return [
     ...(doc ? [`APP: ${JSON.stringify(planSummary(doc))}`] : []),
     ...(names.length > 0 ? [`KNOWN_NAMES: ${JSON.stringify(names)}`] : []),
+    ...(isPage(text) ? [PAGE_PLAN] : []),
     `SAID (${lang ?? doc?.lang ?? "unknown"}): ${JSON.stringify(text)}`,
   ].join("\n");
 }
@@ -92,8 +102,13 @@ people: {"label":"Drivers","facts":[{"id":"name"},{"id":"joined","type":"date"},
 TEXT: 1. I have two drivers 2. I want trips and advance separately 3. Salim joined in June 2023 4. and his salary is fourteen thousand 5. Salim took two thousand advance and returned five hundred 6. Joseph did three trips today 7. and message him on WhatsApp
 {"rows":[{"from":[3,4],"part":"people","values":{"name":"Salim","joined":"2023-06","salary":14000}},{"from":[6],"part":"people","values":{"name":"Joseph"}},{"from":[5],"part":"p2","values":{"driver":"Salim","amount":2000},"direction":"due"},{"from":[5],"part":"p2","values":{"driver":"Salim","amount":500},"direction":"paid"},{"from":[6],"part":"p1","values":{"driver":"Joseph","date":"2026-05-20","trips":3}}],"wish":[1,2],"cannot":[7],"ask":"When did Joseph join, and what is his salary?"}`;
 
+/** Speech never comes with line breaks. A notebook page always does. */
+export const isPage = (text: string): boolean => /\S\s*\n\s*\S/u.test(text);
+
 /** The text in numbered pieces, so that no piece can be skipped without us noticing. */
 export function piecesOf(text: string): string[] {
+  // On a page every line stands for itself: "Ramesh 500" must never flow into the next name
+  if (isPage(text)) return text.split(/\n+/u).map((l) => l.trim()).filter(Boolean);
   const out: string[] = [];
   for (const raw of text.split(/(?<=[.!?।;,])\s+|\n+/u)) {
     const piece = raw.trim();
@@ -116,11 +131,12 @@ export function buildRowsMessage(opts: {
   const parts = partsOf(opts.doc).map((p) => ({ id: p.id, ...summarizeSpecForPrompt(p.spec) }));
   const people = isPartsApp(opts.doc) ? opts.doc.people : undefined;
   return [
+    ...(isPage(opts.text) ? [PAGE_ROWS] : []),
     `TODAY: ${opts.today}`,
     `PARTS: ${JSON.stringify(parts)}`,
     ...(people ? [`people: ${JSON.stringify({ ...people, facts: [{ id: "name", label: "Name", type: "text" }, ...people.facts] })}`] : []),
     `HAS_RECORDS: ${JSON.stringify(opts.hasRecords)}`,
     ...(opts.names.length > 0 ? [`KNOWN_NAMES: ${JSON.stringify(opts.names)}`] : []),
-    `TEXT (${opts.lang ?? opts.doc.lang}): ${piecesOf(opts.text).map((p, i) => `${i + 1}. ${p}`).join(" ")}`,
+    `TEXT (${opts.lang ?? opts.doc.lang}): ${piecesOf(opts.text).map((p, i) => `${i + 1}. ${p}`).join(isPage(opts.text) ? "\n" : " ")}`,
   ].join("\n");
 }

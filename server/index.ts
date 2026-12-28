@@ -69,6 +69,8 @@ import { createUseHandler } from "./use.js";
 import { planTell, standsAlone, tellFirst, MAX_TELL_CHARS, type TellResult } from "./tell.js";
 import { createTellHandler } from "./tell-route.js";
 import { createChangeHandler } from "./change.js";
+import { createPageReader, type PageReader } from "./page.js";
+import { createReadHandler } from "./read-route.js";
 
 loadWalkupEnv();
 
@@ -262,6 +264,7 @@ export interface ServerOptions {
   bodyGate?: BodyReadGate;
   bodyGateConfig?: Partial<BodyReadGateConfig>;
   sarvamClient?: SarvamClient;
+  pageReader?: PageReader;
   signingKey?: string;
   publicUrl?: string;
   distDir?: string;
@@ -348,6 +351,8 @@ export function createServerApp(options: ServerOptions = {}): Hono {
       // The daily ledger in SpendingLimiter is the cap; the client's own total never resets.
       maxSpendInr: Number.POSITIVE_INFINITY,
     });
+
+  const pageReader = options.pageReader ?? createPageReader({ apiKey: env.SARVAM_API_KEY });
 
   const distDir = resolve(options.distDir ?? join(process.cwd(), "dist"));
 
@@ -1614,6 +1619,22 @@ export function createServerApp(options: ServerOptions = {}): Hono {
           calls: meta?.calls ?? 0,
           transcriptWords: meta?.words ?? 0,
           result: meta ? `parts=${meta.parts}/rows=${meta.rows}/unused=${meta.unused}${meta.changed ? "/changed" : ""}` : "none",
+        });
+      },
+    }),
+  );
+
+  app.post(
+    "/api/read",
+    createReadHandler({
+      limits,
+      bodyGate,
+      pageReader,
+      getRemoteAddress: getSocketRemoteAddress,
+      assertHostedReady,
+      logRead: (costInr, durationMs, outcome, meta) => {
+        logRequest("POST", "/api/read", costInr, durationMs, outcome, {
+          result: meta ? `photo_bytes=${meta.photoBytes}/lines=${meta.lines}` : "none",
         });
       },
     }),
