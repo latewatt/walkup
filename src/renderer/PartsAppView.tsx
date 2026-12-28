@@ -82,6 +82,10 @@ export interface PartsAppViewProps {
   rowImage?: (index: number) => string | undefined;
   /** Optional external mic slot & tell handler when hosted inside AppDocView. */
   externalMicSlot?: JSX.Element;
+  /** Optional smaller camera button placed next to the mic button. */
+  photoSlot?: JSX.Element;
+  /** Called when the user picks a notebook photo (e.g. from EmptyTalkInvite). */
+  onPickPhoto?: (file: File) => void;
   onExternalTell?: (text: string, missedPiece?: string | boolean) => void;
   /** Incremented by parent host when storage changes externally. */
   externalDataVersion?: number;
@@ -113,6 +117,8 @@ export function PartsAppView({
   initialTell = null,
   rowImage,
   externalMicSlot,
+  photoSlot,
+  onPickPhoto,
   onExternalTell,
   externalDataVersion = 0,
   externalCommand = null,
@@ -834,6 +840,7 @@ export function PartsAppView({
                   <UiIcon name="plus" size={24} />
                   <span>{strings.addPerson}</span>
                 </button>
+                {photoSlot}
                 {sharedMicSlot}
               </div>
             </div>
@@ -845,6 +852,8 @@ export function PartsAppView({
             appId={partStoreId(appId, doc, activePart.id)}
             embedded
             micSlotOverride={sharedMicSlot}
+            photoSlot={photoSlot}
+            onPickPhoto={onPickPhoto}
             knownNames={knownNames}
             onPersonClick={(name) => setSelectedPersonName(name)}
             commandHandleRef={commandHandleRef}

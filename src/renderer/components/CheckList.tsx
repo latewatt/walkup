@@ -26,6 +26,8 @@ import {
 import { pickTheme } from "../theme";
 import { isHoursField } from "../totals";
 import { buildPeopleSpec } from "../../lib/people";
+import { getPhotoCopy } from "../../lib/photoCopy";
+import { PhotoLightbox } from "../../components/PhotoReadingView";
 import { EntrySheet, type EntrySheetResult } from "./EntrySheet";
 
 export interface CheckListProps {
@@ -37,6 +39,10 @@ export interface CheckListProps {
   effSettingsByPart?: Record<string, Record<string, SettingValue>>;
   /** Optional thumbnail beside each row (receives original row index from reply.rows), used later for photos. */
   rowImage?: (index: number) => string | undefined;
+  /** In-memory object URL of the notebook page photo, shown sticky at the top and tappable to enlarge. */
+  photoUrl?: string | null;
+  /** Number of lines at the bottom of the page that did not fit during `/api/read`. */
+  unreadLines?: number;
   onKeep: (editedReply: TellReply) => Promise<void> | void;
   onClose: () => void;
 }
@@ -90,11 +96,14 @@ export function CheckList({
   knownPeople = [],
   effSettingsByPart = {},
   rowImage,
+  photoUrl = null,
+  unreadLines = 0,
   onKeep,
   onClose,
 }: CheckListProps) {
   const targetDoc = reply.design?.spec ?? doc;
   const strings = getStrings(targetDoc.lang);
+  const photoCopy = getPhotoCopy(targetDoc.lang);
   const htmlLang = normalizeLang(targetDoc.lang);
   const dir = isRtlLang(targetDoc.lang) ? "rtl" : "ltr";
   const theme = useMemo(
@@ -122,17 +131,20 @@ export function CheckList({
     reply.renames.map((r) => ({ ...r })),
   );
   const [editingIndex, setEditingIndex] = useState<number | null>(null);
+  const [photoEnlarged, setPhotoEnlarged] = useState(false);
   const [keeping, setKeeping] = useState(false);
 
   const now = useMemo(() => new Date(), []);
 
   useEffect(() => {
     const onKey = (ev: KeyboardEvent) => {
-      if (ev.key === "Escape" && editingIndex === null) onClose();
+      if (ev.key === "Escape" && editingIndex === null && !photoEnlarged) {
+        onClose();
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [editingIndex, onClose]);
+  }, [editingIndex, photoEnlarged, onClose]);
 
   const parts = useMemo(() => partsOf(targetDoc), [targetDoc]);
   const partById = useMemo(
@@ -337,6 +349,42 @@ export function CheckList({
         </header>
 
         <div class="wu-sheet-body wu-checklist-body">
+          {photoUrl && (
+            <div
+              class="wp-checklist-photo-sticky"
+              data-testid="checklist-photo-sticky"
+            >
+              <button
+                type="button"
+                class="wp-checklist-photo-btn"
+                aria-label={`${photoCopy.notebookPhotoAlt}, ${photoCopy.tapToEnlarge}`}
+                data-testid="checklist-photo-btn"
+                onClick={() => setPhotoEnlarged(true)}
+              >
+                <img
+                  src={photoUrl}
+                  alt={photoCopy.notebookPhotoAlt}
+                  class="wp-checklist-photo-img"
+                />
+                <span class="wp-checklist-photo-meta">
+                  <span class="wp-checklist-photo-title">
+                    {photoCopy.notebookPhotoAlt}
+                  </span>
+                  <span class="wp-checklist-photo-hint">
+                    <UiIcon name="expand" size={14} />
+                    <span>{photoCopy.tapToEnlarge}</span>
+                  </span>
+                </span>
+              </button>
+            </div>
+          )}
+
+          {unreadLines > 0 && (
+            <p class="wp-unread-note" data-testid="checklist-unread-lines">
+              {photoCopy.unreadLines(unreadLines)}
+            </p>
+          )}
+
           {(reply.did.length > 0 || reply.design) && (
             <section class="wu-checklist-did" data-testid="checklist-did">
               {reply.design && (
@@ -729,6 +777,13 @@ export function CheckList({
             setEditingIndex(null);
           }}
           onClose={() => setEditingIndex(null)}
+        />
+      )}
+      {photoEnlarged && photoUrl && (
+        <PhotoLightbox
+          photoUrl={photoUrl}
+          lang={targetDoc.lang}
+          onClose={() => setPhotoEnlarged(false)}
         />
       )}
     </div>

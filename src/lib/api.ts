@@ -456,10 +456,11 @@ export async function makeFromText(
   lang: string | null,
   previous: PreviousPayload | null,
   callbacks?: MakeCallbacks,
-  opts?: { spoken?: boolean },
+  opts?: { spoken?: boolean; signal?: AbortSignal; fetchImpl?: typeof fetch },
 ): Promise<MakeResult> {
+  const fetchFn = opts?.fetchImpl ?? fetch;
   try {
-    const res = await fetch("/api/make", {
+    const res = await fetchFn("/api/make", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -468,9 +469,13 @@ export async function makeFromText(
         ...(previous ? { previous } : {}),
         ...(opts?.spoken ? { spoken: true } : {}),
       }),
+      signal: opts?.signal,
     });
     return await consumeMakeResponse(res, callbacks);
-  } catch {
+  } catch (err) {
+    if (err instanceof Error && err.name === "AbortError") {
+      return { ok: false, code: "ABORTED" };
+    }
     return { ok: false, code: "NETWORK_ERROR" };
   }
 }
@@ -855,9 +860,12 @@ export async function tellApp(opts: {
   names: readonly string[];
   hasRecords: readonly string[];
   today: string;
+  signal?: AbortSignal;
+  fetchImpl?: typeof fetch;
 }): Promise<TellResult> {
+  const fetchFn = opts.fetchImpl ?? fetch;
   try {
-    const res = await fetch("/api/tell", {
+    const res = await fetchFn("/api/tell", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -867,6 +875,7 @@ export async function tellApp(opts: {
         hasRecords: [...opts.hasRecords],
         today: opts.today,
       }),
+      signal: opts.signal,
     });
     if (!res.ok) {
       let code = "SERVER_ERROR";
@@ -884,7 +893,10 @@ export async function tellApp(opts: {
       return { ok: false, code: "MODEL_FAILED", status: res.status };
     }
     return parsed;
-  } catch {
+  } catch (err) {
+    if (err instanceof Error && err.name === "AbortError") {
+      return { ok: false, code: "ABORTED" };
+    }
     return { ok: false, code: "NETWORK_ERROR" };
   }
 }

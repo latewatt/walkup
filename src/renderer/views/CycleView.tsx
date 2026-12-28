@@ -29,6 +29,7 @@ interface CycleViewProps {
   micSlot?: JSX.Element;
   embedded?: boolean;
   knownNames?: readonly string[];
+  onPickPhoto?: (file: File) => void;
 }
 
 export function CycleView({
@@ -45,6 +46,7 @@ export function CycleView({
   micSlot,
   embedded = false,
   knownNames,
+  onPickPhoto,
 }: CycleViewProps) {
   const strings = getStrings(spec.lang);
   const cycleBlock = spec.cycle!;
@@ -146,7 +148,11 @@ export function CycleView({
 
       <main class="wu-body">
         {items.length === 0 ? (
-          <EmptyTalkInvite spec={spec} knownNames={knownNames ?? knownPeople} />
+          <EmptyTalkInvite
+            spec={spec}
+            knownNames={knownNames ?? knownPeople}
+            onPickPhoto={onPickPhoto}
+          />
         ) : (
           <>
             {dueItems.length > 0 ? (

@@ -38,6 +38,7 @@ interface BalanceViewProps {
   embedded?: boolean;
   knownNames?: readonly string[];
   onPersonClick?: (name: string) => void;
+  onPickPhoto?: (file: File) => void;
 }
 
 export function BalanceView({
@@ -54,6 +55,7 @@ export function BalanceView({
   embedded = false,
   knownNames,
   onPersonClick,
+  onPickPhoto,
 }: BalanceViewProps) {
   const strings = getStrings(spec.lang);
   const balanceBlock = spec.balance!;
@@ -324,7 +326,11 @@ export function BalanceView({
 
       <main class="wu-body">
         {people.length === 0 ? (
-          <EmptyTalkInvite spec={spec} knownNames={knownPeople} />
+          <EmptyTalkInvite
+            spec={spec}
+            knownNames={knownPeople}
+            onPickPhoto={onPickPhoto}
+          />
         ) : (
           <div class="wu-list" style={{ marginTop: "14px" }}>
             {people.map((person) => {

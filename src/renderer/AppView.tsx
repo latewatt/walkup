@@ -124,6 +124,10 @@ export interface AppViewProps {
   embedded?: boolean;
   /** Shared app-wide mic slot passed by PartsAppView when embedded. */
   micSlotOverride?: JSX.Element;
+  /** Optional smaller camera button rendered next to the app's mic button in the dock. */
+  photoSlot?: JSX.Element;
+  /** Called when the user picks a notebook photo (e.g. from EmptyTalkInvite). */
+  onPickPhoto?: (file: File) => void;
   /** Extra known people names from across the app (for suggestions and empty-state examples). */
   knownNames?: readonly string[];
   /** Called when a person's name is tapped in a row. */
@@ -215,6 +219,8 @@ export function AppView({
   demoBridgeRef,
   embedded = false,
   micSlotOverride,
+  photoSlot,
+  onPickPhoto,
   knownNames,
   onPersonClick,
   onLongSpeech,
@@ -1654,6 +1660,22 @@ export function AppView({
 
   const activeCompactMic = micSlotOverride ?? compactMicSlot;
   const activeWideMic = micSlotOverride ?? wideMicSlot;
+  const dockCompactMic = photoSlot ? (
+    <>
+      {photoSlot}
+      {activeCompactMic}
+    </>
+  ) : (
+    activeCompactMic
+  );
+  const dockWideMic = photoSlot ? (
+    <>
+      {activeWideMic}
+      {photoSlot}
+    </>
+  ) : (
+    activeWideMic
+  );
 
   const shellStyle: JSX.CSSProperties = {
     "--app-primary": theme.primary,
@@ -1697,10 +1719,11 @@ export function AppView({
           onDelete={handleDelete}
           onSaveSetting={handleSaveSetting}
           onEditSetting={setEditingSetting}
-          micSlot={activeCompactMic}
+          micSlot={dockCompactMic}
           embedded={embedded}
           knownNames={knownNames}
           onPersonClick={onPersonClick}
+          onPickPhoto={onPickPhoto}
         />
       )}
 
@@ -1715,10 +1738,11 @@ export function AppView({
           onDelete={handleDelete}
           onSaveSetting={handleSaveSetting}
           onEditSetting={setEditingSetting}
-          micSlot={activeCompactMic}
+          micSlot={dockCompactMic}
           embedded={embedded}
           knownNames={knownNames}
           onPersonClick={onPersonClick}
+          onPickPhoto={onPickPhoto}
         />
       )}
 
@@ -1733,7 +1757,7 @@ export function AppView({
           onDeleteRecord={handleDelete}
           onSaveSetting={handleSaveSetting}
           onEditSetting={setEditingSetting}
-          micSlot={activeCompactMic}
+          micSlot={dockCompactMic}
           embedded={embedded}
         />
       )}
@@ -1750,10 +1774,11 @@ export function AppView({
           onToggleDone={handleToggleJobDone}
           onSaveSetting={handleSaveSetting}
           onEditSetting={setEditingSetting}
-          micSlot={activeCompactMic}
+          micSlot={dockCompactMic}
           embedded={embedded}
           knownNames={knownNames}
           onPersonClick={onPersonClick}
+          onPickPhoto={onPickPhoto}
         />
       )}
 
@@ -1766,7 +1791,7 @@ export function AppView({
           onUndoRecord={handleUndoCounter}
           onSaveSetting={handleSaveSetting}
           onEditSetting={setEditingSetting}
-          micSlot={activeWideMic}
+          micSlot={dockWideMic}
           embedded={embedded}
         />
       )}
@@ -1776,7 +1801,7 @@ export function AppView({
           spec={spec}
           savedState={meta.timer}
           onPersistState={handlePersistTimer}
-          micSlot={activeCompactMic}
+          micSlot={dockCompactMic}
           embedded={embedded}
         />
       )}
@@ -1790,7 +1815,7 @@ export function AppView({
           onDelete={handleDelete}
           onSaveSetting={handleSaveSetting}
           onEditSetting={setEditingSetting}
-          micSlot={activeCompactMic}
+          micSlot={dockCompactMic}
           embedded={embedded}
         />
       )}
@@ -1805,8 +1830,8 @@ export function AppView({
           onAdvanceTurn={handleAdvanceTurn}
           onSaveSetting={handleSaveSetting}
           onEditSetting={setEditingSetting}
-          micSlot={activeCompactMic}
-          wideMicSlot={activeWideMic}
+          micSlot={dockCompactMic}
+          wideMicSlot={dockWideMic}
           embedded={embedded}
         />
       )}
@@ -1823,9 +1848,10 @@ export function AppView({
           onMarkCycleDone={handleMarkCycleDone}
           onSaveSetting={handleSaveSetting}
           onEditSetting={setEditingSetting}
-          micSlot={activeCompactMic}
+          micSlot={dockCompactMic}
           embedded={embedded}
           knownNames={knownNames}
+          onPickPhoto={onPickPhoto}
         />
       )}
 

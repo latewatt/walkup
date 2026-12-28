@@ -20,7 +20,9 @@ export type UiIconName =
   | "phoneCall"
   | "alert"
   | "mic"
-  | "volume";
+  | "volume"
+  | "camera"
+  | "expand";
 
 interface IconProps {
   size?: number;
@@ -435,6 +437,20 @@ const UI_ICON_PATHS: Record<UiIconName, () => JSX.Element> = {
       <path d="M11 5 6 9H3v6h3l5 4V5Z" />
       <path d="M15.5 8.5a5 5 0 0 1 0 7" />
       <path d="M18.5 6a8.5 8.5 0 0 1 0 12" />
+    </>
+  ),
+  camera: () => (
+    <>
+      <path d="M4 8.5A2 2 0 0 1 6 6.5h2.2l1.5-2h4.6l1.5 2H18a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-9Z" />
+      <circle cx="12" cy="13" r="3.2" />
+    </>
+  ),
+  expand: () => (
+    <>
+      <path d="M15 4h5v5" />
+      <path d="M20 4 14 10" />
+      <path d="M9 20H4v-5" />
+      <path d="M4 20l6-6" />
     </>
   ),
 };
