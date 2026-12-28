@@ -78,6 +78,7 @@ const VALID_LOOKUP_WHATS = new Set<LookupWhat>([
   "turn",
   "due",
   "since",
+  "who",
 ]);
 
 const VALID_PERIODS = new Set(["today", "week", "month", "all"]);
@@ -542,6 +543,9 @@ export function resolveNameWithSafety(
 
 const ASKS_MONEY_RE =
   /\b(?:owes?|owed|money|rupees?|pay|paid|dues?|pending|baaki|baki|paisa|paise)\b|₹|बाकी|बकाया|पैस|रुप|उधार|येणे|বাকি|টাকা|পাওনা|બાકી|પૈસા|રૂપિય|ਬਾਕੀ|ਪੈਸ|ਰੁਪ|பாக்கி|பணம்|காசு|ரூபா|బాకీ|డబ్బు|రూపాయ|ಬಾಕಿ|ಹಣ|ದುಡ್ಡು|ರೂಪಾಯ|ബാക്കി|പണം|രൂപ|ବାକି|ଟଙ୍କା|ପଇସା/iu;
+/** "Who", "whose", "which ones" */
+const ASKS_WHO_RE =
+  /\b(?:who|whose|kisne|kiska|kis kis|kaun)\b|किसने|किसका|किसकी|किस किस|किन|कौन|कोणी|कोणाच|कोण कोण|कुणी|কারা|কার কার|কে কে|કોણ|કોના|કોની|ਕਿਸ|ਕਿਨ੍ਹ|ਕੌਣ|யார்|யாரெல்லாம்|ఎవరు|ఎవరి|ఎవరెవ|ಯಾರು|ಯಾರ |ಯಾರ್ಯಾರ|ആരാണ്|ആരൊക്കെ|ആരുടെ|ആര് |କିଏ|କାହାର|କେଉଁମାନେ/iu;
 const INDIC_LETTER_RE = /[\u0900-\u0D7F]/u;
 
 /**
@@ -705,7 +709,7 @@ export function validateUseAction(
       return {
         ok: false,
         code: "validation",
-        error: `lookup.what must be one of total|person|group|turn|due|since`,
+        error: `lookup.what must be one of total|person|group|turn|due|since|who`,
       };
     }
 
@@ -750,6 +754,11 @@ export function validateUseAction(
           break;
         }
       }
+    }
+
+    // "Who hasn't paid?" wants names, not one number
+    if (!lookup.name && ["total", "due", "person", "group"].includes(lookup.what) && !spec.group && (spec.kind === "balance" || spec.kind === "list" || (spec.kind === "jobs" && !spec.jobs?.repeat)) && ASKS_WHO_RE.test(transcript)) {
+      lookup.what = "who";
     }
 
     // "How much does flat 201 owe?" wants money, even where the table adds up pieces

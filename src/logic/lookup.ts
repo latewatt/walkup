@@ -51,6 +51,8 @@ export interface LookupAnswer {
   needsOneMore?: boolean;
   /** Non-null when `what === "due"` lists multiple items */
   items?: string[];
+  /** Set when the answer is the names of people: whether they are the open ones (not paid, not done) */
+  who?: "open" | "closed";
   /** Non-null when `what === "turn"` reports who is next */
   nextName?: string | null;
   /** Elapsed minutes when kind === "hours" */
@@ -191,6 +193,53 @@ function answerForOneName(
     kind: computed.unit,
     matchedName: match.name,
   };
+}
+
+/** "Who hasn't paid?": the names, biggest amount first, or null when this app can't tell. */
+function answerWho(
+  spec: AppSpec,
+  state: AppState,
+  lookup: UseLookup,
+  now: Date,
+): LookupAnswer | null {
+  const listed = (label: string, rows: { name: string; paise: number }[], who: "open" | "closed", money: boolean): LookupAnswer => ({
+    found: true,
+    headline: String(rows.length),
+    label,
+    value: rows.length,
+    kind: "list",
+    who,
+    items: [...rows]
+      .sort((a, b) => b.paise - a.paise)
+      .map((r) => (money && r.paise > 0 ? `${r.name}: ${formatMoneyPaise(r.paise)}` : r.name)),
+  });
+  if (state.records.length === 0) return null;
+  if (spec.kind === "balance" && spec.balance) {
+    const owing = computePersonBalances(spec, state.records).filter((p) => p.paise > 0);
+    return listed("", owing, "open", true);
+  }
+  const by = spec.fields.find((f) => f.type === "person");
+  if (!by || (spec.kind !== "list" && spec.kind !== "jobs") || spec.jobs?.repeat) return null;
+  const marks = spec.totals.filter((t) => t.where && (t.where.field === "done" || spec.fields.some((f) => f.id === t.where!.field && f.type === "yesno")));
+  const total =
+    marks.find((t) => lookup.ref && (t.id === lookup.ref || t.label === lookup.ref)) ??
+    marks.find((t) => t.where!.is === false) ??
+    marks[0];
+  const mark = total?.where ?? (spec.kind === "jobs" ? { field: "done", is: false } : undefined);
+  if (!mark) return null;
+  const money = spec.fields.find((f) => f.type === "money" && (total?.plus.includes(f.id) ?? false));
+  const eff = effectiveSettings(spec, state);
+  const sums = new Map<string, number>();
+  for (const r of state.records) {
+    if (lookup.period && !isInPeriod(entryMoment(spec, r), lookup.period, now)) continue;
+    const values = withComputed(spec, r.values, eff, { keepSaved: true });
+    // A box nobody filled in is neither yes nor no
+    const at = mark.field === "done" ? Boolean(r.done) : values[mark.field];
+    const name = String(values[by.id] ?? "").trim();
+    if (!name || at !== mark.is) continue;
+    sums.set(name, (sums.get(name) ?? 0) + (money ? toPaise(Number(values[money.id] ?? 0) || 0) : 0));
+  }
+  return listed(total?.label ?? "", [...sums].map(([name, paise]) => ({ name, paise })), mark.is ? "closed" : "open", money !== undefined);
 }
 
 function findAnswer(
@@ -394,6 +443,10 @@ function findAnswer(
       value: null,
       kind: "missing",
     };
+  }
+
+  if (lookup.what === "who") {
+    return answerWho(spec, state, lookup, now) ?? findAnswer(spec, state, { ...lookup, what: spec.group ? "group" : "total" }, now);
   }
 
   if (lookup.what === "group" || lookup.what === "person") {

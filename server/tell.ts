@@ -462,6 +462,22 @@ export function checkRows(
     const spec = parts.get(r.part) ?? (parts.size === 1 ? [...parts.values()][0] : undefined);
     if (!spec) continue;
     const part = parts.has(r.part) ? r.part : [...parts.keys()][0]!;
+    // "Ravi has paid", with no amount: the phone knows what he still owes, and marks it to be checked
+    const box = spec.balance?.amount;
+    if (box && r.direction === "got" && values[box] === undefined && hasRecords.includes(part) && typeof owner === "string" && missedNumbers(source || text, []).length === 0) {
+      const who = resolveNameWithSafety(owner, names, text);
+      if (names.includes(who.name)) {
+        rows.push({
+          part,
+          mode: "add",
+          values: { [spec.balance!.person]: who.name },
+          direction: "got",
+          unsure: [box],
+          ...(who.uncertain ? { uncertain: { [spec.balance!.person]: who.uncertain } } : {}),
+        });
+        continue;
+      }
+    }
     const checked = checkOne(spec, { ...r, values }, text, names);
     if (!checked || saysNothing(spec, checked)) continue;
     rows.push({
@@ -807,6 +823,45 @@ export function tidyRows(rows: readonly TellRow[], doc: AppDoc, pieces: readonly
   return out.filter((row, i) => !isLeftover(row, i, out, specs, pieces) && (Object.keys(row.values).length > 0 || row.item !== undefined));
 }
 
+/** Words for what is agreed each month */
+const AGREED_RE =
+  /\b(?:fees?|rent|salary|wages?|monthly|per month|a month|kiraya|tankhwah|pagar)\b|फीस|फ़ीस|किराय|भाड|पगार|तनख|वेतन|महीने का|மாத|கட்டண|வாடகை|சம்பள|ஃபீஸ்|ఫీజు|అద్దె|జీత|నెల|ಬಾಡಿಗೆ|ಸಂಬಳ|ಶುಲ್ಕ|ಫೀಸ್|ತಿಂಗಳ|ফি|ভাড়া|বেতন|ફી|ભાડ|પગાર|ഫീസ്|വാടക|ശമ്പള|ਫੀਸ|ਫ਼ੀਸ|ਕਿਰਾਇਆ|ਤਨਖਾਹ|ଫି|ଭଡ଼ା|ଦରମା/iu;
+const EACH_RE =
+  /\b(?:each|both|all|every|everyone|dono|sabne|sab ne)\b|दोनों|सबने|सभी|हर एक|प्रत्येक|दोघ|सगळ|தலா|ஆளுக்கு|இருவர|ఇద్దర|తలా|ఒక్కొక్క|ಇಬ್ಬರ|ತಲಾ|ಎಲ್ಲ|দুজন|প্রত্যেক|সবাই|બંને|દરેક|બધા|രണ്ടുപേര|ഓരോ|എല്ലാ|ਦੋਵ|ਸਾਰ|ਹਰ|ଦୁହେଁ|ପ୍ରତ୍ୟେକ|ସମସ୍ତ/iu;
+
+/**
+ * In an app that is already running, "Ravi paid 300" is one payment. It is not also
+ * a new debt of 300, a new monthly fee of 300, or a payment by the next person named.
+ */
+function saidOnce(rows: TellRow[], doc: AppDoc, names: readonly string[], pieces: readonly string[]): void {
+  const text = pieces.join(" ");
+  const times = (n: number) => pieces.reduce((sum, p) => sum + timesSaid(n, p), 0);
+  for (const { id, spec } of partsOf(doc)) {
+    if (!spec.balance) continue;
+    const { person, amount } = spec.balance;
+    const paid = rows.filter((r) => r.part === id && r.direction === "got" && typeof r.values[amount] === "number" && names.includes(String(r.values[person])));
+    for (const p of paid) {
+      const n = p.values[amount] as number;
+      const mine = (r: TellRow) => r.values[r.part === PEOPLE_PART ? "name" : person] === p.values[person];
+      if (!AGREED_RE.test(text)) for (const r of rows) if (r.part === PEOPLE_PART && mine(r)) for (const k of Object.keys(r.values)) if (r.values[k] === n) delete r.values[k];
+      if (times(n) !== 1) continue;
+      for (const r of rows) if (mine(r) && r.part === id && r.direction === "gave" && r.values[amount] === n) r.assumed = true;
+      const others = paid.filter((o) => o !== p && o.values[amount] === n);
+      if (others.length > 0 && !EACH_RE.test(text)) p.unsure = [...new Set([...(p.unsure ?? []), amount])];
+    }
+  }
+}
+
+function timesSaid(n: number, piece: string): number {
+  const digits = normalizeIndicDigits(piece).replace(/(?<=\d),(?=\d)/g, "").match(/\d+(?:\.\d+)?/g) ?? [];
+  const written = digits.filter((d) => Number(d) === n).length;
+  return written > 0 ? written : wholeSpokenNumbers(piece).filter((w) => w === n).length || (extractNumbersFromTranscript(piece).has(n) ? 1 : 0);
+}
+
+/** "It was 300, not 200", "I wrote it wrong" */
+const CORRECTS_RE =
+  /\b(?:wrong|mistake|correct|not|instead|galat|nahi|nahin)\b|गलत|ग़लत|नहीं|चूक|चुक|नाही|ভুল|না\b|ભૂલ|નહીં|ਗਲਤ|ਨਹੀਂ|தப்பு|தவறு|இல்லை|తప్పు|కాదు|ತಪ್ಪು|ಅಲ್ಲ|തെറ്റ|അല്ല|ଭୁଲ|ନୁହେଁ/iu;
+
 /**
  * A half row next to the whole one: "Joshi, flat 101" beside "Joshi paid 2,000".
  * What it adds goes into the whole row.
@@ -1114,6 +1169,7 @@ export async function readRows(
   const rows = [...read.rows];
   const cannot = new Set(read.cannot);
   const seen = new Set(read.seen);
+  const unheard = new Set<number>();
 
   /** Says a number or a name, so it isn't just small talk */
   const telling = (n: number) => extractNumbersFromTranscript(pieces[n - 1] ?? "").size > 0 || namedIn(pieces[n - 1] ?? "", rows);
@@ -1173,7 +1229,19 @@ export async function readRows(
   const joined = joinSameThing(rows, opts.doc);
   // Nothing is written down there yet, so there is nothing to change
   for (const r of joined) if (r.part !== PEOPLE_PART && !opts.hasRecords.includes(r.part)) r.mode = "add";
-  const whole = tidyRows(joined, opts.doc, pieces);
+  for (const r of joined) {
+    // A new payment never writes over an old one, unless they say the old one was wrong
+    const balance = partsOf(opts.doc).find((p) => p.id === r.part)?.spec.balance;
+    if (balance && r.values[balance.amount] !== undefined && !CORRECTS_RE.test(opts.text)) r.mode = "add";
+  }
+  if (opts.hasRecords.length > 0) saidOnce(joined, opts.doc, opts.names, pieces);
+  // "Ravi has paid", no amount: only the phone can finish this row, so it isn't a leftover
+  const toFill = joined.filter((r) => {
+    const balance = partsOf(opts.doc).find((p) => p.id === r.part)?.spec.balance;
+    return balance && opts.hasRecords.includes(r.part) && r.direction === "got" && r.values[balance.amount] === undefined && r.unsure?.includes(balance.amount);
+  });
+  for (const r of toFill) r.mode = "add";
+  const whole = [...tidyRows(joined.filter((r) => !toFill.includes(r)), opts.doc, pieces), ...toFill];
   rows.splice(0, rows.length, ...whole);
   const page = isPage(opts.text);
   if (page) rows.splice(0, rows.length, ...onlyWritten(rows, opts.doc, opts.text));
@@ -1181,8 +1249,19 @@ export async function readRows(
   // On a page "jama 300" stands alone. A due nobody wrote would be an invented row.
   if (!page || !DEPOSIT_RE.test(opts.text)) debtBeforePayment(rows, opts.doc, opts.hasRecords, pieces);
   dropBareNames(rows, opts.doc);
+  // Somebody already in the app, named with nothing written down: show their own words instead
+  if (opts.hasRecords.length > 0) {
+    for (let i = rows.length - 1; i >= 0; i -= 1) {
+      const row = rows[i]!;
+      const name = String(row.values.name ?? "");
+      if (row.part !== PEOPLE_PART || row.unsure || !opts.names.includes(name) || Object.keys(row.values).length > 1) continue;
+      rows.splice(i, 1);
+      pieces.forEach((p, at) => { if (wasSaid(name, p)) unheard.add(at + 1); });
+    }
+  }
   // Never drop silently: what reached no row is shown in the person's own words
   for (const n of read.used) cannot.delete(n);
+  for (const n of unheard) cannot.add(n);
   const lost = missedNumbers(opts.text, rows);
   const lostMonths = missedMonths(opts.text, rows);
   pieces.forEach((p, i) => {
@@ -1219,7 +1298,7 @@ export async function readRows(
     .sort((a, b) => a - b)
     .flatMap((n) => pieces[n - 1] ?? [])
     // Its number did reach a row
-    .filter((p) => says(p) && !FILLER_RE.test(p) && !(page && isHeadOrTotal(p, pieces.indexOf(p) < 2, rows, namesIn())));
+    .filter((p) => (says(p) || unheard.has(pieces.indexOf(p) + 1)) && !FILLER_RE.test(p) && !(page && isHeadOrTotal(p, pieces.indexOf(p) < 2, rows, namesIn())));
   return { rows, ask: answered ? "" : read.ask, unused };
 }
 

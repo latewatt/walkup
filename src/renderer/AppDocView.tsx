@@ -10,6 +10,7 @@ import { effectiveSettings } from "./totals";
 import { collectDocNames } from "../lib/people";
 import {
   commitTellToStore,
+  fillStillOwed,
   loadDocDataFromStore,
   migrateDocData,
   undoTellFromStore,
@@ -322,7 +323,7 @@ export function AppDocView({
 
       releasePendingPhoto();
       setPendingTell({
-        reply: res,
+        reply: fillStillOwed(cur.doc, data, res),
         extraUnused,
         knownNames: names,
         effSettingsByPart,
@@ -394,7 +395,7 @@ export function AppDocView({
           releasePendingPhoto();
           pendingPhotoUrlRef.current = photoUrl;
           setPendingTell({
-            reply: res,
+            reply: fillStillOwed(cur.doc, data, res),
             extraUnused,
             knownNames: names,
             effSettingsByPart,

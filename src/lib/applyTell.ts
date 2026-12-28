@@ -12,6 +12,7 @@ import {
   applyChange,
   calculateBill,
   canSave,
+  computePersonBalances,
   effectiveSettings,
   withComputed,
 } from "../logic";
@@ -737,6 +738,37 @@ function applyRowToPartPure(
     ...(sample ? { sample: true } : {}),
   };
   bucket.records.unshift(newRec);
+}
+
+/**
+ * "Ravi has paid", without saying how much: what he still owes by our own sum is
+ * filled in and marked, so the person checks it before anything is saved.
+ */
+export function fillStillOwed(doc: AppDoc, data: DocData, reply: TellReply): TellReply {
+  const owedNow = (row: TellRow) => {
+    const spec = partsOf(doc).find((p) => p.id === row.part)?.spec;
+    const box = spec?.balance;
+    if (!spec || !box) return 0;
+    return computePersonBalances(spec, data[row.part]?.records ?? []).find((p) => p.name === row.values[box.person])?.paise ?? 0;
+  };
+  const amountOf = (row: TellRow) =>
+    Number(row.values[partsOf(doc).find((p) => p.id === row.part)?.spec.balance?.amount ?? ""] ?? 0) * 100;
+  // He already owed it: "Ravi paid 300" only pays, it adds no new debt
+  const said = reply.rows.filter((row) => !row.assumed || owedNow(row) < amountOf(row));
+  const rows = said.map((row) => {
+    const spec = partsOf(doc).find((p) => p.id === row.part)?.spec;
+    const box = spec?.balance;
+    if (!spec || !box || row.direction !== "got" || row.values[box.amount] !== undefined) return row;
+    const name = row.values[box.person];
+    const owed = computePersonBalances(spec, data[row.part]?.records ?? []).find((p) => p.name === name);
+    if (!owed || owed.paise <= 0) return row;
+    return {
+      ...row,
+      values: { ...row.values, [box.amount]: owed.paise / 100 },
+      unsure: [...new Set([...(row.unsure ?? []), box.amount])],
+    };
+  });
+  return { ...reply, rows };
 }
 
 export interface ApplyTellOptions {

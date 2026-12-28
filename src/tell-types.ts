@@ -15,6 +15,11 @@ export interface TellRow {
   direction?: "gave" | "got";
   item?: string;
   times?: number;
+  /**
+   * A debt that was only worked out from a payment ("Ravi paid 300" as due 300 and paid 300).
+   * The phone leaves it out when Ravi already owes that much.
+   */
+  assumed?: boolean;
   /** For jobs parts: already finished */
   done?: boolean;
   /** Boxes the reader wasn't sure about. Highlight them and let the person fix them. */

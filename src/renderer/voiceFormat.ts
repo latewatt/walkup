@@ -153,6 +153,23 @@ export function formatLookupAnswerForScreen(
     };
   }
 
+  // "Who hasn't paid?": the names with what each one owes
+  if (ans.who && ans.items) {
+    const label = ans.label || s.unpaid;
+    if (ans.items.length === 0) {
+      return { headline: "0", label, detail: ans.who === "open" ? s.allCaughtUp : undefined, spokenText: finalize(`${label}, 0`), uncertainQuestion };
+    }
+    const shown = ans.items.slice(0, 6);
+    const more = ans.items.length - shown.length;
+    return {
+      headline: ans.items.length === 1 ? ans.items[0]!.split(": ")[0]! : formatIndianNumber(ans.items.length, { maxDecimals: 0 }),
+      label,
+      detail: ans.items.length === 1 ? ans.items[0]!.split(": ")[1] : `${shown.join(", ")}${more > 0 ? ` +${more}` : ""}`,
+      spokenText: finalize(`${label}, ${formatSpokenNameList(ans.items.map((i) => i.replace(": ", " ")), spec.lang, 3)}`),
+      uncertainQuestion,
+    };
+  }
+
   // Due items list (jobs / cycle) or multi-item list
   if (ans.items !== undefined) {
     if (ans.items.length === 0) {

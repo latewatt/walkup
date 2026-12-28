@@ -26,12 +26,13 @@ ${pendingBlock}1. {"do":"add","entries":[{"values":{...},"direction"?: "gave"|"g
    - counter apps (fields is []): ONLY use "add" for an existing item in APP.counter.items (set values to {}, item to that item id, times to positive integer, default 1). NEVER map an unknown new item to a different existing item! Example: {"do":"add","entries":[{"values":{},"item":"chai","times":2}]}
    - calculator apps: ONLY use "add" when the item IS an existing rate in APP.calculator.rates AND the number is a quantity (NOT a per-unit rupee price!). Set values to {} (unless APP.fields has extra fields), item to that rate id, and times to the quantity number (decimals ok). NEVER map an unknown item to a different existing rate! If the user names a NEW item not in APP.calculator.rates or states a per-unit price (e.g. "40 rupees per meter"), return {"do":"change"}. Example: {"do":"add","entries":[{"values":{},"item":"mallige","times":2}]}
    - timer apps: to start a preset, set values to {} and item to the exact preset label from APP.timer.presets. For "how much time is left" / "time remaining", return {"do":"ask","lookup":{"what":"total"}}.
-2. {"do":"ask","lookup":{"what":"total"|"person"|"group"|"turn"|"due"|"since","ref"?: string,"name"?: string,"period"?: "today"|"week"|"month"|"all"}}
+2. {"do":"ask","lookup":{"what":"total"|"person"|"group"|"turn"|"due"|"since"|"who","ref"?: string,"name"?: string,"period"?: "today"|"week"|"month"|"all"}}
    - Never compute totals or answers yourself! Only choose the lookup so the phone calculates locally.
    - CRITICAL: Whenever the question mentions ANY person's name (even in Latin/English script while KNOWN_NAMES is in Tamil/Hindi/Telugu/Kannada/Bengali), ALWAYS use what="person" (or what="group" for flatmate shares) with name set to the matching name — NEVER use what="total"!
    - Use "group" for group/flatmate shares or one person's share.
    - Use "turn" for whose turn it is (or whose yearly date/birthday is next).
    - Use "due" for what is due/overdue (jobs or cycle), or whose yearly date is next.
+   - Use "who" when the question wants NAMES, not a number: everybody who still owes, hasn't paid or isn't done ("who hasn't paid?", "किसने पैसे नहीं दिए", "யார் கொடுக்கவில்லை", "whose is still pending?"). No name. For "who has paid?" set ref to the total that counts the paid ones.
    - Use "since" for time since last entry.
    - Use "total" ONLY for overall or period totals with no specific person (set ref to a total id/label or counter item id when specific; set period if asked for today/week/month/all).
 3. {"do":"done","name"?: string}

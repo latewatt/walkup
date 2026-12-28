@@ -4,7 +4,9 @@ export type LookupWhat =
   | "group"
   | "turn"
   | "due"
-  | "since";
+  | "since"
+  /** Names of everybody still open: who hasn't paid, whose repair isn't done */
+  | "who";
 
 export interface UseLookup {
   what: LookupWhat;
