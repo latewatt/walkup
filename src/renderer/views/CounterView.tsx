@@ -44,9 +44,12 @@ export function CounterView({
   const [now, setNow] = useState(() => new Date());
   const [pressedId, setPressedId] = useState<string | null>(null);
 
-  // Schedule midnight rollover and visibility refresh so daily reset happens at local midnight
+  const needsMidnightRefresh =
+    counter.reset === "daily" || spec.totals.some((t) => t.op === "streak");
+
+  // Schedule midnight rollover and visibility refresh so daily reset / streak updates at local midnight
   useEffect(() => {
-    if (counter.reset !== "daily") return;
+    if (!needsMidnightRefresh) return;
     const scheduleNextMidnight = () => {
       const cur = new Date();
       const nextMidnight = addLocalDays(startOfLocalDay(cur), 1).getTime();
@@ -67,7 +70,7 @@ export function CounterView({
       window.clearTimeout(timerId);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [counter.reset, now]);
+  }, [needsMidnightRefresh, now]);
 
   const totals = useMemo(
     () => computeTotals(spec, records, now, effSettings),

@@ -22,6 +22,19 @@ interface Token {
 export const MAX_FORMULA_LENGTH = 120;
 export const MAX_FORMULA_DEPTH = 8;
 
+const TIME_DIFF_RE = /^([a-z][a-z0-9_]{0,23})\s*-\s*([a-z][a-z0-9_]{0,23})$/;
+
+/**
+ * Matches a formula that is strictly `<id> - <id>` (used for hours between two time fields).
+ */
+export function matchTimeDiffFormula(
+  source: string,
+): { leftId: string; rightId: string } | null {
+  const m = TIME_DIFF_RE.exec(source.trim());
+  if (!m) return null;
+  return { leftId: m[1]!, rightId: m[2]! };
+}
+
 export type FormulaParseResult =
   | { ok: true; ast: FormulaNode; ids: string[] }
   | { ok: false; error: string };

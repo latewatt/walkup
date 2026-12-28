@@ -12,6 +12,7 @@ import {
   entryMoment,
   groupRows,
   initClockTimerState,
+  isHoursField,
   isInPeriod,
   turnOn,
   withComputed,
@@ -106,9 +107,42 @@ export function answerLookup(
 ): LookupAnswer {
   const ans = findAnswer(spec, state, lookup, now);
   // "No entries yet" is untrue once there are entries
-  return !ans.found && ans.kind === "missing" && !lookup.name && state.records.length > 0
+  return !ans.found &&
+    ans.kind === "missing" &&
+    !lookup.name &&
+    ans.notKept === undefined &&
+    !ans.totalOp &&
+    state.records.length > 0
     ? { ...ans, notKept: true }
     : ans;
+}
+
+function answerNextYearly(
+  spec: AppSpec,
+  state: AppState,
+  now: Date,
+): LookupAnswer {
+  const items = dueList(spec, state, now);
+  const nearest = items.find((i) => i.daysUntil !== null);
+  if (!nearest || nearest.daysUntil === null) {
+    return {
+      found: false,
+      notKept: false,
+      headline: "-",
+      label: spec.name,
+      value: null,
+      kind: "missing",
+    };
+  }
+  return {
+    found: true,
+    headline: nearest.label,
+    label: spec.name,
+    detail: nearest.statusText,
+    value: nearest.daysUntil,
+    kind: "days",
+    matchedName: nearest.label,
+  };
 }
 
 function findAnswer(
@@ -160,6 +194,9 @@ function findAnswer(
 
   // 1. TURN
   if (lookup.what === "turn" || (spec.kind === "turns" && lookup.what === "total")) {
+    if (spec.kind === "jobs" && spec.jobs?.repeat === "yearly" && !lookup.name) {
+      return answerNextYearly(spec, state, now);
+    }
     const info = turnOn(spec, state, now);
     if (!info.current) {
       return {
@@ -225,6 +262,10 @@ function findAnswer(
         kind: target.daysUntil !== null ? "days" : "name",
         matchedName: target.label,
       };
+    }
+
+    if (spec.kind === "jobs" && spec.jobs?.repeat === "yearly") {
+      return answerNextYearly(spec, state, now);
     }
 
     const dueNow = items.filter((i) => i.dueNow);
@@ -465,6 +506,9 @@ function findAnswer(
     }
 
     if (spec.kind === "jobs") {
+      if (spec.jobs?.repeat === "yearly" && queryName) {
+        return answerLookup(spec, state, { ...lookup, what: "due", name: queryName }, now);
+      }
       const personField =
         spec.fields.find((f) => f.type === "person") ?? spec.fields[0];
       const moneyField = spec.fields.find((f) => f.type === "money");
@@ -568,6 +612,18 @@ function findAnswer(
           const v = Number(vals[numField.id] ?? 0);
           if (Number.isFinite(v)) sum += v;
         }
+        if (isHoursField(spec, numField.id)) {
+          const mins = Math.round(sum * 60);
+          return {
+            found: true,
+            headline: formatElapsedMinutes(mins),
+            label: match.name,
+            value: sum,
+            kind: "hours",
+            elapsedMinutes: mins,
+            matchedName: match.name,
+          };
+        }
         return {
           found: true,
           headline: formatIndianNumber(sum, { maxDecimals: 3 }),
@@ -638,6 +694,16 @@ function findAnswer(
     const facts = computeAll(spec, state, now).filter((f) => f.where === "result");
     const first = facts[0];
     if (first && first.value !== null) {
+      if (first.unit === "hours" && typeof first.value === "number") {
+        return {
+          found: true,
+          headline: first.text,
+          label: first.label,
+          value: first.value,
+          kind: "hours",
+          elapsedMinutes: Math.round(first.value * 60),
+        };
+      }
       return {
         found: true,
         headline: first.text,
@@ -658,7 +724,9 @@ function findAnswer(
     }
 
     const totalSpec: SpecTotal =
-      effectivePeriod !== matchedTotal.period && matchedTotal.op !== "formula"
+      effectivePeriod !== matchedTotal.period &&
+      matchedTotal.op !== "formula" &&
+      matchedTotal.op !== "streak"
         ? { ...matchedTotal, period: effectivePeriod }
         : matchedTotal;
 

@@ -18,11 +18,12 @@ import {
   startOfLocalDay,
 } from "../format";
 import { AppIcon, UiIcon } from "../icons";
-import { getStrings } from "../strings";
+import { formatLocalizedElapsed, getStrings } from "../strings";
 import {
   computeTotals,
   entryMoment,
   groupRows,
+  isHoursField,
   withComputed,
 } from "../totals";
 import { EntrySheet, type EntrySheetResult } from "../components/EntrySheet";
@@ -62,6 +63,9 @@ function formatFieldValue(
     return formatMoney(Number(val));
   }
   if (field.type === "number") {
+    if (isHoursField(spec, field.id)) {
+      return formatLocalizedElapsed(Math.round(Number(val) * 60), spec.lang);
+    }
     return formatIndianNumber(Number(val));
   }
   if (field.type === "yesno") {
@@ -122,14 +126,21 @@ export function ListView({
     return groupRows(spec, { records, settings: effSettings }, now);
   }, [spec, records, effSettings, now]);
 
+  const groupSumIsHours = Boolean(
+    spec.group && isHoursField(spec, spec.group.sum),
+  );
+
   const equalShareFormatted = useMemo(() => {
     if (!spec.group?.even || groupedSummary.length === 0) return null;
     const first = groupedSummary[0]!;
     if (first.share === null) return null;
+    if (groupSumIsHours) {
+      return formatLocalizedElapsed(Math.round(first.share * 60), spec.lang);
+    }
     return first.unit === "money" && first.sharePaise !== null
       ? formatMoneyPaise(first.sharePaise)
       : formatIndianNumber(first.share, { maxDecimals: 3 });
-  }, [spec.group, groupedSummary]);
+  }, [spec.group, spec.lang, groupSumIsHours, groupedSummary]);
 
   const knownPeople = useMemo(() => {
     const personIds = spec.fields
@@ -194,8 +205,9 @@ export function ListView({
   const formatDiffText = (row: (typeof groupedSummary)[number]): string => {
     if (row.diff === null) return "-";
     if (row.diff === 0) return strings.settled;
-    const absText =
-      row.unit === "money" && row.diffPaise !== null
+    const absText = groupSumIsHours
+      ? formatLocalizedElapsed(Math.round(Math.abs(row.diff) * 60), spec.lang)
+      : row.unit === "money" && row.diffPaise !== null
         ? formatMoneyPaise(row.diffPaise, { abs: true })
         : formatIndianNumber(Math.abs(row.diff), { maxDecimals: 3 });
     return row.diff > 0
@@ -238,7 +250,14 @@ export function ListView({
                       <div class="wu-row-title">{row.name}</div>
                     </div>
                     <div class="wu-row-aside">
-                      <span class="wu-row-amount">{row.formattedTotal}</span>
+                      <span class="wu-row-amount">
+                        {groupSumIsHours
+                          ? formatLocalizedElapsed(
+                              Math.round(row.total * 60),
+                              spec.lang,
+                            )
+                          : row.formattedTotal}
+                      </span>
                       {spec.group!.even && (
                         <span class={`wu-badge ${badgeClass} wu-num`}>
                           {formatDiffText(row)}

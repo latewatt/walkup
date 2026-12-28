@@ -17,8 +17,8 @@ import {
 } from "../format";
 import { AppIcon, UiIcon } from "../icons";
 import { shrinkPhotoFile } from "../store";
-import { getStrings } from "../strings";
-import { canSave, withComputed } from "../totals";
+import { formatLocalizedElapsed, getStrings } from "../strings";
+import { canSave, isHoursField, withComputed } from "../totals";
 import {
   explainMissingComputedField,
   findMissingFieldIds,
@@ -51,6 +51,9 @@ function buildInitialDraft(
   nowTime: string,
 ): Record<string, string | boolean> {
   const draft: Record<string, string | boolean> = {};
+  const typedTimeCount = spec.fields.filter(
+    (f) => f.formula === undefined && f.type === "time",
+  ).length;
   for (const field of spec.fields) {
     if (field.formula !== undefined) continue;
     const existing = record?.values[field.id];
@@ -65,7 +68,9 @@ function buildInitialDraft(
       draft[field.id] =
         typeof existing === "string" && existing.trim() !== ""
           ? existing
-          : nowTime;
+          : typedTimeCount === 1
+            ? nowTime
+            : "";
     } else if (field.type === "person") {
       if (typeof existing === "string" && existing.trim() !== "") {
         draft[field.id] = existing;
@@ -282,7 +287,9 @@ export function EntrySheet({
       const formatted = hasVal
         ? field.type === "money"
           ? formatMoney(val)
-          : formatIndianNumber(val, { maxDecimals: 3 })
+          : isHoursField(spec, field.id)
+            ? formatLocalizedElapsed(Math.round(val * 60), spec.lang)
+            : formatIndianNumber(val, { maxDecimals: 3 })
         : "-";
       return (
         <div key={field.id} class="wu-computed-field">

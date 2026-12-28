@@ -1773,6 +1773,7 @@ export function formatLocalizedDays(days: number, lang: AppSpec["lang"] | string
 export function formatLocalizedElapsed(
   totalMinutes: number,
   lang: AppSpec["lang"] | string,
+  options?: { signed?: boolean },
 ): string {
   if (!Number.isFinite(totalMinutes)) return "-";
   const s = getStrings(lang);
@@ -1780,7 +1781,7 @@ export function formatLocalizedElapsed(
   const absMins = Math.floor(Math.abs(totalMinutes));
   const hours = Math.floor(absMins / 60);
   const mins = absMins % 60;
-  const sign = neg && absMins > 0 ? "-" : "";
+  const sign = absMins > 0 ? (neg ? "-" : options?.signed ? "+" : "") : "";
   if (hours > 0 && mins > 0) {
     return `${sign}${hours} ${s.hourShort} ${mins} ${s.minShort}`;
   }
@@ -1954,6 +1955,7 @@ interface SpokenUnits {
   secondOne: string;
   seconds: string;
   minus: string;
+  plus: string;
   months: readonly string[];
 }
 
@@ -1969,6 +1971,7 @@ const SPOKEN_UNITS: Record<UiLang, SpokenUnits> = {
     secondOne: "second",
     seconds: "seconds",
     minus: "minus",
+    plus: "plus",
     months: [
       "January",
       "February",
@@ -1995,6 +1998,7 @@ const SPOKEN_UNITS: Record<UiLang, SpokenUnits> = {
     secondOne: "सेकंड",
     seconds: "सेकंड",
     minus: "माइनस",
+    plus: "प्लस",
     months: [
       "जनवरी",
       "फ़रवरी",
@@ -2021,6 +2025,7 @@ const SPOKEN_UNITS: Record<UiLang, SpokenUnits> = {
     secondOne: "ಸೆಕೆಂಡ್",
     seconds: "ಸೆಕೆಂಡ್",
     minus: "ಮೈನಸ್",
+    plus: "ಪ್ಲಸ್",
     months: [
       "ಜನವರಿ",
       "ಫೆಬ್ರವರಿ",
@@ -2047,6 +2052,7 @@ const SPOKEN_UNITS: Record<UiLang, SpokenUnits> = {
     secondOne: "வினாடி",
     seconds: "வினாடிகள்",
     minus: "மைனஸ்",
+    plus: "பிளஸ்",
     months: [
       "ஜனவரி",
       "பிப்ரவரி",
@@ -2073,6 +2079,7 @@ const SPOKEN_UNITS: Record<UiLang, SpokenUnits> = {
     secondOne: "సెకను",
     seconds: "సెకన్లు",
     minus: "మైనస్",
+    plus: "ప్లస్",
     months: [
       "జనవరి",
       "ఫిబ్రవరి",
@@ -2099,6 +2106,7 @@ const SPOKEN_UNITS: Record<UiLang, SpokenUnits> = {
     secondOne: "সেকেন্ড",
     seconds: "সেকেন্ড",
     minus: "মাইনাস",
+    plus: "প্লাস",
     months: [
       "জানুয়ারি",
       "ফেব্রুয়ারি",
@@ -2125,6 +2133,7 @@ const SPOKEN_UNITS: Record<UiLang, SpokenUnits> = {
     secondOne: "सेकंद",
     seconds: "सेकंद",
     minus: "मायनस",
+    plus: "प्लस",
     months: [
       "जानेवारी",
       "फेब्रुवारी",
@@ -2151,6 +2160,7 @@ const SPOKEN_UNITS: Record<UiLang, SpokenUnits> = {
     secondOne: "સેકન્ડ",
     seconds: "સેકન્ડ",
     minus: "માઇનસ",
+    plus: "પ્લસ",
     months: [
       "જાન્યુઆરી",
       "ફેબ્રુઆરી",
@@ -2177,6 +2187,7 @@ const SPOKEN_UNITS: Record<UiLang, SpokenUnits> = {
     secondOne: "സെക്കൻഡ്",
     seconds: "സെക്കൻഡ്",
     minus: "മൈനസ്",
+    plus: "പ്ലസ്",
     months: [
       "ജനുവരി",
       "ഫെബ്രുവരി",
@@ -2203,6 +2214,7 @@ const SPOKEN_UNITS: Record<UiLang, SpokenUnits> = {
     secondOne: "ਸਕਿੰਟ",
     seconds: "ਸਕਿੰਟ",
     minus: "ਮਾਈਨਸ",
+    plus: "ਪਲੱਸ",
     months: [
       "ਜਨਵਰੀ",
       "ਫ਼ਰਵਰੀ",
@@ -2229,6 +2241,7 @@ const SPOKEN_UNITS: Record<UiLang, SpokenUnits> = {
     secondOne: "ସେକେଣ୍ଡ",
     seconds: "ସେକେଣ୍ଡ",
     minus: "ମାଇନସ୍",
+    plus: "ପ୍ଲସ୍",
     months: [
       "ଜାନୁଆରୀ",
       "ଫେବୃଆରୀ",
@@ -2246,9 +2259,23 @@ const SPOKEN_UNITS: Record<UiLang, SpokenUnits> = {
   },
 };
 
+export function formatSpokenSignedNumber(
+  value: number,
+  lang: AppSpec["lang"] | string,
+): string {
+  if (!Number.isFinite(value)) return "0";
+  const ui = resolveUiLang(lang);
+  const u = SPOKEN_UNITS[ui];
+  if (value === 0) return "0";
+  const absText = formatIndianNumber(Math.abs(value), { maxDecimals: 3 });
+  if (absText === "0") return "0";
+  return value < 0 ? `${u.minus} ${absText}` : `${u.plus} ${absText}`;
+}
+
 export function formatSpokenMoney(
   amount: number,
   lang: AppSpec["lang"] | string,
+  options?: { signed?: boolean },
 ): string {
   if (!Number.isFinite(amount)) return "0";
   const ui = resolveUiLang(lang);
@@ -2257,7 +2284,14 @@ export function formatSpokenMoney(
   const totalPaise = Math.round(Math.abs(amount) * 100);
   const rupees = Math.floor(totalPaise / 100);
   const paise = totalPaise % 100;
-  const prefix = negative ? `${u.minus} ` : "";
+  const prefix =
+    totalPaise > 0
+      ? negative
+        ? `${u.minus} `
+        : options?.signed
+          ? `${u.plus} `
+          : ""
+      : "";
   const rupeeWord = rupees === 1 ? u.rupeeOne : u.rupees;
   if (paise === 0) {
     return `${prefix}${rupees} ${rupeeWord}`;
@@ -2288,10 +2322,12 @@ export function formatSpokenDate(
 export function formatSpokenDuration(
   totalSeconds: number,
   lang: AppSpec["lang"] | string,
+  options?: { signed?: boolean; zeroUnit?: "seconds" | "minutes" },
 ): string {
   const ui = resolveUiLang(lang);
   const u = SPOKEN_UNITS[ui];
-  const secs = Math.max(0, Math.round(totalSeconds));
+  const neg = totalSeconds < 0;
+  const secs = Math.round(Math.abs(totalSeconds));
   const hours = Math.floor(secs / 3600);
   const mins = Math.floor((secs % 3600) / 60);
   const remSecs = secs % 60;
@@ -2302,9 +2338,12 @@ export function formatSpokenDuration(
     parts.push(`${remSecs} ${remSecs === 1 ? u.secondOne : u.seconds}`);
   }
   if (parts.length === 0) {
-    return `0 ${u.seconds}`;
+    return options?.zeroUnit === "minutes"
+      ? `0 ${u.minutes}`
+      : `0 ${u.seconds}`;
   }
-  return parts.join(" ");
+  const prefix = neg ? `${u.minus} ` : options?.signed ? `${u.plus} ` : "";
+  return `${prefix}${parts.join(" ")}`;
 }
 
 export function formatSpokenAndMore(

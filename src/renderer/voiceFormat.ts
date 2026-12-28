@@ -5,12 +5,14 @@ import {
   formatMoneyPaise,
 } from "./format";
 import {
+  formatInDays,
   formatLocalizedDays,
   formatLocalizedElapsed,
   formatSpokenDate,
   formatSpokenDuration,
   formatSpokenMoney,
   formatSpokenNameList,
+  formatSpokenSignedNumber,
   getStrings,
 } from "./strings";
 import type { VoiceAnswerState } from "./components/VoiceOverlays";
@@ -30,10 +32,12 @@ export function prepareTextForBulbul(
   now: Date = new Date(),
 ): string {
   let text = raw
-    // Convert -₹1,250.50 or ₹1,250.50 into natural spoken currency
-    .replace(/(-?)₹\s*([\d,]+(?:\.\d{1,2})?)/g, (_m, sign: string, digits: string) => {
+    // Convert +₹1,250.50, -₹1,250.50, or ₹1,250.50 into natural spoken currency
+    .replace(/([+-]?)₹\s*([\d,]+(?:\.\d{1,2})?)/g, (_m, sign: string, digits: string) => {
       const cleaned = Number(`${sign}${digits.replace(/,/g, "")}`);
-      return Number.isFinite(cleaned) ? formatSpokenMoney(cleaned, lang) : digits;
+      return Number.isFinite(cleaned)
+        ? formatSpokenMoney(cleaned, lang, { signed: sign === "+" })
+        : digits;
     })
     // Convert ISO YYYY-MM-DD dates into natural spoken dates
     .replace(/\b(\d{4}-\d{2}-\d{2})\b/g, (_m, dateKey: string) =>
@@ -173,8 +177,14 @@ export function formatLookupAnswerForScreen(
 
   // Elapsed hours / minutes
   if (ans.kind === "hours" && ans.elapsedMinutes !== undefined) {
-    const localized = formatLocalizedElapsed(ans.elapsedMinutes, spec.lang);
-    const spokenDur = formatSpokenDuration(ans.elapsedMinutes * 60, spec.lang);
+    const signed = ans.totalOp === "change";
+    const localized = formatLocalizedElapsed(ans.elapsedMinutes, spec.lang, {
+      signed,
+    });
+    const spokenDur = formatSpokenDuration(ans.elapsedMinutes * 60, spec.lang, {
+      signed,
+      zeroUnit: "minutes",
+    });
     return {
       headline: localized,
       label: ans.label,
@@ -183,8 +193,19 @@ export function formatLookupAnswerForScreen(
     };
   }
 
-  // Days
+  // Days (including nearest upcoming yearly date: person + days)
   if (ans.kind === "days" && typeof ans.value === "number") {
+    if (ans.matchedName && ans.headline === ans.matchedName) {
+      const when =
+        ans.value === 0 ? s.today : formatInDays(ans.value, spec.lang);
+      return {
+        headline: ans.matchedName,
+        label: ans.label,
+        detail: when,
+        spokenText: finalize(`${ans.matchedName}, ${when}`),
+        uncertainQuestion,
+      };
+    }
     const localized = formatLocalizedDays(ans.value, spec.lang);
     return {
       headline: localized,
@@ -212,8 +233,14 @@ export function formatLookupAnswerForScreen(
   // Money or general total
   const spokenHeadline =
     ans.kind === "money" && typeof ans.value === "number"
-      ? formatSpokenMoney(ans.value, spec.lang)
-      : ans.headline;
+      ? formatSpokenMoney(ans.value, spec.lang, {
+          signed: ans.totalOp === "change",
+        })
+      : ans.kind === "number" &&
+          ans.totalOp === "change" &&
+          typeof ans.value === "number"
+        ? formatSpokenSignedNumber(ans.value, spec.lang)
+        : ans.headline;
 
   return {
     headline: ans.headline,
