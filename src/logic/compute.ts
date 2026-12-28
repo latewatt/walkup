@@ -1,9 +1,9 @@
-import type { AppSpec } from "../spec";
+import type { AppSpec } from "../spec.js";
 import {
   evalFormula,
   evaluateFormulaString,
   parseFormulaSyntax,
-} from "./formula";
+} from "./formula.js";
 import {
   addLocalDays,
   calendarDayDiff,
@@ -21,7 +21,7 @@ import {
   startOfLocalMonth,
   startOfLocalWeek,
   toPaise,
-} from "./format";
+} from "./format.js";
 import type {
   AppRecord,
   AppState,
@@ -33,7 +33,7 @@ import type {
   SpecSetting,
   SpecTotal,
   TimerPersistedState,
-} from "./types";
+} from "./types.js";
 
 export interface ComputedTotal {
   id?: string;

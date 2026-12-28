@@ -1,5 +1,5 @@
-import type { AppSpec } from "../spec";
-import type { UseLookup } from "../use-types";
+import type { AppSpec } from "../spec.js";
+import type { UseLookup } from "../use-types.js";
 import {
   computeAll,
   computeCounterSummary,
@@ -15,7 +15,7 @@ import {
   isInPeriod,
   turnOn,
   withComputed,
-} from "./compute";
+} from "./compute.js";
 import {
   formatClock,
   formatElapsedMinutes,
@@ -23,9 +23,9 @@ import {
   formatMoneyPaise,
   fromPaise,
   toPaise,
-} from "./format";
-import { matchKnownName } from "./names";
-import type { AppState, SpecTotal, TimerPersistedState } from "./types";
+} from "./format.js";
+import { matchKnownName } from "./names.js";
+import type { AppState, SpecTotal, TimerPersistedState } from "./types.js";
 
 export interface LookupAnswer {
   found: boolean;

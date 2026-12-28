@@ -1,6 +1,6 @@
 import { z } from "zod";
-import { parseFormula, type FormulaUnit } from "./logic/formula";
-import { parseLocalDateKey } from "./logic/format";
+import { parseFormula, type FormulaUnit } from "./logic/formula.js";
+import { parseLocalDateKey } from "./logic/format.js";
 
 export const KINDS = [
   "list",

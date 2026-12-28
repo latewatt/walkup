@@ -1,13 +1,13 @@
-import type { AppSpec } from "../spec";
-import { effectiveSettings, turnOn, withComputed } from "./compute";
-import { localDateKey } from "./format";
+import type { AppSpec } from "../spec.js";
+import { effectiveSettings, turnOn, withComputed } from "./compute.js";
+import { localDateKey } from "./format.js";
 import type {
   AppRecord,
   FieldValue,
   SettingValue,
   SpecTotal,
   TurnState,
-} from "./types";
+} from "./types.js";
 
 export type ChangeTargetKind =
   | "app_name"

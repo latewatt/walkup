@@ -1,4 +1,4 @@
-import type { AppSpec } from "../spec";
+import type { AppSpec } from "../spec.js";
 
 const RTL_LANGS = new Set<string>(["ur-IN", "ks-IN", "sd-IN"]);
 

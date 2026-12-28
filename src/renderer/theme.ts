@@ -1,4 +1,4 @@
-import type { AppSpec } from "../spec";
+import type { AppSpec } from "../spec.js";
 
 export interface AppTheme {
   id: string;

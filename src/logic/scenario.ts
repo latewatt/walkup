@@ -1,4 +1,4 @@
-import type { AppSpec } from "../spec";
+import type { AppSpec } from "../spec.js";
 import {
   addEntry,
   calculateBill,
@@ -9,7 +9,7 @@ import {
   missingSettings,
   setSetting,
   tapCounter,
-} from "./compute";
+} from "./compute.js";
 import {
   addLocalDays,
   fromPaise,
@@ -17,8 +17,8 @@ import {
   parseLocalDateKey,
   startOfLocalDay,
   toPaise,
-} from "./format";
-import type { AppState, Fact, FieldValue, SettingValue } from "./types";
+} from "./format.js";
+import type { AppState, Fact, FieldValue, SettingValue } from "./types.js";
 
 export type TypedInput =
   | { money: number }

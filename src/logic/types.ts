@@ -1,4 +1,4 @@
-import type { AppSpec } from "../spec";
+import type { AppSpec } from "../spec.js";
 
 export type FieldValue = string | number | boolean | null | undefined;
 export type SettingValue = number | string | string[] | null;

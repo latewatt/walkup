@@ -1,4 +1,4 @@
-import type { UncertainName } from "../use-types";
+import type { UncertainName } from "../use-types.js";
 
 // Indic script Unicode blocks sharing the ISCII-aligned offset layout
 const INDIC_BLOCKS: ReadonlyArray<{ start: number; end: number; base: number }> = [
