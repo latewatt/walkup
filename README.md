@@ -27,7 +27,7 @@ Measured on 28 December 2026. Test voices were generated, then mixed with street
 |---|---|---|
 | 25 requests in 10 languages (no Odia), checked by using the finished app | 23 of 25 | 22 of 25 (earlier the same day) |
 | 9 requests that used to fail | 9 of 9 | 9 of 9 (earlier the same day) |
-| Changing an app that already has records | 19 of 20 | 5 of 5 of those also done by voice |
+| Changing an app that already has records | 18 of 20 | 5 of 5 of those also done by voice |
 | Changes where records are easy to lose | 11 of 12 | not run |
 | 30 new lines spoken to a finished app: records, questions, corrections | not run | 29 of 30, then 30 of 30 after a fix |
 
