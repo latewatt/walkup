@@ -5,16 +5,19 @@ export const PLAN_SYSTEM_PROMPT = `You read everything one person said (or one p
 
 An app has 1 to 3 PARTS. A part is one list or tool with its own boxes, total and button. An app may also keep PEOPLE: lasting facts about each person, shared by all parts.
 
-{"command":"","parts":null | [{"id":"","name":"","need":"","money":"none|paid_or_not|running","edit":""}],"people":null | {"label":"","facts":[{"id":"","label":"","type":"date|money|number|text|phone|yesno"}]},"name":"","renames":[{"from":"","to":""}],"records":true}
+{"partial":"","command":"","parts":null | [{"id":"","name":"","need":"","money":"none|paid_or_not|running","tick":false,"edit":""}],"people":null | {"label":"","facts":[{"id":"","label":"","type":"date|money|number|text|phone|yesno"}]},"name":"","renames":[{"from":"","to":""}],"records":true}
+
+"partial": first look for anybody who gave only a part of an amount, with some still left to pay ("wants 900, I gave 400", "gave only 600 of it"). Copy those words. "" when there is nobody.
 
 PARTS
 - ONE part is the normal answer. Use two or three only when (a) the person asks to keep things separate, or (b) they want to keep records of clearly different kinds that need different boxes, for example rent payments and repair complaints, or milk deliveries and staff wages.
-- Never split one kind of record: many items on one bill, income and expenses, orders and what is still owed on them, or taken and paid back, all belong in ONE part.
-- "need": one request for that part alone, in the person's own language and script, as they would say it: what is written down each time, and which totals they want to see. As few boxes as do the job. One name box, never two for the same person. For complaints or repairs: who, what is wrong, and whether it is fixed. Never put real names, amounts or dates in "need", and nothing that is in "people".
+- Never split one kind of record: many items on one bill, income and expenses, orders or repair jobs and what customers owe for them, or taken and paid back, all belong in ONE part.
+- "need": one request for that part alone, in the person's own language and script, as they would say it: what is written down each time, and which totals they want to see. As few boxes as do the job. One name box, never two for the same person. For complaints or repairs: who, what is wrong, and whether it is fixed. Name the things they sell or count, with their prices, when they gave a list. Never put people's names, or amounts and dates of what happened, in "need", and nothing that is in "people".
 - "money": how money works in that part.
   "running": people take and pay back again and again (shop credit, loans, advances), or anybody in what they said gave LESS than the full amount ("she gave only 600 of it").
   "paid_or_not": each amount is either fully paid or not paid (rent, a monthly fee, a bill), and nobody paid only a part.
   "none": no money, or money that nobody owes (expenses, sales, prices).
+- "tick": true for things that are open until somebody does them: complaints, repairs, work to finish.
 - "name": one or two words in the person's language, for a tab.
 
 PEOPLE
@@ -35,7 +38,7 @@ WHEN THERE IS ALREADY AN APP (APP is given)
 
 EXAMPLE
 SAID (en-IN): "I have two drivers, I want their trips and their advance money separately. Salim joined in June 2023 and his salary is fourteen thousand. Salim took two thousand advance and returned five hundred. Joseph did three trips today."
-{"command":"","parts":[{"id":"","name":"Trips","need":"Write down each driver's trips: driver, date, how many trips. Show total trips today.","money":"none","edit":""},{"id":"","name":"Advance","need":"Keep each driver's advance: what they took and what they gave back, and how much is still pending for each and in all.","money":"running","edit":""}],"people":{"label":"Drivers","facts":[{"id":"joined","label":"Joined","type":"date"},{"id":"salary","label":"Monthly salary","type":"money"}]},"name":"My drivers","renames":[],"records":true}`;
+{"partial":"Salim took two thousand advance and returned five hundred","command":"","parts":[{"id":"","name":"Trips","need":"Write down each driver's trips: driver, date, how many trips. Show total trips today.","money":"none","tick":false,"edit":""},{"id":"","name":"Advance","need":"Keep each driver's advance: what they took and what they gave back, and how much is still pending for each and in all.","money":"running","tick":false,"edit":""}],"people":{"label":"Drivers","facts":[{"id":"joined","label":"Joined","type":"date"},{"id":"salary","label":"Monthly salary","type":"money"}]},"name":"My drivers","renames":[],"records":true}`;
 
 const planSummary = (doc: AppDoc) => ({
   name: doc.name,

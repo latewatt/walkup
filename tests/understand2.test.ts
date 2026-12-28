@@ -512,7 +512,7 @@ describe("Task 12 server PROTOCOL2, logging, limits, and old saved apps", () => 
     expect(log.audioType).toBe("audio/wav");
     expect(log.statedSec).toBe(3.2);
     expect(log.transcriptWords).toBe(13);
-    expect(log.calls).toBe(2);
+    expect(log.calls).toBe(3); // the design, its check, and the look for several things in one wish
     expect(log.speechMs).toBeGreaterThanOrEqual(0);
     expect(log.designMs).toBeGreaterThanOrEqual(0);
     expect(log.checkMs).toBeGreaterThanOrEqual(0);
@@ -521,7 +521,7 @@ describe("Task 12 server PROTOCOL2, logging, limits, and old saved apps", () => 
     expect(logs[0]).not.toContain("phone");
     expect(logs[0]).toContain("audio_bytes=");
     expect(logs[0]).toContain("words=13");
-    expect(logs[0]).toContain("calls=2");
+    expect(logs[0]).toContain("calls=3");
   });
 
   it("rejects empty transcript as HEARD_NOTHING and < 2 words as HEARD_LITTLE before any 105B call", async () => {

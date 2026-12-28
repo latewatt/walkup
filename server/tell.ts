@@ -15,7 +15,7 @@ import type { UncertainName, UseAction } from "../src/use-types.js";
 import { parseLocalDateKey } from "../src/logic/format.js";
 import { loosePhoneticKey } from "../src/logic/names.js";
 import { changeAppSpec } from "./change.js";
-import { extractNumbersFromTranscript, isNumberInTranscript } from "./numbers.js";
+import { extractNumbersFromTranscript, isNumberInTranscript, normalizeIndicDigits } from "./numbers.js";
 import type { ChatMessage, SarvamClient } from "./sarvam.js";
 import {
   buildPlanMessage,
@@ -33,9 +33,10 @@ export const MAX_TELL_ROWS = 60;
 
 const str = z.string().trim().catch("");
 const PlanSchema = z.object({
+  partial: str,
   command: str,
   parts: z
-    .array(z.object({ id: str, name: str, need: str, edit: str, money: z.enum(["none", "paid_or_not", "running"]).catch("none") }))
+    .array(z.object({ id: str, name: str, need: str, edit: str, money: z.enum(["none", "paid_or_not", "running"]).catch("none"), tick: z.boolean().catch(false) }))
     .nullable()
     .catch(null),
   people: z
@@ -102,6 +103,10 @@ export async function planTell(
     plan.parts = plan.parts.filter((p) => p.id || p.need).slice(0, 3);
     if (plan.parts.length === 0) plan.parts = null;
   }
+  // Somebody paid a part of it: a paid box can't hold that, a running account can
+  if (plan.partial && plan.parts && inTheirWords(plan.partial, opts.text)) {
+    for (const p of plan.parts) if (p.money === "paid_or_not") p.money = "running";
+  }
   return plan;
 }
 
@@ -124,8 +129,9 @@ const MONEY_SHAPE = {
   none: "",
   paid_or_not:
     ' (kind "list": the name as a person, the amount as money, paid as yes/no, and two totals: the sum of amounts paid and the sum of amounts not paid yet)',
-  running: ' (kind "balance": the name as a person, one amount, and the total still pending)',
+  running: ' (kind "balance": the name as a person, one amount, and the total still pending; side "they_owe" when others owe this person)',
 } as const;
+const TICK_SHAPE = ' (kind "list": who it is about as a person, what it is, a yes/no box for whether it is done, and one total: the count of those not done yet)';
 
 const NAME_BOX_RE = /name|person|who|student|tenant|customer|worker|member|client|patient|driver|maid/i;
 
@@ -162,7 +168,7 @@ export async function buildDoc(
   const beforePeople = doc && isPartsApp(doc) ? doc.people : undefined;
   const people = cleanPeople(plan.people, beforePeople);
   const before = doc ? partsOf(doc) : [];
-  const wanted = plan.parts ?? before.map((p) => ({ id: p.id, name: "", need: "", edit: "", money: "none" as const }));
+  const wanted = plan.parts ?? before.map((p) => ({ id: p.id, name: "", need: "", edit: "", money: "none" as const, tick: false }));
   const changes: string[] = [];
   const failed: string[] = [];
 
@@ -181,9 +187,19 @@ export async function buildDoc(
         failed.push(w.edit);
         return old;
       }
-      const res = await textToReply(`${w.need}${MONEY_SHAPE[w.money]}`, doc?.lang ?? opts.lang, null, { client });
-      spent.costInr += res.costInr;
-      spent.calls += res.ok ? res.calls : 1;
+      const design = async () => {
+        // One thing said briefly: their own words hold items and prices a summary may lose
+        const wish = !doc && wanted.length === 1 && opts.text.split(/\s+/).length <= 40 && !plan.records ? opts.text : w.need;
+        const got = await textToReply(`${wish}${MONEY_SHAPE[w.money]}${w.tick && w.money === "none" ? TICK_SHAPE : ""}`, doc?.lang ?? opts.lang, null, { client });
+        spent.costInr += got.costInr;
+        spent.calls += got.ok ? got.calls : 1;
+        return got;
+      };
+      let res = await design();
+      if (!res.ok || !res.reply.app || (people && !withPersonBox(res.reply.app).fields.some((f) => f.type === "person")) || !keepsMoneyAs(res.reply.app, w.money) || (w.tick && w.money === "none" && !countsOpen(res.reply.app))) {
+        const again = await design();
+        if (again.ok && again.reply.app) res = again;
+      }
       if (!res.ok || !res.reply.app) {
         failed.push(w.name || w.need);
         return null;
@@ -292,7 +308,9 @@ export function checkRows(
         ([, v]) => v !== null && v !== undefined && v !== "" && (v !== 0 || extractNumbersFromTranscript(text).has(0)),
       ),
     );
-    for (const n of r.from) seen.add(n);
+    // A row that only repeats a name doesn't account for what was said about them
+    const namesOnly = r.part === PEOPLE_PART && Object.keys(values).length < 2;
+    if (!namesOnly) for (const n of r.from) seen.add(n);
     const personBoxes = r.part === PEOPLE_PART ? ["name"] : (parts.get(r.part)?.fields ?? []).filter((f) => f.type === "person").map((f) => f.id);
     for (const id of personBoxes) {
       const v = values[id];
@@ -300,6 +318,7 @@ export function checkRows(
     }
     if (r.part === PEOPLE_PART) {
       if (!people || typeof values.name !== "string") continue;
+      if (!names.includes(values.name) && !values.name.split(/\s+/).every((w) => wasSaid(w, text))) continue;
       const known = resolveNameWithSafety(values.name, names, text);
       const clean: TellRow["values"] = { name: known.name };
       const unsure = r.unsure.filter((id) => people.facts.some((f) => f.id === id));
@@ -345,6 +364,13 @@ function saysNothing(spec: AppSpec, row: Omit<TellRow, "part" | "mode">): boolea
   return told.length === 0 && boxes.some((f) => (f.type === "text" || f.type === "money") && row.values[f.id] === undefined);
 }
 
+function onlyPartOfANumber(n: number, text: string): boolean {
+  if (!(n >= 20)) return false;
+  const digits = (normalizeIndicDigits(text).match(/\d[\d,]*(?:\.\d+)?/g) ?? []).map((m) => Number(m.replace(/,/g, "")));
+  const whole = [...wholeSpokenNumbers(text), ...digits];
+  return !whole.includes(n) && whole.some((w) => w > n && extractNumbersFromTranscript(text).has(n) && w - n < n);
+}
+
 /** At least one real word of it was spoken, in any script. */
 function wasSaid(value: string, text: string): boolean {
   const keys = (s: string) => s.split(/[^\p{L}\p{M}\p{N}]+/u).filter((w) => w.length > 1).map((w) => loosePhoneticKey(w) || w.toLowerCase());
@@ -355,26 +381,178 @@ function wasSaid(value: string, text: string): boolean {
 }
 
 /**
- * The fee is 1,500 and Meera gave 1,200: in a part with a paid box the other 300
- * would vanish. It becomes its own row, not paid yet.
+ * What follows from an agreed monthly amount, worked out by code and not by the model.
+ * The fee is 1,500 for each person:
+ * - "Meera gave 1,200" in a part with a paid box: the other 300 is a row that isn't paid yet
+ * - "Rahul has paid", no amount said: it was the agreed amount
+ * - somebody with an agreed amount and no row: a row to check, not paid as far as we know
+ * - "Aarav paid" in a running account: the fee was due first, or he'd seem to be 1,500 ahead
  */
-function restIsStillOwed(rows: TellRow[], doc: AppDoc): void {
+export function completeFromAgreed(rows: TellRow[], doc: AppDoc): void {
   if (!isPartsApp(doc) || !doc.people) return;
-  const agreed = doc.people.facts.filter((f) => f.type === "money");
-  if (agreed.length !== 1) return;
+  const facts = doc.people.facts.filter((f) => f.type === "money");
+  if (facts.length !== 1) return;
+  const agreed = new Map<unknown, number>();
+  for (const r of rows) {
+    const full = r.part === PEOPLE_PART ? r.values[facts[0]!.id] : undefined;
+    if (typeof full === "number") agreed.set(r.values.name, full);
+  }
+  if (agreed.size === 0) return;
   for (const { id, spec } of doc.parts) {
-    const paid = spec.totals.find((t) => t.op === "sum" && t.where?.is === false)?.where?.field;
-    const amount = spec.totals.find((t) => t.op === "sum" && t.where?.is === false)?.plus[0];
     const who = spec.fields.find((f) => f.type === "person")?.id;
-    if (!paid || !amount || !who) continue;
-    for (const row of rows.filter((r) => r.part === id && r.mode === "add" && r.values[paid] === true)) {
-      const full = rows.find((r) => r.part === PEOPLE_PART && r.values.name === row.values[who])?.values[agreed[0]!.id];
+    if (!who) continue;
+    const here = rows.filter((r) => r.part === id && r.mode === "add");
+    if (here.length === 0) continue;
+
+    if (spec.kind === "balance" && spec.balance) {
+      const { person, amount, side } = spec.balance;
+      if (side !== "they_owe") continue;
+      for (const [name, full] of agreed) {
+        const own = here.filter((r) => r.values[person] === name);
+        const at = own[0] ? rows.indexOf(own[0]) : rows.length;
+        if (own.some((r) => r.direction === "gave")) continue;
+        rows.splice(at, 0, {
+          part: id,
+          mode: "add",
+          values: { [person]: name as string, [amount]: full },
+          direction: "gave",
+          ...(own.length === 0 ? { unsure: [amount] } : {}),
+        });
+      }
+      continue;
+    }
+
+    const open = spec.totals.find((t) => t.op === "sum" && t.where?.is === false);
+    const paid = open?.where?.field;
+    const amount = open?.plus[0];
+    if (!paid || !amount) continue;
+    for (const [name, full] of agreed) {
+      const own = here.filter((r) => r.values[who] === name);
+      if (own.length === 0) {
+        rows.push({ part: id, mode: "add", values: { [who]: name as string, [amount]: full, [paid]: false }, unsure: [paid] });
+        continue;
+      }
+      if (own.length > 1) continue;
+      const row = own[0]!;
       const given = row.values[amount];
-      if (typeof full !== "number" || typeof given !== "number" || given >= full) continue;
-      if (rows.filter((r) => r.part === id && r.values[who] === row.values[who]).length > 1) continue;
-      rows.push({ ...row, values: { ...row.values, [amount]: Math.round((full - given) * 100) / 100, [paid]: false } });
+      if (given === undefined) {
+        row.values[amount] = full;
+        if (row.unsure) row.unsure = row.unsure.filter((u) => u !== amount);
+        if (row.unsure?.length === 0) delete row.unsure;
+      } else if (row.values[paid] === true && typeof given === "number" && given < full) {
+        rows.push({ ...row, values: { ...row.values, [amount]: Math.round((full - given) * 100) / 100, [paid]: false } });
+      }
     }
   }
+}
+
+const countsOpen = (spec: AppSpec) =>
+  spec.kind === "jobs" || spec.totals.some((t) => t.op === "count" && t.where?.is === false);
+
+const TAKEN_BACK_RE = /\b(?:sorry|i mean|no no|no wait|actually)\b|नहीं नहीं|मतलब|माफ़|नाही नाही|म्हणजे|இல்ல இல்ல|அதாவது|కాదు కాదు|అంటే|ಅಲ್ಲ ಅಲ್ಲ|ಅಂದ್ರೆ|না না|মানে|ના ના|એટલે|ਨਹੀਂ ਨਹੀਂ|ਮਤਲਬ|അല്ല അല്ല/iu;
+
+/**
+ * One thing that came back in pieces becomes one row again ("before food 130",
+ * "after food 185", both today). The same row twice stays only if it was said twice.
+ */
+export function tidyRows(rows: readonly TellRow[], doc: AppDoc, pieces: readonly string[]): TellRow[] {
+  const specs = new Map(partsOf(doc).map((p) => [p.id, p.spec]));
+  const out: TellRow[] = [];
+  for (const row of rows) {
+    const spec = specs.get(row.part);
+    const last = out[out.length - 1];
+    const plain = (r: TellRow) =>
+      spec?.kind === "list" && r.part === row.part && r.mode === "add" &&
+      Object.keys(r.values).every((k) => ["number", "date", "time"].includes(spec.fields.find((f) => f.id === k)?.type ?? ""));
+    if (last && plain(last) && plain(row) && Object.keys(row.values).every((k) => last.values[k] === undefined)) {
+      const values = { ...last.values, ...row.values };
+      const unsure = [...new Set([...(last.unsure ?? []), ...(row.unsure ?? [])])].filter((id) => values[id] === undefined);
+      out[out.length - 1] = { ...last, values, unsure };
+      if (unsure.length === 0) delete out[out.length - 1]!.unsure;
+      continue;
+    }
+    const twins = out.filter((o) => sameRow(o, row)).length;
+    if (twins > 0) {
+      const n = Object.values(row.values).find((v) => typeof v === "number");
+      const said = typeof n === "number" ? pieces.filter((p) => extractNumbersFromTranscript(p).has(n)).length : 2;
+      if (said <= twins) continue;
+    }
+    out.push(row);
+  }
+  return out.filter((row, i) => !isLeftover(row, i, out, specs, pieces));
+}
+
+/**
+ * A half row next to the whole one: "Joshi, flat 101" beside "Joshi paid 2,000".
+ * What it adds goes into the whole row.
+ */
+function isLeftover(
+  row: TellRow,
+  at: number,
+  rows: readonly TellRow[],
+  specs: ReadonlyMap<string, AppSpec>,
+  pieces: readonly string[],
+): boolean {
+  const spec = specs.get(row.part);
+  if (!spec || row.mode !== "add" || !["list", "balance"].includes(spec.kind)) return false;
+  const who = spec.fields.find((f) => f.type === "person")?.id;
+  const amount = spec.balance?.amount ?? spec.fields.find((f) => f.type === "money" && f.formula === undefined)?.id;
+  const others = rows.filter((r, i) => i !== at && r.part === row.part && r.mode === "add");
+  if (who && amount) {
+    if (row.values[amount] === undefined && row.values[who] !== undefined) {
+      const whole = others.filter((r) => r.values[who] === row.values[who] && r.values[amount] !== undefined);
+      if (whole.length === 0) return false;
+      for (const w of whole) for (const [k, v] of Object.entries(row.values)) if (w.values[k] === undefined) w.values[k] = v;
+      return true;
+    }
+    // The same amount again, belonging to nobody
+    return row.values[who] === undefined && others.some((r) => r.values[who] !== undefined && r.values[amount] === row.values[amount]);
+  }
+  if (!who) {
+    // One reading can't be two: said once, it stays in the first row that has it
+    for (const f of spec.fields) {
+      const v = row.values[f.id];
+      if (f.type !== "number" || typeof v !== "number" || v < 20) continue;
+      const said = pieces.filter((p) => extractNumbersFromTranscript(p).has(v)).length;
+      if (rows.filter((r, i) => i < at && r.part === row.part && r.values[f.id] === v).length >= Math.max(1, said)) {
+        delete row.values[f.id];
+        row.unsure = [...new Set([...(row.unsure ?? []), f.id])];
+      }
+    }
+  }
+  return false;
+}
+
+/**
+ * "Joshi paid 2,000" in an account that starts today: without what was due first,
+ * he would seem to be 2,000 ahead. The same amount is put down as due, to be checked.
+ */
+function debtBeforePayment(rows: TellRow[], doc: AppDoc, hasRecords: readonly string[]): void {
+  for (const { id, spec } of partsOf(doc)) {
+    if (spec.kind !== "balance" || !spec.balance || hasRecords.includes(id)) continue;
+    const { person, amount } = spec.balance;
+    const names = new Set(rows.filter((r) => r.part === id).map((r) => r.values[person]));
+    for (const name of names) {
+      const own = rows.filter((r) => r.part === id && r.values[person] === name);
+      const paid = own.reduce((sum, r) => sum + (r.direction === "got" && typeof r.values[amount] === "number" ? r.values[amount] : 0), 0);
+      if (paid === 0 || own.some((r) => r.direction === "gave")) continue;
+      rows.splice(rows.indexOf(own[0]!), 0, {
+        ...own[0]!,
+        values: { ...own[0]!.values, [amount]: paid },
+        direction: "gave",
+        unsure: [amount],
+      });
+    }
+  }
+}
+
+/** Did the design keep money the way it was asked to? */
+function keepsMoneyAs(spec: AppSpec, money: "none" | "paid_or_not" | "running"): boolean {
+  if (money === "none") return true;
+  if (money === "running") return spec.kind === "balance";
+  return spec.totals.some(
+    (t) => t.op === "sum" && t.where?.is === false && spec.fields.some((f) => f.type === "money" && f.id === t.plus[0]),
+  );
 }
 
 function checkOne(
@@ -392,6 +570,14 @@ function checkOne(
     }),
   );
   for (const f of spec.fields) {
+    const v = values[f.id];
+    // "One lakh twenty thousand" is not one lakh
+    if ((f.type === "money" || f.type === "number") && v !== undefined && onlyPartOfANumber(Number(v), text)) {
+      delete values[f.id];
+      unsure.add(f.id);
+    }
+    // Nobody says midnight without meaning it, but the reader fills it in when no time was given
+    if (f.type === "time" && v === "00:00" && !extractNumbersFromTranscript(text).has(12) && !/midnight|आधी रात|मध्यरात्र|நள்ளிரவு|అర్ధరాత్రి|ಮಧ್ಯರಾತ್ರಿ|മধ্যরাত|অর্ধরাত্রি/iu.test(text)) delete values[f.id];
     if (f.type === "text" && typeof values[f.id] === "string" && !wasSaid(values[f.id] as string, text)) delete values[f.id];
   }
   const attempt = (vals: Record<string, unknown>) =>
@@ -466,7 +652,7 @@ export function missedNumbers(text: string, rows: readonly TellRow[]): number[] 
       else if (typeof v === "string") for (const m of v.match(/\d+/g) ?? []) kept.add(Number(m));
     }
   }
-  const digits = (text.match(/\d[\d,]*(?:\.\d+)?/g) ?? []).map((m) => Number(m.replace(/,/g, "")));
+  const digits = (normalizeIndicDigits(text).match(/\d[\d,]*(?:\.\d+)?/g) ?? []).map((m) => Number(m.replace(/,/g, "")));
   // Small numbers are mostly counts ("two tenants"), which the rows already show
   return [...new Set([...wholeSpokenNumbers(text), ...digits])].filter((n) => n >= 20 && !kept.has(n));
 }
@@ -595,9 +781,24 @@ export async function readRows(
       for (const n of left) cannot.add(n);
     }
   }
-  restIsStillOwed(rows, opts.doc);
+  const whole = tidyRows(rows, opts.doc, pieces);
+  rows.splice(0, rows.length, ...whole);
+  completeFromAgreed(rows, opts.doc);
+  debtBeforePayment(rows, opts.doc, opts.hasRecords);
   // Never drop silently: what reached no row is shown in the person's own words
-  const unused = [...cannot].sort((a, b) => a - b).flatMap((n) => pieces[n - 1] ?? []);
+  const lost = missedNumbers(opts.text, rows);
+  const lostMonths = missedMonths(opts.text, rows);
+  pieces.forEach((p, i) => {
+    const takenBack = TAKEN_BACK_RE.test(pieces[i + 1] ?? "") || TAKEN_BACK_RE.test(p);
+    if (!takenBack && (missedNumbers(p, []).some((n) => lost.includes(n)) || missedMonths(p, []).some((m) => lostMonths.includes(m)))) {
+      cannot.add(i + 1);
+    }
+  });
+  const unused = [...cannot]
+    .sort((a, b) => a - b)
+    .flatMap((n) => pieces[n - 1] ?? [])
+    // Its number did reach a row
+    .filter((p) => missedNumbers(p, []).length === 0 || missedNumbers(p, []).some((n) => lost.includes(n)));
   return { rows, ask: read.ask, unused };
 }
 

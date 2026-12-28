@@ -710,6 +710,115 @@ const NUMBER_WORDS: Record<string, number> = {
   "ଚାଳିଶ": 40,
   "ପଚାଶ": 50,
   "ଅଧା": 0.5,
+  // The teens and common round numbers the lists above lacked
+  "তেরো": 13,
+  "চৌদ্দ": 14,
+  "ষোলো": 16,
+  "সতেরো": 17,
+  "আঠারো": 18,
+  "উনিশ": 19,
+  "একুশ": 21,
+  "বাইশ": 22,
+  "চব্বিশ": 24,
+  "আটাশ": 28,
+  "বত্রিশ": 32,
+  "ছত্রিশ": 36,
+  "পঁয়তাল্লিশ": 45,
+  "পঞ্চান্ন": 55,
+  "পঁয়ষট্টি": 65,
+  "পঁচাশি": 85,
+  "અગિયાર": 11,
+  "બાર": 12,
+  "તેર": 13,
+  "ચૌદ": 14,
+  "પંદર": 15,
+  "સોળ": 16,
+  "સત્તર": 17,
+  "અઢાર": 18,
+  "ઓગણીસ": 19,
+  "એકવીસ": 21,
+  "બાવીસ": 22,
+  "ચોવીસ": 24,
+  "છવ્વીસ": 26,
+  "અઠ્ઠાવીસ": 28,
+  "બત્રીસ": 32,
+  "પાંત્રીસ": 35,
+  "છત્રીસ": 36,
+  "પિસ્તાલીસ": 45,
+  "પંચાવન": 55,
+  "પાંસઠ": 65,
+  "પંચોતેર": 75,
+  "પંચાસી": 85,
+  "ਗਿਆਰਾਂ": 11,
+  "ਬਾਰਾਂ": 12,
+  "ਤੇਰਾਂ": 13,
+  "ਚੌਦਾਂ": 14,
+  "ਪੰਦਰਾਂ": 15,
+  "ਸੋਲਾਂ": 16,
+  "ਸਤਾਰਾਂ": 17,
+  "ਅਠਾਰਾਂ": 18,
+  "ਉੱਨੀ": 19,
+  "ਇੱਕੀ": 21,
+  "ਬਾਈ": 22,
+  "ਚੌਵੀ": 24,
+  "ਪੈਂਤੀ": 35,
+  "ਪੰਤਾਲੀ": 45,
+  "ਸੱਠ": 60,
+  "ਸੱਤਰ": 70,
+  "ਪਚੱਤਰ": 75,
+  "ਅੱਸੀ": 80,
+  "ਨੱਬੇ": 90,
+  "ଏଗାର": 11,
+  "ବାର": 12,
+  "ତେର": 13,
+  "ଚଉଦ": 14,
+  "ପନ୍ଦର": 15,
+  "ଷୋହଳ": 16,
+  "ସତର": 17,
+  "ଅଠର": 18,
+  "ଉଣେଇଶ": 19,
+  "ପଚିଶ": 25,
+  "ଷାଠିଏ": 60,
+  "ସତୁରି": 70,
+  "ପଞ୍ଚସ୍ତରି": 75,
+  "ଅଶୀ": 80,
+  "ନବେ": 90,
+  "பதிமூன்று": 13,
+  "பதினான்கு": 14,
+  "பதினாறு": 16,
+  "பதினேழு": 17,
+  "பதினெட்டு": 18,
+  "பத்தொன்பது": 19,
+  "పదమూడు": 13,
+  "పద్నాలుగు": 14,
+  "పదహారు": 16,
+  "పదిహేడు": 17,
+  "పద్దెనిమిది": 18,
+  "పంతొమ్మిది": 19,
+  "ఇరవైఐదు": 25,
+  "ಹದಿಮೂರು": 13,
+  "ಹದಿನಾಲ್ಕು": 14,
+  "ಹದಿನಾರು": 16,
+  "ಹದಿನೇಳು": 17,
+  "ಹದಿನೆಂಟು": 18,
+  "ಹತ್ತೊಂಬತ್ತು": 19,
+  "പതിനൊന്ന്": 11,
+  "പന്ത്രണ്ട്": 12,
+  "പതിമൂന്ന്": 13,
+  "പതിനാല്": 14,
+  "പതിനഞ്ച്": 15,
+  "പതിനാറ്": 16,
+  "പതിനേഴ്": 17,
+  "പതിനെട്ട്": 18,
+  "പത്തൊമ്പത്": 19,
+  "ഇരുപത്തിയഞ്ച്": 25,
+  "മുപ്പത്തിയഞ്ച്": 35,
+  "നാല്പത്തിയഞ്ച്": 45,
+  "അറുപത്": 60,
+  "എഴുപത്": 70,
+  "എഴുപത്തിയഞ്ച്": 75,
+  "എൺപത്": 80,
+  "തൊണ്ണൂറ്": 90,
 };
 
 const FRAC_MOD_WORDS: Record<string, "sava" | "sadhe" | "paune"> = {
@@ -718,6 +827,11 @@ const FRAC_MOD_WORDS: Record<string, "sava" | "sadhe" | "paune"> = {
   sawa: "sava",
   "साढ़े": "sadhe",
   "साढे": "sadhe",
+  "साडे": "sadhe",
+  "सव्वा": "sava",
+  "সওয়া": "sava",
+  "পৌনে": "paune",
+  "પોણા": "paune",
   sadhe: "sadhe",
   saadhe: "sadhe",
   "সাড়ে": "sadhe",
@@ -800,6 +914,55 @@ function classifyWord(raw: string): TokenKind {
   return { type: "other" };
 }
 
+/** Thousands that change their spelling when joined, so they can't be taken apart by rule */
+const JOINED_THOUSANDS: Record<string, number> = {
+  "ஐயாயிரம்": 5000,
+  "மூவாயிரம்": 3000,
+  "നാലായിരം": 4000,
+  "രണ്ടായിരം": 2000,
+  "മൂവായിരം": 3000,
+  "അയ്യായിരം": 5000,
+  "ആറായിരം": 6000,
+  "ഏഴായിരം": 7000,
+  "എണ്ണായിരം": 8000,
+  "എട്ടായിരം": 8000,
+  "ഒമ്പതിനായിരം": 9000,
+  "ഒൻപതിനായിരം": 9000,
+  "പതിനായിരം": 10_000,
+  "പതിനൊന്നായിരം": 11_000,
+  "പന്ത്രണ്ടായിരം": 12_000,
+  "പതിനയ്യായിരം": 15_000,
+  "പതിനഞ്ചായിരം": 15_000,
+  "ഇരുപതിനായിരം": 20_000,
+  "ഇരുപത്തയ്യായിരം": 25_000,
+  "മുപ്പതിനായിരം": 30_000,
+  "നാല്പതിനായിരം": 40_000,
+  "അമ്പതിനായിരം": 50_000,
+};
+const JOINED_ENDS = ["శ", "ఏలు", "వేలు", "వేల", "వందలు", "వందల", "లక్షలు", "ಸಾವಿರ", "ನೂರು", "ಲಕ್ಷ", "शे", "शें", "सौ", "हजार", "हज़ार", "लाख", "শো", "শ", "হাজার", "লাখ", "સો", "હજાર", "લાખ", "ਸੌ", "ਹਜ਼ਾਰ", "ଶହ", "ହଜାର"];
+const JOINED_FRACTIONS = ["साडे", "साढ़े", "साढे", "सव्वा", "सवा", "पावणे", "पौने", "সাড়ে", "সওয়া", "પોણા", "સાડા", "ਸਾਢੇ"];
+
+/** "பத்தாயிரம்", "पंधराशे" and "साडेतीन" are two number words written as one. */
+function splitJoinedNumber(raw: string): string[] {
+  const word = raw.normalize("NFC").replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{M}\p{N}]+$/gu, "");
+  if (word.length < 4 || classifyWord(word).type !== "other") return [raw];
+  if (word in JOINED_THOUSANDS) return [String(JOINED_THOUSANDS[word]!)];
+  const isNumber = (w: string) => ["num", "half"].includes(classifyWord(w).type);
+  const tamil = /^(.+)ாயிர(?:ம்|த்\p{L}*)$/u.exec(word)?.[1];
+  if (tamil && isNumber(`${tamil}ு`)) return [`${tamil}ு`, "ஆயிரம்"];
+  for (const end of JOINED_ENDS) {
+    if (word.endsWith(end) && isNumber(word.slice(0, -end.length))) {
+      return [word.slice(0, -end.length), classifyWord(end).type === "mult" ? end : end.startsWith("వంద") ? "100" : end];
+    }
+  }
+  for (const start of JOINED_FRACTIONS) {
+    if (!word.startsWith(start) || word.length === start.length) continue;
+    const rest = splitJoinedNumber(word.slice(start.length));
+    if (isNumber(rest[0]!)) return [start, ...rest];
+  }
+  return [raw];
+}
+
 function addCandidate(set: Set<number>, n: number): void {
   if (!Number.isFinite(n) || n < 0) return;
   const rounded = Math.round(n * 10000) / 10000;
@@ -829,7 +992,7 @@ export function extractNumbersFromTranscript(transcript: string): Set<number> {
     .replace(/[-–/]/g, " ")
     .split(/\s+/)
     .filter(Boolean);
-  const tokens = rawTokens.map(classifyWord);
+  const tokens = rawTokens.flatMap(splitJoinedNumber).map(classifyWord);
 
   // Add every standalone numeric token (and bare multipliers like "सौ" = 100, "हज़ार" = 1000)
   for (const tok of tokens) {
@@ -907,12 +1070,9 @@ export function extractNumbersFromTranscript(transcript: string): Set<number> {
           continue;
         }
         if (next && next.type === "num") {
-          const base =
-            t.mode === "sava"
-              ? next.value + 0.25
-              : t.mode === "sadhe"
-                ? next.value + 0.5
-                : next.value - 0.25;
+          // "साडे तीनशे" is three and a half hundred, where "तीनशे" is one word
+          const unit = next.value >= 1000 && next.value % 1000 === 0 ? 1000 : next.value >= 100 && next.value % 100 === 0 ? 100 : 1;
+          const base = next.value + (t.mode === "sava" ? 0.25 : t.mode === "sadhe" ? 0.5 : -0.25) * unit;
           addCandidate(found, base);
           const after = run[k + 2];
           if (after && after.type === "mult") {
