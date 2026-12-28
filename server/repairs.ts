@@ -69,7 +69,7 @@ const LABEL_UP_TO_TODAY_RE =
   /(?:\b(?:till|until|up\s*to|as\s+of)\s+today\b|आज\s*(?:तक|पर्यंत)|आजपर्यंत|இன்று\s*வரை|ఈరోజు\s*వరకు|నేటి\s*వరకు|ಇಂದಿನವರೆಗೆ|ಇಂದಿನ\s*ವರೆಗೆ|আজ\s*পর্যন্ত|আজকে?\s*পর্যন্ত|આજ\s*સુધી|ഇന്ന്\s*വരെ|ഇന്നുവരെ|ਅੱਜ\s*ਤੱਕ|ଆଜି\s*(?:ପର୍ଯ୍ୟନ୍ତ|ଯାଏ))/iu;
 
 export const LABEL_MONEY_RE =
-  /(?:₹|\brs\b|\brupees?\b|\bamount\b|\bmoney\b|\bearnings?\b|\bcash\b|\bincome\b|\brevenue\b|आमदनी|उत्पन्न|வருமான|ఆదాయ|ಆದಾಯ|আয়(?=\s|$)|വരുമാന|આવક|ਆਮਦਨ|ଆୟ(?=\s|$)|रकम|रक्कम|पैसे|रुपय|रुपए|कमाई|টাকা|পয়সা|பணம்|தொகை|ரூபாய்|డబ్బు|రూపాయ|ಹಣ|ರೂಪಾಯಿ|തുക|രൂപ|പണം|રકમ|રૂપિયા|પૈસા|ਪੈਸੇ|ਰੁਪਏ|ਰਕਮ|ଟଙ୍କା|ପଇସା)/iu;
+  /(?:₹|\brs\b|\brupees?\b|\bamount\b|\bmoney\b|\bearnings?\b|\bcash\b|\bincome\b|\brevenue\b|आमदनी|उत्पन्न|வருமான|ఆదాయ|ಆದಾಯ|আয়(?=\s|$)|വരുമാന|આવક|ਆਮਦਨ|ଆୟ(?=\s|$)|रकम|रक्कम|पैसे|रुपय|रुपए|कमाई|টাকা|পয়সা|பணம்|காசு|தொகை|ரூபாய்|డబ్బు|రూపాయ|ಹಣ|ದುಡ್ಡು|ರೂಪಾಯಿ|കാശ്|തുക|രൂപ|പണം|રકમ|રૂપિયા|પૈસા|ਪੈਸੇ|ਰੁਪਏ|ਰਕਮ|ଟଙ୍କା|ପଇସା)/iu;
 
 export function saysToday(label: string): boolean {
   return LABEL_TODAY_ONLY_RE.test(label) && !LABEL_UP_TO_TODAY_RE.test(label);
@@ -97,9 +97,13 @@ function keepPaidApartFromReturned(app: Obj): void {
   const money = new Map(fields.filter((f) => f.type === "money").map((f) => [f.id, f]));
   for (const t of objects(app.totals)) {
     const plus = Array.isArray(t.plus) ? t.plus : [];
-    if (t.op !== "sum" || !isObj(t.where) || t.where.is !== false || plus.length === 0) continue;
-    if (!plus.every((id) => money.has(id)) || !HANDED_ID_RE.test(String(t.where.field))) continue;
-    if (!LABEL_OWED_RE.test(String(t.label))) continue;
+    if (t.op !== "sum" || plus.length === 0 || (Array.isArray(t.minus) && t.minus.length > 0)) continue;
+    if (!plus.every((id) => money.has(id)) || !LABEL_OWED_RE.test(String(t.label))) continue;
+    // Either cleared by handing over, or never cleared at all in an app that ticks things back
+    const clearedByHanding = isObj(t.where) && t.where.is === false && HANDED_ID_RE.test(String(t.where.field));
+    const neverCleared =
+      t.where == null && fields.some((f) => f.type === "yesno" && (HANDED_ID_RE.test(String(f.id)) || PAID_ID_RE.test(String(f.id))));
+    if (!clearedByHanding && !neverCleared) continue;
     // "What is left to pay" is worked out per entry already
     if (plus.every((id) => /-/.test(String(money.get(id)?.formula ?? "")))) {
       delete t.where;
@@ -146,6 +150,26 @@ export function repairShape(app: Obj, isPerPersonLabel: (label: string) => boole
         ...objects(app.fields),
       ];
     }
+  }
+
+  // These kinds have no boxes, and leaving the empty list out says the same thing
+  if (app.fields === undefined && ["timer", "counter", "turns", "calculator"].includes(String(app.kind))) app.fields = [];
+  if (app.totals === undefined) app.totals = [];
+
+  // A "counter" where they write down what it was and how much money is a list
+  if (
+    app.kind === "counter" &&
+    objects(app.fields).some((f) => f.formula == null && f.type === "money") &&
+    objects(app.fields).some((f) => f.formula == null && (f.type === "text" || f.type === "person"))
+  ) {
+    app.kind = "list";
+    delete app.counter;
+    // Totals per tapped item make no sense here; one table per item says the same
+    const ids = new Set(objects(app.fields).map((f) => f.id));
+    const by = objects(app.fields).find((f) => f.type === "text" || f.type === "person")!;
+    const sum = objects(app.fields).find((f) => f.type === "number") ?? objects(app.fields).find((f) => f.type === "money")!;
+    app.totals = objects(app.totals).filter((t) => !Array.isArray(t.plus) || t.plus.every((id) => ids.has(id)));
+    if (!isObj(app.group)) app.group = { by: by.id, sum: sum.id, even: false };
   }
 
   // Taps keep no details. If details were asked for, each thing counted is an entry in a list.

@@ -440,6 +440,12 @@ export function normalizeReplyInput(raw: unknown): unknown {
     }
   }
 
+  if (reply.app && "app2" in reply) {
+    const lang = resolveLangKey(String((reply.app as { lang?: unknown }).lang));
+    reply.notice = FIRST_PART_NOTICE[lang] ?? FIRST_PART_NOTICE.en!;
+    delete reply.app2;
+  }
+
   const app = reply.app;
   if (app !== null && typeof app === "object" && !Array.isArray(app)) {
     const appObj = app as Record<string, unknown>;

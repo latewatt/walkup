@@ -183,6 +183,11 @@ describe("shape repairs", () => {
     });
     expect(list.totals[0]!.where).toEqual({ field: "paid", is: false });
     expect(list.fields.at(-1)).toMatchObject({ id: "paid", type: "yesno" });
+    const never = appOf({
+      kind: "list", fields: [person, pieces, sold, returned],
+      totals: [{ label: "Total money owed", op: "sum", plus: ["sold"], period: "all" }, { label: "Total money", op: "sum", plus: ["sold"], period: "all" }],
+    });
+    expect(never.totals.map((t) => t.where)).toEqual([{ field: "paid", is: false }, undefined]);
 
     const jobs = (doneLabel: string) =>
       appOf({
@@ -201,6 +206,24 @@ describe("shape repairs", () => {
     });
     expect(app.totals[0]).toMatchObject({ op: "latest", plus: ["time_between"] });
     expect(withComputed(app, { slept: "22:30", woke: "06:15" }, {}).time_between).toBe(7.75);
+  });
+
+  it("keeps what it was and the money when a counter asked for both", () => {
+    const app = appOf({
+      kind: "counter", counter: { items: [{ id: "bike", label: "Bike", step: 1, price: null }], reset: "daily" },
+      fields: [{ id: "vehicle", label: "Vehicle", type: "text" }, { id: "count", label: "How many", type: "number" }, { id: "amount", label: "Money", type: "money" }],
+      totals: [{ label: "Bikes", op: "sum", plus: ["bike"], period: "all" }, { label: "Total money", op: "sum", plus: ["amount"], period: "all" }],
+    });
+    expect([app.kind, app.totals.map((t) => t.label), app.group?.sum]).toEqual(["list", ["Total money"], "count"]);
+  });
+
+  it("opens the first of two apps and says so", () => {
+    const timer = { v: 1, kind: "timer", name: "Oven", lang: "en-IN", icon: "clock", action: { label: "Start" }, timer: { mode: "down", presets: [{ label: "35 min", seconds: 2100 }] } };
+    for (const two of [{ app: timer, app2: {} }, { app: [timer, {}] }]) {
+      const r = parseReply(normalizeReplyInput({ outcome: "app", question: null, notice: null, ...two }));
+      expect(r.ok && r.value.app?.kind).toBe("timer");
+      expect(r.ok && r.value.notice).toContain("first part");
+    }
   });
 
   it("works out a split when every number was already said", () => {
