@@ -11,6 +11,15 @@ export const WORST_CASE_TEXT_MAKE_INR = WORST_CASE_CHAT_INR + WORST_CASE_TELL_IN
 export const WORST_CASE_AUDIO_MAKE_INR = sttCostInr(30) + WORST_CASE_TEXT_MAKE_INR; // ~2.05 INR
 export const DEFAULT_MAX_APPS_PER_VISITOR_PER_DAY = 20;
 
+export function estimateHearWorstCaseInr(durationSec: number): number {
+  const clamped = Number.isFinite(durationSec) && durationSec > 0 ? Math.min(30, durationSec) : 30;
+  return sttCostInr(clamped);
+}
+
+export function estimateAudioMakeWorstCaseInr(durationSec: number): number {
+  return estimateHearWorstCaseInr(durationSec) + WORST_CASE_TEXT_MAKE_INR;
+}
+
 export type LimitErrorCode =
   | "RATE_LIMIT"
   | "VISITOR_CAP"

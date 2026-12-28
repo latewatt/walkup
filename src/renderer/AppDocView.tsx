@@ -14,6 +14,7 @@ import {
   type TellCommitSnapshot,
 } from "../lib/applyTell";
 import { hearAudio, tellApp } from "../lib/api";
+import { speechCallbacks, type LongSpeechSession } from "../lib/longSpeech";
 import {
   shouldRejectSilentClip,
   stopSpokenAudio,
@@ -101,6 +102,7 @@ export function AppDocView({
   const activeRef = useRef(active);
   activeRef.current = active;
   const recorderRef = useRef<VoiceRecorder | null>(null);
+  const speechRef = useRef<LongSpeechSession | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const plainCommandHandleRef = useRef<
     ((cmd: NonNullable<TellReply["command"]>, heard?: string) => Promise<void>) | null
@@ -276,6 +278,23 @@ export function AppDocView({
       setMicCountdown(null);
       const cur = activeRef.current;
       const curStrings = getStrings(cur.doc.lang);
+      const session = speechRef.current;
+      speechRef.current = null;
+      if (clip.hadCuts && session) {
+        setMicState("thinking");
+        setReadingTell(true);
+        const summary = await session.finish();
+        if (!summary.text) {
+          setMicState("idle");
+          setReadingTell(false);
+          setHeardText("");
+          showToast(curStrings.didNotCatch);
+          return;
+        }
+        await runTellText(summary.text, summary.missedPiece);
+        return;
+      }
+      session?.cancel();
       if (shouldRejectSilentClip(clip)) {
         setMicState("idle");
         showToast(curStrings.voiceTooShort);
@@ -329,13 +348,18 @@ export function AppDocView({
     if (!recorderRef.current) {
       recorderRef.current = new VoiceRecorder();
     }
-    const started = await recorderRef.current.start({
+    setHeardText("");
+    const speech = speechCallbacks({
       onLevel: (lvl) => setMicLevel(lvl),
       onCountdown: (sec) => setMicCountdown(sec),
+      onWords: (text) => setHeardText(text),
       onAutoStop: (clip) => {
         void submitPartsClip(clip);
       },
     });
+    speechRef.current?.cancel();
+    speechRef.current = speech.session;
+    const started = await recorderRef.current.start(speech.callbacks);
     if (!started.ok) {
       setMicState("idle");
       if (started.error === "permission_denied") {

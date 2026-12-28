@@ -462,8 +462,8 @@ describe("POST /api/use endpoint limits, privacy, billing, and NDJSON protocol",
     // Wrong Content-Type -> 415
     const wrongCt = await app.request("http://localhost/api/use", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ appId: "ex_chai001" }),
+      headers: { "Content-Type": "text/plain" },
+      body: "appId=ex_chai001",
     });
     expect(wrongCt.status).toBe(415);
 
@@ -767,7 +767,7 @@ describe("POST /api/use endpoint limits, privacy, billing, and NDJSON protocol",
       form.append("appId", "ex_chai001");
       form.append(
         "audio",
-        new Blob([makeSilentWav(1)], { type: "audio/wav" }),
+        new Blob([makeSilentWav(25)], { type: "audio/wav" }),
         "a.wav",
       );
       return app.request("http://localhost/api/use", {

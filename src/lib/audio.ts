@@ -3,8 +3,11 @@ import {
   unlockAudio as unlockRendererAudio,
 } from "../renderer/audio";
 
-export const MAX_RECORD_SECONDS = 28;
-export const COUNTDOWN_START_SECONDS = 23; // Last 5 seconds: 5, 4, 3, 2, 1
+export const MAX_RECORD_SECONDS = 120;
+export const COUNTDOWN_START_SECONDS = 105; // Last 15 seconds: 15, 14, ..., 1
+export const PIECE_MIN_CUT_MS = 10_000;
+export const PIECE_QUIET_MS = 450;
+export const PIECE_MAX_MS = 26_000;
 export const MIN_RECORD_MS = 400;
 export const SILENCE_PEAK_THRESHOLD = 0.008;
 export const TRACK_WARMUP_MAX_MS = 1000;
@@ -137,17 +140,62 @@ export type MicErrorKind = "permission_denied" | "no_microphone" | "unknown";
 export interface RecordedClip {
   blob: Blob;
   mime: string;
+  durationMs: number;
   durationSec: number;
   /** Loudest peak amplitude (0..1) measured while recording */
   peakLevel: number;
   /** True only when the WebAudio level meter actually ran and read samples */
   meterRan: boolean;
+  /** 0 when no cut occurred; >= 1 when earlier pieces were emitted via onPiece */
+  pieceIndex?: number;
+  /** True when at least one piece cut happened during this recording */
+  hadCuts?: boolean;
+}
+
+export interface RecordedPiece {
+  index: number;
+  blob: Blob;
+  mime: string;
+  durationMs: number;
+  durationSec: number;
+  peakLevel: number;
+  meterRan: boolean;
+  isFinal: boolean;
 }
 
 export interface RecorderCallbacks {
   onLevel: (level: number) => void;
   onCountdown: (secondsLeft: number | null) => void;
   onAutoStop: (clip: RecordedClip) => void;
+  /** Called for each completed piece once a recording cuts past one clip. Never called on short uncut clips. */
+  onPiece?: (piece: RecordedPiece) => void;
+}
+
+export interface MediaRecorderLike {
+  readonly state: RecordingState;
+  readonly mimeType: string;
+  ondataavailable: ((ev: { data: Blob }) => void) | null;
+  onstop: (() => void) | null;
+  start: (timeslice?: number) => void;
+  stop: () => void;
+  requestData?: () => void;
+}
+
+export interface MeterLike {
+  /** Returns normalized rms and peak in [0..1], or null if suspended/unavailable. */
+  sample: () => { rms: number; peak: number } | null;
+  close: () => void;
+}
+
+export interface VoiceRecorderDeps {
+  now?: () => number;
+  getUserMedia?: (constraints: MediaStreamConstraints) => Promise<MediaStream>;
+  createMediaRecorder?: (
+    stream: MediaStream,
+    mimeType?: string,
+  ) => MediaRecorderLike;
+  createMeter?: (stream: MediaStream) => Promise<MeterLike | null>;
+  pickMimeType?: () => string | undefined;
 }
 
 export interface TrackLike {
@@ -224,76 +272,441 @@ export function shouldRejectSilentClip(
 }
 
 export class VoiceRecorder {
+  private readonly deps: VoiceRecorderDeps;
   private stream: MediaStream | null = null;
-  private recorder: MediaRecorder | null = null;
+  private recorder: MediaRecorderLike | null = null;
+  private chosenMime: string | undefined;
   private chunks: Blob[] = [];
   private startedAt = 0;
+  private pieceStartedAt = 0;
+  private pieceIndex = 0;
+  private hadCut = false;
   private rafId: number | null = null;
-  private meterPollId: number | null = null;
-  private tickId: number | null = null;
-  private sourceNode: MediaStreamAudioSourceNode | null = null;
-  private analyser: AnalyserNode | null = null;
-  private meterCtx: AudioContext | null = null;
-  private ownsMeterCtx = false;
-  private meterFloatBuf: Float32Array<ArrayBuffer> | null = null;
-  private meterByteBuf: Uint8Array<ArrayBuffer> | null = null;
+  private meterPollId: ReturnType<typeof setInterval> | null = null;
+  private tickId: ReturnType<typeof setInterval> | null = null;
+  private meter: MeterLike | null = null;
   private peakLevel = 0;
+  private piecePeakLevel = 0;
   private meterRan = false;
+  private pieceMeterRan = false;
+  private sampleCount = 0;
+  private loudLevel = 0;
+  private floorLevel = 0;
+  private quietSince: number | null = null;
+  private lastMeterSampleAt = 0;
   private stopping = false;
+  private cutting = false;
   private cancelled = false;
+  private callbacks: RecorderCallbacks | null = null;
+  private pendingCutPromises: Promise<void>[] = [];
   private stopPromise: Promise<RecordedClip | null> | null = null;
   private resolveStop: ((clip: RecordedClip | null) => void) | null = null;
+
+  constructor(deps: VoiceRecorderDeps = {}) {
+    this.deps = deps;
+  }
+
+  private now(): number {
+    return this.deps.now ? this.deps.now() : Date.now();
+  }
 
   get isRecording(): boolean {
     return this.recorder !== null && this.recorder.state === "recording";
   }
 
   get elapsedMs(): number {
-    return this.startedAt > 0 ? Date.now() - this.startedAt : 0;
+    return this.startedAt > 0 ? this.now() - this.startedAt : 0;
+  }
+
+  private createBrowserMediaRecorder(
+    stream: MediaStream,
+    mimeType?: string,
+  ): MediaRecorderLike {
+    if (this.deps.createMediaRecorder) {
+      return this.deps.createMediaRecorder(stream, mimeType);
+    }
+    try {
+      return (
+        mimeType
+          ? new MediaRecorder(stream, { mimeType })
+          : new MediaRecorder(stream)
+      ) as unknown as MediaRecorderLike;
+    } catch {
+      return new MediaRecorder(stream) as unknown as MediaRecorderLike;
+    }
+  }
+
+  private async createDefaultMeter(
+    stream: MediaStream,
+  ): Promise<MeterLike | null> {
+    if (this.deps.createMeter) {
+      return this.deps.createMeter(stream);
+    }
+    try {
+      let ctx = getAudioContext();
+      let ownsCtx = false;
+      if (ctx) {
+        const ok = await resumeContextWithTimeout(ctx, 250);
+        if (!ok) {
+          const Ctor = getAudioContextCtor();
+          if (Ctor) {
+            try {
+              const fresh = new Ctor();
+              const freshOk = await resumeContextWithTimeout(fresh, 250);
+              if (freshOk) {
+                ctx = fresh;
+                ownsCtx = true;
+              } else {
+                void fresh.close().catch(() => {});
+                ctx = null;
+              }
+            } catch {
+              ctx = null;
+            }
+          } else {
+            ctx = null;
+          }
+        }
+      }
+      if (!ctx || ctx.state !== "running") return null;
+
+      const source = ctx.createMediaStreamSource(stream);
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 256;
+      analyser.smoothingTimeConstant = 0.6;
+      source.connect(analyser);
+
+      let floatBuf: Float32Array<ArrayBuffer> | null = null;
+      let byteBuf: Uint8Array<ArrayBuffer> | null = null;
+      const activeCtx = ctx;
+
+      return {
+        sample() {
+          if (activeCtx.state !== "running") return null;
+          let maxPeak = 0;
+          let sumSq = 0;
+          let count = 0;
+          if (typeof analyser.getFloatTimeDomainData === "function") {
+            if (!floatBuf || floatBuf.length !== analyser.fftSize) {
+              floatBuf = new Float32Array(analyser.fftSize);
+            }
+            analyser.getFloatTimeDomainData(floatBuf);
+            count = floatBuf.length;
+            for (let i = 0; i < count; i += 1) {
+              const v = floatBuf[i]!;
+              const abs = Math.abs(v);
+              if (abs > maxPeak) maxPeak = abs;
+              sumSq += v * v;
+            }
+          } else {
+            if (!byteBuf || byteBuf.length !== analyser.fftSize) {
+              byteBuf = new Uint8Array(analyser.fftSize);
+            }
+            analyser.getByteTimeDomainData(byteBuf);
+            count = byteBuf.length;
+            for (let i = 0; i < count; i += 1) {
+              const v = (byteBuf[i]! - 128) / 128;
+              const abs = Math.abs(v);
+              if (abs > maxPeak) maxPeak = abs;
+              sumSq += v * v;
+            }
+          }
+          if (count === 0) return null;
+          return { rms: Math.sqrt(sumSq / count), peak: maxPeak };
+        },
+        close() {
+          try {
+            source.disconnect();
+          } catch {
+            // Ignore
+          }
+          if (ownsCtx) {
+            void activeCtx.close().catch(() => {});
+          }
+        },
+      };
+    } catch {
+      return null;
+    }
   }
 
   private sampleMeterOnce(onLevel?: (level: number) => void): void {
-    const analyser = this.analyser;
-    const ctx = this.meterCtx;
-    if (!analyser || !ctx || ctx.state !== "running") return;
+    const meter = this.meter;
+    if (!meter) return;
+    const reading = meter.sample();
+    if (!reading) return;
 
-    let maxPeak = 0;
-    let sumSq = 0;
-    let count = 0;
+    const now = this.now();
+    this.lastMeterSampleAt = now;
+    this.meterRan = true;
+    this.pieceMeterRan = true;
+    if (reading.peak > this.peakLevel) this.peakLevel = reading.peak;
+    if (reading.peak > this.piecePeakLevel) this.piecePeakLevel = reading.peak;
 
-    if (typeof analyser.getFloatTimeDomainData === "function") {
-      if (!this.meterFloatBuf || this.meterFloatBuf.length !== analyser.fftSize) {
-        this.meterFloatBuf = new Float32Array(analyser.fftSize);
-      }
-      analyser.getFloatTimeDomainData(this.meterFloatBuf);
-      count = this.meterFloatBuf.length;
-      for (let i = 0; i < count; i += 1) {
-        const v = this.meterFloatBuf[i]!;
-        const abs = Math.abs(v);
-        if (abs > maxPeak) maxPeak = abs;
-        sumSq += v * v;
-      }
+    const level = Math.min(1, Math.max(0, reading.rms * 4.5));
+    onLevel?.(level);
+
+    // Track loudness & background noise floor relative to this recording
+    this.sampleCount += 1;
+    if (this.sampleCount === 1) {
+      this.loudLevel = level;
+      this.floorLevel = level;
     } else {
-      if (!this.meterByteBuf || this.meterByteBuf.length !== analyser.fftSize) {
-        this.meterByteBuf = new Uint8Array(analyser.fftSize);
+      if (level > this.loudLevel) {
+        this.loudLevel = this.loudLevel * 0.65 + level * 0.35;
+      } else {
+        this.loudLevel = this.loudLevel * 0.995 + level * 0.005;
       }
-      analyser.getByteTimeDomainData(this.meterByteBuf);
-      count = this.meterByteBuf.length;
-      for (let i = 0; i < count; i += 1) {
-        const v = (this.meterByteBuf[i]! - 128) / 128;
-        const abs = Math.abs(v);
-        if (abs > maxPeak) maxPeak = abs;
-        sumSq += v * v;
+      if (level < this.floorLevel) {
+        this.floorLevel = this.floorLevel * 0.65 + level * 0.35;
+      } else {
+        this.floorLevel = this.floorLevel * 0.997 + level * 0.003;
       }
     }
 
-    if (count > 0) {
-      this.meterRan = true;
-      if (maxPeak > this.peakLevel) {
-        this.peakLevel = maxPeak;
+    const relCap = this.loudLevel * 0.65;
+    const floorBand =
+      this.floorLevel + (this.loudLevel - this.floorLevel) * 0.3;
+    const quietThreshold = Math.max(0.03, Math.min(relCap, floorBand));
+    const isQuiet =
+      level <= 0.03 || (this.loudLevel > 0.06 && level <= quietThreshold);
+
+    if (isQuiet) {
+      if (this.quietSince === null) {
+        this.quietSince = now;
       }
-      const rms = Math.sqrt(sumSq / count);
-      onLevel?.(Math.min(1, rms * 4.5));
+    } else {
+      this.quietSince = null;
+    }
+
+    // Check pause cut immediately when piece is >= 10 s and quiet lasted >= 450 ms
+    if (
+      !this.stopping &&
+      !this.cutting &&
+      this.startedAt > 0 &&
+      this.quietSince !== null
+    ) {
+      const pieceElapsed = now - this.pieceStartedAt;
+      const totalElapsed = now - this.startedAt;
+      if (
+        pieceElapsed >= PIECE_MIN_CUT_MS &&
+        now - this.quietSince >= PIECE_QUIET_MS &&
+        MAX_RECORD_SECONDS * 1000 - totalElapsed >= 1000
+      ) {
+        this.cutPiece();
+      }
+    }
+  }
+
+  private cutPiece(): void {
+    if (
+      this.stopping ||
+      this.cutting ||
+      this.cancelled ||
+      !this.stream ||
+      !this.recorder ||
+      this.recorder.state !== "recording"
+    ) {
+      return;
+    }
+
+    this.cutting = true;
+    const oldRecorder = this.recorder;
+    const oldChunks = this.chunks;
+    const oldIndex = this.pieceIndex;
+    const oldStartedAt = this.pieceStartedAt;
+    const oldPeak = this.piecePeakLevel;
+    const oldMeterRan = this.pieceMeterRan;
+    const chosenMime = this.chosenMime;
+    const callbacks = this.callbacks;
+
+    // Start the next MediaRecorder on the SAME stream BEFORE stopping the old one
+    const nextChunks: Blob[] = [];
+    let nextRecorder: MediaRecorderLike;
+    let startedBeforeStop = false;
+    try {
+      nextRecorder = this.createBrowserMediaRecorder(this.stream, chosenMime);
+      nextRecorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) {
+          nextChunks.push(ev.data);
+        }
+      };
+      nextRecorder.start(250);
+      startedBeforeStop = true;
+    } catch {
+      nextRecorder = this.createBrowserMediaRecorder(this.stream, chosenMime);
+      nextRecorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) {
+          nextChunks.push(ev.data);
+        }
+      };
+    }
+
+    const nextStartedAt = this.now();
+    this.recorder = nextRecorder;
+    this.chunks = nextChunks;
+    this.pieceIndex = oldIndex + 1;
+    this.pieceStartedAt = nextStartedAt;
+    this.piecePeakLevel = 0;
+    this.pieceMeterRan = false;
+    this.quietSince = null;
+    this.hadCut = true;
+
+    const cutDone = new Promise<void>((resolve) => {
+      let finished = false;
+      const emitOldPiece = () => {
+        if (finished) return;
+        finished = true;
+        globalThis.clearTimeout(safety);
+        if (!this.cancelled) {
+          const durationMs = Math.max(50, Math.round(this.now() - oldStartedAt));
+          const realMime =
+            oldRecorder.mimeType ||
+            oldChunks[0]?.type ||
+            chosenMime ||
+            "audio/webm";
+          const blob = new Blob(oldChunks, { type: realMime });
+          callbacks?.onPiece?.({
+            index: oldIndex,
+            blob,
+            mime: realMime,
+            durationMs,
+            durationSec: durationMs / 1000,
+            peakLevel: oldPeak,
+            meterRan: oldMeterRan,
+            isFinal: false,
+          });
+        }
+        resolve();
+      };
+
+      const safety = globalThis.setTimeout(emitOldPiece, 1500);
+      oldRecorder.onstop = emitOldPiece;
+
+      try {
+        if (
+          oldRecorder.state === "recording" &&
+          typeof oldRecorder.requestData === "function"
+        ) {
+          oldRecorder.requestData();
+        }
+      } catch {
+        // Ignore
+      }
+      try {
+        oldRecorder.stop();
+      } catch {
+        emitOldPiece();
+      }
+    });
+
+    this.pendingCutPromises.push(cutDone);
+    void cutDone.finally(() => {
+      const idx = this.pendingCutPromises.indexOf(cutDone);
+      if (idx >= 0) this.pendingCutPromises.splice(idx, 1);
+    });
+
+    if (!startedBeforeStop) {
+      try {
+        nextRecorder.start(250);
+        this.pieceStartedAt = this.now();
+      } catch {
+        // Ignore if stream ended
+      }
+    }
+
+    this.cutting = false;
+  }
+
+  private finishActiveRecorder(isAutoStop: boolean): void {
+    const activeRecorder = this.recorder;
+    if (!activeRecorder) return;
+
+    const activeChunks = this.chunks;
+    const finalIndex = this.pieceIndex;
+    const pieceStartedAt = this.pieceStartedAt;
+    const hadCuts = this.hadCut;
+    const chosenMime = this.chosenMime;
+    const callbacks = this.callbacks;
+
+    let done = false;
+    const finalize = () => {
+      if (done) return;
+      done = true;
+      globalThis.clearTimeout(safetyTimer);
+      const durationMs = Math.max(50, Math.round(this.now() - pieceStartedAt));
+      const realMime =
+        activeRecorder.mimeType ||
+        activeChunks[0]?.type ||
+        chosenMime ||
+        "audio/webm";
+      const blob = new Blob(activeChunks, { type: realMime });
+      const peakLevel = hadCuts ? this.piecePeakLevel : this.peakLevel;
+      const meterRan = hadCuts ? this.pieceMeterRan : this.meterRan;
+      const clip: RecordedClip = {
+        blob,
+        mime: realMime,
+        durationMs,
+        durationSec: durationMs / 1000,
+        peakLevel,
+        meterRan,
+        pieceIndex: finalIndex,
+        hadCuts,
+      };
+      const pending = [...this.pendingCutPromises];
+      const resolver = this.resolveStop;
+      this.resolveStop = null;
+
+      const deliver = () => {
+        const wasCancelled = this.cancelled;
+        this.cleanup();
+        if (wasCancelled) {
+          resolver?.(null);
+          return;
+        }
+        if (hadCuts) {
+          callbacks?.onPiece?.({
+            index: finalIndex,
+            blob,
+            mime: realMime,
+            durationMs,
+            durationSec: durationMs / 1000,
+            peakLevel,
+            meterRan,
+            isFinal: true,
+          });
+        }
+        if (resolver) {
+          resolver(clip);
+        } else if (isAutoStop) {
+          callbacks?.onAutoStop(clip);
+        }
+      };
+
+      if (pending.length > 0) {
+        void Promise.all(pending).then(deliver);
+      } else {
+        deliver();
+      }
+    };
+
+    const safetyTimer = globalThis.setTimeout(finalize, 1500);
+    activeRecorder.onstop = finalize;
+
+    try {
+      if (
+        activeRecorder.state === "recording" &&
+        typeof activeRecorder.requestData === "function"
+      ) {
+        activeRecorder.requestData();
+      }
+    } catch {
+      // Ignore
+    }
+    try {
+      activeRecorder.stop();
+    } catch {
+      finalize();
     }
   }
 
@@ -305,14 +718,33 @@ export class VoiceRecorder {
     this.cleanup();
     this.cancelled = false;
     this.stopping = false;
+    this.cutting = false;
     this.peakLevel = 0;
+    this.piecePeakLevel = 0;
     this.meterRan = false;
+    this.pieceMeterRan = false;
+    this.sampleCount = 0;
+    this.loudLevel = 0;
+    this.floorLevel = 0;
+    this.quietSince = null;
+    this.lastMeterSampleAt = 0;
+    this.pieceIndex = 0;
+    this.hadCut = false;
+    this.pendingCutPromises = [];
+    this.callbacks = callbacks;
+
+    const getUserMediaFn =
+      this.deps.getUserMedia ??
+      (typeof navigator !== "undefined" &&
+      navigator.mediaDevices &&
+      typeof navigator.mediaDevices.getUserMedia === "function"
+        ? (constraints: MediaStreamConstraints) =>
+            navigator.mediaDevices.getUserMedia(constraints)
+        : null);
 
     if (
-      typeof navigator === "undefined" ||
-      !navigator.mediaDevices ||
-      typeof navigator.mediaDevices.getUserMedia !== "function" ||
-      typeof MediaRecorder === "undefined"
+      !getUserMediaFn ||
+      (!this.deps.createMediaRecorder && typeof MediaRecorder === "undefined")
     ) {
       return { ok: false, error: "no_microphone" };
     }
@@ -326,7 +758,7 @@ export class VoiceRecorder {
     // Always request a fresh MediaStream (never reuse a cached stream across recordings)
     let stream: MediaStream;
     try {
-      stream = await navigator.mediaDevices.getUserMedia({
+      stream = await getUserMediaFn({
         audio: {
           echoCancellation: true,
           noiseSuppression: true,
@@ -369,141 +801,100 @@ export class VoiceRecorder {
       }
     }
 
-    this.chunks = [];
+    const initialChunks: Blob[] = [];
+    this.chunks = initialChunks;
     this.stopPromise = null;
     this.resolveStop = null;
 
-    // Live audio level meter via WebAudio AnalyserNode (handles suspended/interrupted iOS AudioContext)
-    try {
-      let ctx = getAudioContext();
-      let ownsCtx = false;
-      if (ctx) {
-        const ok = await resumeContextWithTimeout(ctx, 250);
-        if (!ok) {
-          const Ctor = getAudioContextCtor();
-          if (Ctor) {
-            try {
-              const fresh = new Ctor();
-              const freshOk = await resumeContextWithTimeout(fresh, 250);
-              if (freshOk) {
-                ctx = fresh;
-                ownsCtx = true;
-              } else {
-                void fresh.close().catch(() => {});
-                ctx = null;
-              }
-            } catch {
-              ctx = null;
-            }
-          } else {
-            ctx = null;
-          }
-        }
-      }
-
-      if (this.cancelled) {
-        if (ownsCtx && ctx) void ctx.close().catch(() => {});
-        this.cleanup();
-        return { ok: false, error: "unknown" };
-      }
-
-      if (ctx && ctx.state === "running") {
-        const source = ctx.createMediaStreamSource(stream);
-        const analyser = ctx.createAnalyser();
-        analyser.fftSize = 256;
-        analyser.smoothingTimeConstant = 0.6;
-        source.connect(analyser);
-        this.meterCtx = ctx;
-        this.ownsMeterCtx = ownsCtx;
-        this.sourceNode = source;
-        this.analyser = analyser;
-
+    // Live audio level meter (handles suspended/interrupted iOS AudioContext cleanly)
+    const meter = await this.createDefaultMeter(stream);
+    if (this.cancelled) {
+      meter?.close();
+      this.cleanup();
+      return { ok: false, error: "unknown" };
+    }
+    if (meter) {
+      this.meter = meter;
+      if (typeof globalThis.requestAnimationFrame === "function") {
         const tickMeter = () => {
-          if (!this.analyser || this.stopping) return;
+          if (!this.meter || this.stopping) return;
           this.sampleMeterOnce(callbacks.onLevel);
-          this.rafId = window.requestAnimationFrame(tickMeter);
+          this.rafId = globalThis.requestAnimationFrame(tickMeter);
         };
-        this.rafId = window.requestAnimationFrame(tickMeter);
-        // Backup timer in case rAF is throttled during touch hold
-        this.meterPollId = window.setInterval(() => {
-          if (!this.stopping) this.sampleMeterOnce(callbacks.onLevel);
-        }, 60);
+        this.rafId = globalThis.requestAnimationFrame(tickMeter);
       }
-    } catch {
-      // If the level meter itself could not run, meterRan stays false and we upload anyway
+      // Backup timer in case rAF is throttled or unavailable
+      this.meterPollId = globalThis.setInterval(() => {
+        if (!this.stopping) this.sampleMeterOnce(callbacks.onLevel);
+      }, 60);
     }
 
-    const chosenMime = pickRecorderMimeType();
-    let recorder: MediaRecorder;
-    try {
-      recorder = chosenMime
-        ? new MediaRecorder(stream, { mimeType: chosenMime })
-        : new MediaRecorder(stream);
-    } catch {
-      recorder = new MediaRecorder(stream);
-    }
+    const chosenMime = this.deps.pickMimeType
+      ? this.deps.pickMimeType()
+      : pickRecorderMimeType();
+    this.chosenMime = chosenMime;
+    const recorder = this.createBrowserMediaRecorder(stream, chosenMime);
     this.recorder = recorder;
 
     recorder.ondataavailable = (ev) => {
       if (ev.data && ev.data.size > 0) {
-        this.chunks.push(ev.data);
+        initialChunks.push(ev.data);
       }
     };
 
-    recorder.onstop = () => {
-      const elapsedSec = Math.max(0.05, (Date.now() - this.startedAt) / 1000);
-      const realMime =
-        recorder.mimeType ||
-        this.chunks[0]?.type ||
-        chosenMime ||
-        "audio/webm";
-      const blob = new Blob(this.chunks, { type: realMime });
-      const clip: RecordedClip = {
-        blob,
-        mime: realMime,
-        durationSec: Math.min(MAX_RECORD_SECONDS, elapsedSec),
-        peakLevel: this.peakLevel,
-        meterRan: this.meterRan,
-      };
-      this.cleanup();
-      const resolver = this.resolveStop;
-      this.resolveStop = null;
-      if (resolver) {
-        resolver(clip);
-      } else {
-        callbacks.onAutoStop(clip);
-      }
-    };
-
-    this.startedAt = Date.now();
+    const startNow = this.now();
+    this.startedAt = startNow;
+    this.pieceStartedAt = startNow;
     recorder.start(250);
 
-    // Enforce 28s max and show visible countdown for the last 5 seconds
-    this.tickId = window.setInterval(() => {
-      const sec = (Date.now() - this.startedAt) / 1000;
+    // Enforce 2-minute max, 15s final countdown, and 26s hard piece cut (including when meter is dead)
+    this.tickId = globalThis.setInterval(() => {
+      if (this.stopping || this.cancelled) return;
+      const now = this.now();
+      const totalElapsedMs = now - this.startedAt;
+      const sec = totalElapsedMs / 1000;
+
+      // If meter stopped delivering samples (e.g. iPhone suspended AudioContext), clear stale quiet state
+      if (
+        this.quietSince !== null &&
+        this.lastMeterSampleAt > 0 &&
+        now - this.lastMeterSampleAt > 500
+      ) {
+        this.quietSince = null;
+      }
+
       if (sec >= MAX_RECORD_SECONDS) {
         callbacks.onCountdown(null);
-        if (!this.stopping && this.recorder?.state === "recording") {
-          this.stopping = true;
-          this.sampleMeterOnce();
-          try {
-            if (typeof this.recorder.requestData === "function") {
-              this.recorder.requestData();
-            }
-          } catch {
-            // Ignore
-          }
-          this.recorder.stop();
-        }
+        this.stopping = true;
+        this.sampleMeterOnce();
+        this.clearTimers();
+        this.finishActiveRecorder(true);
         return;
       }
+
       if (sec >= COUNTDOWN_START_SECONDS) {
         const left = Math.max(1, Math.ceil(MAX_RECORD_SECONDS - sec));
         callbacks.onCountdown(left);
       } else {
         callbacks.onCountdown(null);
       }
-    }, 200);
+
+      const pieceElapsedMs = now - this.pieceStartedAt;
+      if (
+        !this.cutting &&
+        MAX_RECORD_SECONDS * 1000 - totalElapsedMs >= 1000
+      ) {
+        if (pieceElapsedMs >= PIECE_MAX_MS) {
+          this.cutPiece();
+        } else if (
+          pieceElapsedMs >= PIECE_MIN_CUT_MS &&
+          this.quietSince !== null &&
+          now - this.quietSince >= PIECE_QUIET_MS
+        ) {
+          this.cutPiece();
+        }
+      }
+    }, 100);
 
     return { ok: true };
   }
@@ -517,64 +908,11 @@ export class VoiceRecorder {
     this.stopping = true;
     // Take one last meter sample before tearing down
     this.sampleMeterOnce();
-
-    if (this.rafId !== null) {
-      window.cancelAnimationFrame(this.rafId);
-      this.rafId = null;
-    }
-    if (this.meterPollId !== null) {
-      window.clearInterval(this.meterPollId);
-      this.meterPollId = null;
-    }
-    if (this.tickId !== null) {
-      window.clearInterval(this.tickId);
-      this.tickId = null;
-    }
+    this.clearTimers();
 
     this.stopPromise = new Promise<RecordedClip | null>((resolve) => {
-      let done = false;
-      const finish = (clip: RecordedClip | null) => {
-        if (done) return;
-        done = true;
-        window.clearTimeout(safetyTimer);
-        resolve(clip);
-      };
-
-      const safetyTimer = window.setTimeout(() => {
-        const elapsedSec = Math.max(0.05, (Date.now() - this.startedAt) / 1000);
-        const mime =
-          this.recorder?.mimeType || this.chunks[0]?.type || "audio/webm";
-        const blob = new Blob(this.chunks, { type: mime });
-        const peakLevel = this.peakLevel;
-        const meterRan = this.meterRan;
-        this.cleanup();
-        finish({
-          blob,
-          mime,
-          durationSec: Math.min(MAX_RECORD_SECONDS, elapsedSec),
-          peakLevel,
-          meterRan,
-        });
-      }, 1500);
-
-      this.resolveStop = finish;
-      try {
-        // Flush any buffered audio frames before stopping (important on Safari)
-        if (
-          this.recorder?.state === "recording" &&
-          typeof this.recorder.requestData === "function"
-        ) {
-          this.recorder.requestData();
-        }
-      } catch {
-        // Ignore if requestData is unsupported or state changed
-      }
-      try {
-        this.recorder?.stop();
-      } catch {
-        this.cleanup();
-        finish(null);
-      }
+      this.resolveStop = resolve;
+      this.finishActiveRecorder(false);
     });
     return this.stopPromise;
   }
@@ -599,33 +937,34 @@ export class VoiceRecorder {
     }
   }
 
-  private cleanup(): void {
-    if (this.rafId !== null) {
-      window.cancelAnimationFrame(this.rafId);
+  private clearTimers(): void {
+    if (
+      this.rafId !== null &&
+      typeof globalThis.cancelAnimationFrame === "function"
+    ) {
+      globalThis.cancelAnimationFrame(this.rafId);
       this.rafId = null;
     }
     if (this.meterPollId !== null) {
-      window.clearInterval(this.meterPollId);
+      globalThis.clearInterval(this.meterPollId);
       this.meterPollId = null;
     }
     if (this.tickId !== null) {
-      window.clearInterval(this.tickId);
+      globalThis.clearInterval(this.tickId);
       this.tickId = null;
     }
-    if (this.sourceNode) {
+  }
+
+  private cleanup(): void {
+    this.clearTimers();
+    if (this.meter) {
       try {
-        this.sourceNode.disconnect();
+        this.meter.close();
       } catch {
         // Ignore
       }
-      this.sourceNode = null;
+      this.meter = null;
     }
-    this.analyser = null;
-    if (this.ownsMeterCtx && this.meterCtx) {
-      void this.meterCtx.close().catch(() => {});
-    }
-    this.meterCtx = null;
-    this.ownsMeterCtx = false;
     if (this.stream) {
       for (const track of this.stream.getTracks()) {
         track.stop();
@@ -633,6 +972,7 @@ export class VoiceRecorder {
       this.stream = null;
     }
     this.recorder = null;
+    this.callbacks = null;
   }
 }
 

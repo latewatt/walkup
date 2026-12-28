@@ -435,27 +435,33 @@ export function VoiceStatusPill({
   heardText?: string;
   readingLabel?: string;
 }) {
-  const showBoth = state === "thinking" && Boolean(heardText) && Boolean(readingLabel);
+  const hasWords = Boolean(heardText && heardText.trim());
+  const showBoth = state === "thinking" && hasWords && Boolean(readingLabel);
   return (
-    <div class="wu-voice-pill-wrap" role="status" aria-live="polite" data-testid="voice-status-pill">
-      <div class={`wu-voice-pill ${showBoth ? "wu-voice-pill--reading" : ""}`}>
-        <span
-          class={`wu-voice-dot ${state === "listening" ? "wu-voice-dot--live" : ""}`}
-          aria-hidden="true"
-        />
-        {showBoth ? (
-          <div class="wu-voice-pill-stack">
-            <span class="wu-voice-pill-sub">{readingLabel}</span>
-            <span class="wu-voice-pill-heard">“{heardText}”</span>
-          </div>
-        ) : (
+    <div class="wu-voice-pill-wrap" role="status" aria-live="polite">
+      <div
+        class={`wu-voice-pill ${showBoth ? "wu-voice-pill--reading" : ""} ${hasWords ? "wu-voice-pill--words" : ""}`}
+        data-testid="voice-status-pill"
+      >
+        <div class="wu-voice-pill-head">
+          <span
+            class={`wu-voice-dot ${state === "listening" ? "wu-voice-dot--live" : ""}`}
+            aria-hidden="true"
+          />
           <span class="wu-voice-pill-text">
             {state === "listening"
               ? listeningLabel
-              : heardText
-                ? `“${heardText}”`
-                : workingLabel}
+              : showBoth
+                ? readingLabel
+                : hasWords
+                  ? `“${heardText}”`
+                  : workingLabel}
           </span>
+        </div>
+        {hasWords && (state === "listening" || showBoth) && (
+          <div class="wu-voice-pill-live" data-testid="app-live-words">
+            {heardText}
+          </div>
         )}
       </div>
     </div>

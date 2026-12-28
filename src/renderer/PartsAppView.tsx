@@ -42,6 +42,7 @@ import {
   type TellCommitSnapshot,
 } from "../lib/applyTell";
 import { hearAudio, tellApp } from "../lib/api";
+import { speechCallbacks, type LongSpeechSession } from "../lib/longSpeech";
 import {
   shouldRejectSilentClip,
   stopSpokenAudio,
@@ -170,6 +171,7 @@ export function PartsAppView({
 
   const toastTimerRef = useRef<number | null>(null);
   const recorderRef = useRef<VoiceRecorder | null>(null);
+  const speechRef = useRef<LongSpeechSession | null>(null);
   const tabRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const commandHandleRef = useRef<
     ((cmd: NonNullable<TellReply["command"]>, heard?: string) => Promise<void>) | null
@@ -453,6 +455,23 @@ export function PartsAppView({
     async (clip: RecordedClip) => {
       setMicLevel(0);
       setMicCountdown(null);
+      const session = speechRef.current;
+      speechRef.current = null;
+      if (clip.hadCuts && session) {
+        setMicState("thinking");
+        setReadingTell(true);
+        const summary = await session.finish();
+        if (!summary.text) {
+          setMicState("idle");
+          setReadingTell(false);
+          setHeardText("");
+          showToast(strings.didNotCatch);
+          return;
+        }
+        await runLocalTellText(summary.text, summary.missedPiece);
+        return;
+      }
+      session?.cancel();
       if (shouldRejectSilentClip(clip)) {
         setMicState("idle");
         showToast(strings.voiceTooShort);
@@ -504,13 +523,18 @@ export function PartsAppView({
     if (!recorderRef.current) {
       recorderRef.current = new VoiceRecorder();
     }
-    const started = await recorderRef.current.start({
+    setHeardText("");
+    const speech = speechCallbacks({
       onLevel: (lvl) => setMicLevel(lvl),
       onCountdown: (sec) => setMicCountdown(sec),
+      onWords: (text) => setHeardText(text),
       onAutoStop: (clip) => {
         void submitLocalClip(clip);
       },
     });
+    speechRef.current?.cancel();
+    speechRef.current = speech.session;
+    const started = await recorderRef.current.start(speech.callbacks);
     if (!started.ok) {
       setMicState("idle");
       if (started.error === "permission_denied") showToast(strings.micBlocked);

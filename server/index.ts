@@ -17,14 +17,16 @@ import {
 } from "./body.js";
 import { getBuiltinExample } from "./examples.js";
 import {
+  estimateAudioMakeWorstCaseInr,
+  estimateHearWorstCaseInr,
   estimateSayWorstCaseInr,
   loadLimitsConfigFromEnv,
   SpendingLimiter,
   istDayKey,
-  WORST_CASE_AUDIO_MAKE_INR,
   WORST_CASE_TEXT_MAKE_INR,
   type LimitsConfig,
 } from "./limits.js";
+import { probeAudioDurationSeconds } from "./audio-duration.js";
 import { buildAppManifest, escapeHtmlAttr, renderAppIconSvg } from "./manifest.js";
 import { redactDoc, redactReply } from "./redact.js";
 import type { TellReply } from "../src/tell-types.js";
@@ -205,7 +207,7 @@ function validatePrevious(
   }
   if (
     obj.request !== undefined &&
-    (typeof obj.request !== "string" || obj.request.length > MAX_TEXT_CHARS)
+    (typeof obj.request !== "string" || obj.request.length > MAX_SPOKEN_TEXT_CHARS)
   ) {
     return { ok: false };
   }
@@ -239,6 +241,7 @@ export interface RequestLogEntry {
   outcome: string;
   audioBytes?: number;
   audioType?: string;
+  audioSec?: number | null;
   statedSec?: number | null;
   transcriptWords?: number;
   calls?: number;
@@ -369,6 +372,7 @@ export function createServerApp(options: ServerOptions = {}): Hono {
     extra?: {
       audioBytes?: number;
       audioType?: string;
+      audioSec?: number | null;
       statedSec?: number | null;
       transcriptWords?: number;
       calls?: number;
@@ -399,6 +403,7 @@ export function createServerApp(options: ServerOptions = {}): Hono {
       parts.push(
         `audio_bytes=${extra.audioBytes ?? 0}`,
         `audio_type=${extra.audioType ?? "none"}`,
+        `audio_sec=${extra.audioSec !== undefined && extra.audioSec !== null ? Number(extra.audioSec.toFixed(2)) : "none"}`,
         `stated_sec=${extra.statedSec !== undefined && extra.statedSec !== null ? extra.statedSec : "none"}`,
         `words=${extra.transcriptWords ?? 0}`,
         `calls=${extra.calls ?? 0}`,
@@ -712,6 +717,204 @@ export function createServerApp(options: ServerOptions = {}): Hono {
     }
   });
 
+  app.post("/api/hear", async (c) => {
+    const start = performance.now();
+    if (assertHostedReady()) {
+      logRequest("POST", "/api/hear", 0, performance.now() - start, "STORE_UNAVAILABLE");
+      return c.json({ code: "STORE_UNAVAILABLE" }, 503);
+    }
+
+    const rawContentType = c.req.header("content-type") ?? "";
+    const contentType = normalizeMime(rawContentType);
+    if (contentType !== "multipart/form-data") {
+      logRequest(
+        "POST",
+        "/api/hear",
+        0,
+        performance.now() - start,
+        "UNSUPPORTED_MEDIA_TYPE",
+      );
+      return c.json({ code: "UNSUPPORTED_MEDIA_TYPE" }, 415);
+    }
+
+    const visitorId = limits.visitorIdFromRequest(
+      c.req.raw,
+      getSocketRemoteAddress(c),
+    );
+    const rate = await limits.checkRateLimit(visitorId);
+    if (!rate.ok) {
+      logRequest("POST", "/api/hear", 0, performance.now() - start, rate.code);
+      return c.json(
+        { code: rate.code },
+        rate.code === "STORE_UNAVAILABLE" ? 503 : 429,
+      );
+    }
+
+    let rawBody: Uint8Array;
+    try {
+      rawBody = await bodyGate.readLimited(
+        c.req.raw,
+        visitorId,
+        MAX_MULTIPART_BODY_BYTES,
+      );
+    } catch (err) {
+      if (err instanceof BodyTooLargeError) {
+        logRequest("POST", "/api/hear", 0, performance.now() - start, "BODY_TOO_LARGE");
+        return c.json({ code: "BODY_TOO_LARGE" }, 413);
+      }
+      if (err instanceof BodyTimeoutError) {
+        logRequest("POST", "/api/hear", 0, performance.now() - start, "UPLOAD_TIMEOUT");
+        return c.json({ code: "UPLOAD_TIMEOUT" }, 408);
+      }
+      if (err instanceof TooManyUploadsError) {
+        logRequest("POST", "/api/hear", 0, performance.now() - start, "RATE_LIMIT");
+        return c.json({ code: "RATE_LIMIT" }, 429);
+      }
+      logRequest("POST", "/api/hear", 0, performance.now() - start, "BAD_REQUEST");
+      return c.json({ code: "BAD_REQUEST" }, 400);
+    }
+
+    let form: FormData;
+    try {
+      const synthetic = new Request("http://localhost/api/hear", {
+        method: "POST",
+        headers: { "content-type": rawContentType },
+        body: new Uint8Array(rawBody),
+      });
+      form = await synthetic.formData();
+    } catch {
+      logRequest("POST", "/api/hear", 0, performance.now() - start, "INVALID_MULTIPART");
+      return c.json({ code: "INVALID_MULTIPART" }, 400);
+    }
+
+    const audioField = form.get("audio");
+    if (!(audioField instanceof Blob) || audioField.size === 0) {
+      logRequest("POST", "/api/hear", 0, performance.now() - start, "MISSING_AUDIO");
+      return c.json({ code: "MISSING_AUDIO" }, 400);
+    }
+    if (audioField.size > MAX_AUDIO_BYTES) {
+      logRequest("POST", "/api/hear", 0, performance.now() - start, "AUDIO_TOO_LARGE", {
+        audioBytes: audioField.size,
+      });
+      return c.json({ code: "AUDIO_TOO_LARGE" }, 413);
+    }
+
+    const baseMime = normalizeMime(audioField.type);
+    if (!ALLOWED_AUDIO_MIMES.has(baseMime)) {
+      logRequest("POST", "/api/hear", 0, performance.now() - start, "INVALID_AUDIO_TYPE", {
+        audioBytes: audioField.size,
+      });
+      return c.json({ code: "INVALID_AUDIO_TYPE" }, 400);
+    }
+
+    const audioBytes = new Uint8Array(await audioField.arrayBuffer());
+    const audioMime =
+      baseMime === "video/webm"
+        ? "audio/webm"
+        : baseMime === "video/mp4"
+          ? "audio/mp4"
+          : baseMime;
+    const audioFilename =
+      "name" in audioField &&
+      typeof audioField.name === "string" &&
+      audioField.name
+        ? audioField.name
+        : undefined;
+
+    let statedSec: number | null = null;
+    const durField = form.get("durationSec");
+    if (typeof durField === "string" && durField.trim() !== "") {
+      const parsedDur = Number(durField);
+      if (
+        !Number.isFinite(parsedDur) ||
+        parsedDur <= 0 ||
+        parsedDur > MAX_AUDIO_SECONDS + 1
+      ) {
+        logRequest("POST", "/api/hear", 0, performance.now() - start, "AUDIO_TOO_LONG", {
+          audioBytes: audioBytes.byteLength,
+          audioType: audioMime,
+        });
+        return c.json({ code: "AUDIO_TOO_LONG" }, 400);
+      }
+      statedSec = parsedDur;
+    }
+
+    const probedSec = probeAudioDurationSeconds(audioBytes, audioMime);
+    if (probedSec !== null && probedSec > MAX_AUDIO_SECONDS + 0.5) {
+      logRequest("POST", "/api/hear", 0, performance.now() - start, "AUDIO_TOO_LONG", {
+        audioBytes: audioBytes.byteLength,
+        audioType: audioMime,
+        audioSec: probedSec,
+        statedSec,
+      });
+      return c.json({ code: "AUDIO_TOO_LONG" }, 400);
+    }
+    const billableSec =
+      probedSec !== null
+        ? Math.min(MAX_AUDIO_SECONDS, probedSec)
+        : MAX_AUDIO_SECONDS;
+
+    const reserved = await limits.reserveSpend(
+      visitorId,
+      estimateHearWorstCaseInr(billableSec),
+    );
+    if (!reserved.ok) {
+      logRequest("POST", "/api/hear", 0, performance.now() - start, reserved.code, {
+        audioBytes: audioBytes.byteLength,
+        audioType: audioMime,
+        audioSec: probedSec,
+        statedSec,
+      });
+      return c.json(
+        { code: reserved.code },
+        reserved.code === "STORE_UNAVAILABLE" ? 503 : 429,
+      );
+    }
+
+    let actualCostInr = 0;
+    let billedInr = reserved.reservation.reservedInr;
+    try {
+      const stt = await audioToText(audioBytes, audioMime, {
+        client: sarvamClient,
+        filename: audioFilename,
+        durationSec: billableSec,
+      });
+      actualCostInr = stt.costInr;
+      billedInr = stt.costInr;
+      const cleaned = stt.transcript.trim();
+      const words = countTranscriptWords(cleaned);
+      logRequest(
+        "POST",
+        "/api/hear",
+        actualCostInr,
+        performance.now() - start,
+        cleaned ? "OK" : "SILENCE",
+        {
+          audioBytes: audioBytes.byteLength,
+          audioType: audioMime,
+          audioSec: probedSec,
+          statedSec,
+          transcriptWords: words,
+          speechMs: stt.durationMs,
+        },
+      );
+      if (!cleaned) {
+        return c.json({ ok: true, text: "", lang: null });
+      }
+      return c.json({ ok: true, text: cleaned, lang: stt.languageCode });
+    } catch {
+      logRequest("POST", "/api/hear", actualCostInr, performance.now() - start, "STT_FAILED", {
+        audioBytes: audioBytes.byteLength,
+        audioType: audioMime,
+        audioSec: probedSec,
+        statedSec,
+      });
+      return c.json({ code: "STT_FAILED" }, 502);
+    } finally {
+      await reserved.reservation.settle(billedInr);
+    }
+  });
+
   app.post("/api/make", async (c) => {
     const start = performance.now();
     if (assertHostedReady()) {
@@ -755,8 +958,11 @@ export function createServerApp(options: ServerOptions = {}): Hono {
     let audioMime = "";
     let audioFilename: string | undefined;
     let statedSec: number | null = null;
+    let probedAudioSec: number | null = null;
+    let billableAudioSec = MAX_AUDIO_SECONDS;
     let inputText = "";
     let inputLangHint: string | null = null;
+    let inputSpoken = false;
     let previous: ParsedPrevious | null = null;
 
     if (contentType === "multipart/form-data") {
@@ -879,37 +1085,27 @@ export function createServerApp(options: ServerOptions = {}): Hono {
         statedSec = parsedDur;
       }
 
-      // Check WAV exact header duration when applicable
-      if (baseMime.includes("wav")) {
-        if (audioBytes.byteLength >= 44) {
-          const view = new DataView(
-            audioBytes.buffer,
-            audioBytes.byteOffset,
-            audioBytes.byteLength,
-          );
-          const riff =
-            String.fromCharCode(
-              audioBytes[0]!,
-              audioBytes[1]!,
-              audioBytes[2]!,
-              audioBytes[3]!,
-            ) === "RIFF";
-          if (riff) {
-            const byteRate = view.getUint32(28, true);
-            const dataSize = Math.max(0, audioBytes.byteLength - 44);
-            if (byteRate > 0 && dataSize / byteRate > MAX_AUDIO_SECONDS + 0.5) {
-              logRequest(
-                "POST",
-                "/api/make",
-                0,
-                performance.now() - start,
-                "AUDIO_TOO_LONG",
-              );
-              return c.json({ code: "AUDIO_TOO_LONG" }, 400);
-            }
-          }
-        }
+      probedAudioSec = probeAudioDurationSeconds(audioBytes, audioMime);
+      if (probedAudioSec !== null && probedAudioSec > MAX_AUDIO_SECONDS + 0.5) {
+        logRequest(
+          "POST",
+          "/api/make",
+          0,
+          performance.now() - start,
+          "AUDIO_TOO_LONG",
+          {
+            audioBytes: audioBytes.byteLength,
+            audioType: audioMime,
+            audioSec: probedAudioSec,
+            statedSec,
+          },
+        );
+        return c.json({ code: "AUDIO_TOO_LONG" }, 400);
       }
+      billableAudioSec =
+        probedAudioSec !== null
+          ? Math.min(MAX_AUDIO_SECONDS, probedAudioSec)
+          : MAX_AUDIO_SECONDS;
 
       const prevField = form.get("previous");
       if (typeof prevField === "string" && prevField.trim() !== "") {
@@ -993,12 +1189,14 @@ export function createServerApp(options: ServerOptions = {}): Hono {
         logRequest("POST", "/api/make", 0, performance.now() - start, "INVALID_TEXT");
         return c.json({ code: "INVALID_TEXT" }, 400);
       }
+      inputSpoken = body.spoken === true;
       inputText = body.text.trim();
       if (inputText.length === 0) {
         logRequest("POST", "/api/make", 0, performance.now() - start, "EMPTY_INPUT");
         return c.json({ code: "EMPTY_INPUT" }, 400);
       }
-      if (inputText.length > (body.spoken === true ? MAX_SPOKEN_TEXT_CHARS : MAX_TEXT_CHARS)) {
+      const maxChars = inputSpoken ? MAX_SPOKEN_TEXT_CHARS : MAX_TEXT_CHARS;
+      if (inputText.length > maxChars) {
         logRequest("POST", "/api/make", 0, performance.now() - start, "TEXT_TOO_LONG");
         return c.json({ code: "TEXT_TOO_LONG" }, 400);
       }
@@ -1043,7 +1241,9 @@ export function createServerApp(options: ServerOptions = {}): Hono {
     }
 
     const worstCaseInr =
-      mode === "audio" ? WORST_CASE_AUDIO_MAKE_INR : WORST_CASE_TEXT_MAKE_INR;
+      mode === "audio"
+        ? estimateAudioMakeWorstCaseInr(billableAudioSec)
+        : WORST_CASE_TEXT_MAKE_INR;
     const reserved = await limits.reserveSpend(visitorId, worstCaseInr);
     if (!reserved.ok) {
       await appSlot.release();
@@ -1082,7 +1282,7 @@ export function createServerApp(options: ServerOptions = {}): Hono {
               const stt = await audioToText(audioBytes, audioMime, {
                 client: sarvamClient,
                 filename: audioFilename,
-                durationSec: MAX_AUDIO_SECONDS, // the caller's stated length cannot be trusted for the caps
+                durationSec: billableAudioSec,
               });
               totalCostInr += stt.costInr;
               speechMs = stt.durationMs;
@@ -1114,7 +1314,7 @@ export function createServerApp(options: ServerOptions = {}): Hono {
             emit({ type: "error", code: "HEARD_NOTHING" });
             return;
           }
-          if (mode === "audio" && !previous && transcriptWords < 2) {
+          if ((mode === "audio" || inputSpoken) && !previous && transcriptWords < 2) {
             outcomeCode = "HEARD_LITTLE";
             emit({
               type: "error",
@@ -1313,6 +1513,7 @@ export function createServerApp(options: ServerOptions = {}): Hono {
             {
               audioBytes: audioBytes ? audioBytes.byteLength : 0,
               audioType: mode === "audio" ? audioMime : "none",
+              audioSec: mode === "audio" ? probedAudioSec : null,
               statedSec,
               transcriptWords,
               calls: callsMade,
@@ -1358,7 +1559,7 @@ export function createServerApp(options: ServerOptions = {}): Hono {
           outcome,
         };
         const extra = meta
-          ? ` audio_bytes=${meta.audioBytes ?? 0} names_count=${meta.namesCount ?? 0} has_pending=${meta.hasPending ? 1 : 0} app=${meta.app ?? "none"}`
+          ? ` audio_bytes=${meta.audioBytes ?? 0} audio_sec=${meta.audioSec !== undefined && meta.audioSec !== null ? Number(meta.audioSec.toFixed(2)) : "none"} names_count=${meta.namesCount ?? 0} has_pending=${meta.hasPending ? 1 : 0} app=${meta.app ?? "none"}`
           : "";
         const line = `${entry.time} method=${entry.method} path=${entry.path} cost=${entry.costInr.toFixed(4)} duration_ms=${entry.durationMs}${extra} outcome=${entry.outcome}`;
         logger(line, entry);
