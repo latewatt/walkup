@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isTopic, sideSaid, squareWithWords, withoutUnsaidProduct } from "../server/settle";
+import { isTopic, leftOut, sideSaid, squareWithWords, withoutUnsaidProduct } from "../server/settle";
 import type { AppDoc } from "../src/parts";
 import type { AppSpec } from "../src/spec";
 import type { TellRow } from "../src/tell-types";
@@ -39,6 +39,21 @@ describe("rows agree with what was said about each person", () => {
   });
   it("an amount said for all, paid by one", () => {
     expect(after([row("பாபு", 1000, "gave"), row("ரவி", 1000, "gave")], balance, "சீட்டு கணக்கு. மாசம் 1000. பாபு கொடுத்தாச்சு, ரவி கொடுக்கல.")).toEqual([["பாபு", 1000, "gave"], ["பாபு", 1000, "got"], ["ரவி", 1000, "gave"]]);
+  });
+  it("the next person's amount is not one more of the first's", () => {
+    expect(after([row("सुरेश", 500, "gave"), row("सुरेश", 350, "gave"), row("मीना", 350, "gave")], balance, "सुरेश ने 500 का सामान लिया। मीना ने 300 का, नहीं नहीं, 350 का लिया।")).toEqual([["सुरेश", 500, "gave"], ["मीना", 350, "gave"]]);
+  });
+  it("an amount said for all fills the one it was not written for", () => {
+    const rows = [row("பாபு", 1000, "gave"), row("பாபு", 1000, "got"), row("ரவி", 1000, "gave")];
+    delete rows[2]!.values.amount;
+    rows[2]!.unsure = ["amount"];
+    expect(after(rows, balance, "சீட்டு கணக்கு. மாசம் 1000. பாபு கொடுத்தாச்சு, ரவி கொடுக்கல.")).toEqual([["பாபு", 1000, "gave"], ["பாபு", 1000, "got"], ["ரவி", 1000, "gave"]]);
+  });
+  it("somebody who paid or didn't and is in no row is noticed", () => {
+    const pieces = ["कमेटी का हिसाब रखना है।", "हर महीने 2000।", "सुनीता ने दे दिए,", "पूजा ने नहीं दिए।"];
+    expect(leftOut(pieces, ["सुनीता"])).toEqual([4]);
+    expect(leftOut(pieces, ["सुनीता", "पूजा"])).toEqual([]);
+    expect(leftOut(["Joseph paid.", "He still owes.", "Not paid yet.", "The rest is pending.", "Everyone has paid."], ["Joseph"])).toEqual([]);
   });
   it("ready is not paid", () => {
     const text = "सीमा का 1 सूट, 900 रुपये, कल देना है। रेखा के 2 ब्लाउज़, 700 रुपये, हो गए।";

@@ -92,6 +92,19 @@ export function aboutEach(text: string, names: readonly string[]): Map<string, s
   return out;
 }
 
+const NOBODY_RE = /^(?:he|she|they|it|i|we|you|but|and|the|rest|others?|no|not|yes|still|nobody|none|वो|वह|ये|यह|उस\p{M}*|उन\p{M}*|मैं\p{M}*|मुझ\p{M}*|हम|पर|और|लेकिन|बाकी|बाक़ी|अभी|किसी|कोई|नहीं|हाँ|तो|ते|ती|तो|मी|पण|அவ\p{L}*\p{M}*|நான்|ஆனா|இன்னும்|ಅವ[\p{L}\p{M}]*|ನಾನು|ಆದರೆ|ఇంకా|వాళ్ళు|అత[\p{L}\p{M}]*|ఆమె|నేను|সে|তিনি|আমি|কিন্তু|તે|હું|પણ|ਉਹ|ਮੈਂ|ਪਰ|അവ[\p{L}\p{M}]*|ഞാൻ|ସେ|ମୁଁ)$/iu;
+/** "Pooja has not paid", with no row for a Pooja: which pieces those are, counted from 1 */
+export function leftOut(pieces: readonly string[], names: readonly string[]): number[] {
+  if (names.length === 0) return [];
+  return pieces.flatMap((p, i) => {
+    const words = wordsOf(p);
+    const first = words[0];
+    if (!first || words.length < 2 || words.length > 6 || !(PAID_RE.test(p) || NOT_PAID_RE.test(p)) || ALL_RE.test(p) || GROUP_RE.test(p)) return [];
+    if (NOBODY_RE.test(first) || PAID_RE.test(first) || NOT_PAID_RE.test(first) || NOT_A_NAME_RE.test(first) || /\d/.test(first)) return [];
+    return aboutEach(p, names).size > 0 || extractNumbersFromTranscript(p).size > 0 ? [] : [i + 1];
+  });
+}
+
 const saidTimes = (n: number, text: string): number => {
   const digits = normalizeIndicDigits(text).replace(/(?<=\d),(?=\d)/g, "").match(/\d+(?:\.\d+)?/g) ?? [];
   const written = digits.filter((d) => Number(d) === n).length;
@@ -137,10 +150,31 @@ export function squareWithWords(rows: TellRow[], doc: AppDoc, text: string): voi
     const balance = spec.kind === "balance" ? spec.balance : undefined;
     const amount = balance?.amount ?? spec.fields.find((f) => f.type === "money" && f.formula === undefined)?.id;
     if (!amount) continue;
+    // "1,000 a month. Babu paid, Ravi has not": the thousand was said for all of them
+    const shared = new Set(
+      rows.flatMap((r) => (r.part === id ? [r.values[amount]] : [])).filter((n): n is number => typeof n === "number"),
+    );
+    const each = [...shared][0];
+    if (balance && shared.size === 1 && each !== undefined && saidTimes(each, text) > 0 && ![...about.values()].some((a) => extractNumbersFromTranscript(a).size > 0)) {
+      for (const r of rows) {
+        if (r.part !== id || r.direction !== "gave" || r.values[amount] !== undefined || typeof r.values[who] !== "string") continue;
+        r.values[amount] = each;
+        known(r, amount);
+      }
+    }
     for (const name of names) {
       const said = about.get(name);
       const own = rows.filter((r) => r.part === id && r.mode === "add" && r.values[who] === name);
       if (!said || own.length === 0) continue;
+
+      // "Suresh took 500. Meena took 350": the 350 is hers, not one more for Suresh
+      const his = own.filter((r) => typeof r.values[amount] === "number" && saidTimes(r.values[amount], said) > 0);
+      if (his.length > 0) {
+        for (const r of own) {
+          const n = r.values[amount];
+          if (typeof n === "number" && !his.includes(r) && saidTimes(n, said) === 0 && [...about].some(([o, a]) => o !== name && saidTimes(n, a) > 0)) drop.add(r);
+        }
+      }
 
       // "Kiran 1500 pending" is one debt, however often it came back
       own.forEach((r, i) => {

@@ -27,7 +27,7 @@ import {
 } from "./tell-prompt.js";
 import { plainList, plainMoney } from "./plain-list.js";
 import { withoutRecords } from "./redact.js";
-import { GROUP_RE, isPayWord, isTopic, sideSaid, squareWithWords, WAGE_RE, withoutUnsaidProduct } from "./settle.js";
+import { GROUP_RE, isPayWord, isTopic, leftOut, sideSaid, squareWithWords, WAGE_RE, withoutUnsaidProduct } from "./settle.js";
 import { inferLangFromTranscript, isGenuineCannotRequest, textToReply, wholeSpokenNumbers } from "./understand.js";
 import { asHeard, extractJsonObject, pickTimerPreset, resolveNameWithSafety, textToUseAction, validateUseAction, wasTextSaid } from "./use.js";
 
@@ -1837,12 +1837,15 @@ export async function readRows(
     );
   };
   const namesIn = () => [...new Set(rows.map((r) => (r.part === PEOPLE_PART ? r.values.name : r.values[whoIn(opts.doc, r.part) ?? ""])))].filter((v): v is string => typeof v === "string" && v !== "");
+  /** Somebody who paid or didn't and is in no row. Only a first story is told person by person. */
+  const missing = () => (opts.hasRecords.length === 0 && !isPage(opts.text) ? leftOut(pieces, namesIn()) : []);
   const swappedPieces = [...new Set(read.swapped.flatMap((s) => (s.pieces.length > 0 ? s.pieces : [1])))];
   // "Rahul and Vishal": both are in rows already, so there's nothing to ask again
   const left = [
     ...new Set([
       ...open().filter((n) => !onlyNames(pieces[n - 1]!, namesIn()) || missedNumbers(pieces[n - 1]!, []).length > 0),
       ...swappedPieces,
+      ...missing(),
     ]),
   ].sort((a, b) => a - b);
   if (left.length > 0) {
@@ -1897,6 +1900,7 @@ export async function readRows(
       for (const n of left) if (telling(n)) cannot.add(n);
     }
   }
+  for (const n of missing()) unheard.add(n);
   datesOfPeople(rows, opts.doc, pieces, opts.today);
   amountsOfPeople(rows, opts.doc, pieces, opts.today);
   advanceIsNotDue(rows, opts.doc, pieces);
@@ -2121,7 +2125,7 @@ export async function tell(opts: {
           },
           spent,
           // The reader failed twice: their words are shown, never dropped
-        ).catch(() => ({ rows: [], ask: "", unused: piecesOf(opts.text) }))
+        ).catch((err: unknown) => (console.warn(`[tell] rows failed: ${err instanceof Error ? err.name : "unknown"}`), { rows: [], ask: "", unused: piecesOf(opts.text) }))
       : { rows: [], ask: "", unused: [] };
   const unused = [...read.unused, ...built.failed];
   return {
