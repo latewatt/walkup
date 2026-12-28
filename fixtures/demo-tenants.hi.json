@@ -1,0 +1,151 @@
+{
+  "v": 2,
+  "name": "किराया और शिकायतें",
+  "lang": "hi-IN",
+  "icon": "rupee",
+  "parts": [
+    {
+      "id": "p1",
+      "spec": {
+        "v": 1,
+        "kind": "list",
+        "name": "किराया",
+        "lang": "hi-IN",
+        "icon": "rupee",
+        "settings": [],
+        "fields": [
+          {
+            "id": "tenant",
+            "label": "किरायेदार",
+            "type": "person",
+            "required": false
+          },
+          {
+            "id": "date",
+            "label": "तारीख",
+            "type": "date",
+            "required": false
+          },
+          {
+            "id": "rent",
+            "label": "किराया रकम",
+            "type": "money",
+            "required": false
+          },
+          {
+            "id": "paid",
+            "label": "भुगतान किया",
+            "type": "yesno",
+            "required": false
+          }
+        ],
+        "action": {
+          "label": "किराया जोड़ें"
+        },
+        "totals": [
+          {
+            "id": "paid_sum",
+            "label": "कुल भुगतान",
+            "op": "sum",
+            "plus": [
+              "rent"
+            ],
+            "minus": [],
+            "period": "all",
+            "where": {
+              "field": "paid",
+              "is": true
+            }
+          },
+          {
+            "id": "pending_sum",
+            "label": "कुल बकाया",
+            "op": "sum",
+            "plus": [
+              "rent"
+            ],
+            "minus": [],
+            "period": "all",
+            "where": {
+              "field": "paid",
+              "is": false
+            }
+          }
+        ],
+        "group": {
+          "by": "tenant",
+          "sum": "rent",
+          "even": false
+        }
+      }
+    },
+    {
+      "id": "p2",
+      "spec": {
+        "v": 1,
+        "kind": "list",
+        "name": "शिकायतें",
+        "lang": "hi-IN",
+        "icon": "home",
+        "settings": [],
+        "fields": [
+          {
+            "id": "tenant",
+            "label": "किरायेदार का नाम",
+            "type": "person",
+            "required": false
+          },
+          {
+            "id": "issue",
+            "label": "शिकायत क्या है",
+            "type": "text",
+            "required": false
+          },
+          {
+            "id": "fixed",
+            "label": "क्या ठीक हुआ",
+            "type": "yesno",
+            "required": false
+          }
+        ],
+        "action": {
+          "label": "शिकायत जोड़ें"
+        },
+        "totals": [
+          {
+            "id": "pending_count",
+            "label": "अभी तक ठीक न हुई शिकायतें",
+            "op": "count",
+            "plus": [],
+            "minus": [],
+            "period": "all",
+            "where": {
+              "field": "fixed",
+              "is": false
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "people": {
+    "label": "किरायेदार",
+    "facts": [
+      {
+        "id": "date_1",
+        "label": "कब से",
+        "type": "date"
+      },
+      {
+        "id": "money_2",
+        "label": "मासिक किराया",
+        "type": "money"
+      },
+      {
+        "id": "advance_3",
+        "label": "एडवांस",
+        "type": "money"
+      }
+    ]
+  }
+}

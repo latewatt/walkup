@@ -16,7 +16,7 @@ function loadFixture(filename: string): AppDoc {
 }
 
 export const BUILTIN_EXAMPLES: ReadonlyMap<string, AppDoc> = new Map<string, AppDoc>([
-  ["ex_tena001", loadFixture("demo-tenants.en.json")],
+  ["ex_tena001", loadFixture("demo-tenants.hi.json")],
   ["ex_mala001", loadFixture("demo-temple.hi.json")],
   ["ex_tent001", loadFixture("demo-tent.en.json")],
   ["ex_iron001", loadFixture("demo-ironing.ta.json")],

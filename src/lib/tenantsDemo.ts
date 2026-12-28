@@ -1,4 +1,4 @@
-import demoTenantsEn from "../../fixtures/demo-tenants.en.json";
+import demoTenantsHi from "../../fixtures/demo-tenants.hi.json";
 import demoTenantsReply from "../../fixtures/demo-tenants.reply.json";
 import {
   isPartsApp,
@@ -26,9 +26,9 @@ import { findPaymentYesNoField } from "./people";
 export const TENANTS_EXAMPLE_ID = "ex_tena001";
 
 export const TENANTS_REQUEST_LINE =
-  "I have two tenants, Rahul and Vishal. I want rent and complaints separate. Rahul has been here since January 2024, rent 8000, he paid this month. Vishal came last August, 9500, not paid yet. Rahul's bathroom tap is leaking and Vishal says the fan is broken, I fixed the fan yesterday. Oh and a third one, Neha, moves in on 5 January, 11000, she gave 5000 advance.";
+  "मेरे दो tenant हैं, Rahul और Vishal। Rent और complaint अलग रखना। Rahul का rent 8000, इस महीने का दे दिया। Vishal का 9500, अभी नहीं दिया। Rahul का नल leak कर रहा है, Vishal का fan कल ठीक करवा दिया। Neha 5 January को आएगी, rent 11000, advance 5000 दिया।";
 
-export const TENANTS_ASK_SPOKEN = "How much rent is still pending?";
+export const TENANTS_ASK_SPOKEN = "अभी कितना rent बाकी है?";
 
 /**
  * Lengths of the recorded tenants demo clips in one easy-to-change place.
@@ -39,9 +39,9 @@ export const TENANTS_DEMO_AUDIO: {
   readonly ask: DemoClip;
   readonly answer: DemoClip;
 } = {
-  request: { url: "/demo/tenants/request.mp3", durationMs: 24_900 },
-  ask: { url: "/demo/tenants/ask.mp3", durationMs: 1_780 },
-  answer: { url: "/demo/tenants/answer.mp3", durationMs: 3_380 },
+  request: { url: "/demo/tenants/request.mp3", durationMs: 15_950 },
+  ask: { url: "/demo/tenants/ask.mp3", durationMs: 1_830 },
+  answer: { url: "/demo/tenants/answer.mp3", durationMs: 2_440 },
 };
 
 export type TenantsDemoStepName =
@@ -243,7 +243,7 @@ export function isTenantsExample(
 }
 
 export function loadTenantsDemoDoc(): AppDoc {
-  const parsed = parseDoc(demoTenantsEn);
+  const parsed = parseDoc(demoTenantsHi);
   if (!parsed.ok) {
     throw new Error(
       `Invalid tenants demo fixture: ${parsed.errors.join("; ")}`,

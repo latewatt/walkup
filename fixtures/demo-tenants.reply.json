@@ -1,14 +1,13 @@
 {
   "ok": true,
-  "heard": "I have two tenants, Rahul and Vishal. I want rent and complaints separate. Rahul has been here since January 2024, rent 8000, he paid this month. Vishal came last August, 9500, not paid yet. Rahul's bathroom tap is leaking and Vishal says the fan is broken, I fixed the fan yesterday. Oh and a third one, Neha, moves in on 5 January, 11000, she gave 5000 advance.",
+  "heard": "मेरे दो tenant हैं, Rahul और Vishal। Rent और complaint अलग रखना। Rahul का rent 8000, इस महीने का दे दिया। Vishal का 9500, अभी नहीं दिया। Rahul का नल leak कर रहा है, Vishal का fan कल ठीक करवा दिया। Neha 5 January को आएगी, rent 11000, advance 5000 दिया।",
   "rows": [
     {
       "part": "people",
       "mode": "update",
       "values": {
         "name": "Rahul",
-        "joined": "2024-01",
-        "rent": 8000
+        "money_2": 8000
       }
     },
     {
@@ -16,18 +15,7 @@
       "mode": "update",
       "values": {
         "name": "Vishal",
-        "joined": "2026-08",
-        "rent": 9500
-      }
-    },
-    {
-      "part": "people",
-      "mode": "update",
-      "values": {
-        "name": "Neha",
-        "joined": "2027-01-05",
-        "rent": 11000,
-        "advance": 5000
+        "money_2": 9500
       }
     },
     {
@@ -35,7 +23,7 @@
       "mode": "add",
       "values": {
         "tenant": "Rahul",
-        "rent_amount": 8000,
+        "rent": 8000,
         "paid": true
       }
     },
@@ -44,7 +32,7 @@
       "mode": "add",
       "values": {
         "tenant": "Vishal",
-        "rent_amount": 9500,
+        "rent": 9500,
         "paid": false
       }
     },
@@ -53,7 +41,7 @@
       "mode": "add",
       "values": {
         "tenant": "Rahul",
-        "issue": "bathroom tap is leaking",
+        "issue": "नल leak कर रहा है",
         "fixed": false
       }
     },
@@ -62,13 +50,23 @@
       "mode": "add",
       "values": {
         "tenant": "Vishal",
-        "issue": "fan is broken",
+        "issue": "fan कल ठीक करवा दिया",
         "fixed": true
+      }
+    },
+    {
+      "part": "people",
+      "mode": "update",
+      "values": {
+        "name": "Neha",
+        "date_1": "2027-01-05",
+        "money_2": 11000,
+        "advance_3": 5000
       }
     }
   ],
   "renames": [],
   "did": [
-    "Found: Tenants 3, Rent 2, Complaints 2"
+    "मिला: किरायेदार 3, किराया 2, शिकायतें 2"
   ]
 }

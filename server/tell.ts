@@ -1783,6 +1783,17 @@ export async function readRows(
   const page = isPage(opts.text);
   if (page) rows.splice(0, rows.length, ...onlyWritten(rows, opts.doc, opts.text));
   completeFromAgreed(rows, opts.doc, opts.today);
+  // A payment with no day said is one of today, as with a tap on the button: nothing to look at
+  const monthLeftOut = missedMonths(opts.text, rows).length > 0;
+  for (const { id, spec } of partsOf(opts.doc)) {
+    if (monthLeftOut || (!spec.balance && !paidBoxes(spec))) continue;
+    const dates = new Set(spec.fields.filter((f) => f.type === "date").map((f) => f.id));
+    for (const r of rows) {
+      if (r.part !== id || !r.unsure) continue;
+      r.unsure = r.unsure.filter((u) => !dates.has(u) || r.values[u] !== undefined);
+      if (r.unsure.length === 0) delete r.unsure;
+    }
+  }
   // On a page "jama 300" stands alone. A due nobody wrote would be an invented row.
   if (!page || !DEPOSIT_RE.test(opts.text)) debtBeforePayment(rows, opts.doc, opts.hasRecords, pieces);
   dropBareNames(rows, opts.doc);

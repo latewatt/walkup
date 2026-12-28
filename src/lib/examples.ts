@@ -1,4 +1,4 @@
-import demoTenantsEn from "../../fixtures/demo-tenants.en.json";
+import demoTenantsHi from "../../fixtures/demo-tenants.hi.json";
 import demoTempleHi from "../../fixtures/demo-temple.hi.json";
 import demoTentEn from "../../fixtures/demo-tent.en.json";
 import demoIroningTa from "../../fixtures/demo-ironing.ta.json";
@@ -9,7 +9,7 @@ import { parseDoc, type AppDoc } from "../parts";
 
 const TENANTS_EXAMPLE_ID = "ex_tena001";
 const TENANTS_REQUEST_LINE =
-  "I have two tenants, Rahul and Vishal. I want rent and complaints separate. Rahul has been here since January 2024, rent 8000, he paid this month. Vishal came last August, 9500, not paid yet. Rahul's bathroom tap is leaking and Vishal says the fan is broken, I fixed the fan yesterday. Oh and a third one, Neha, moves in on 5 January, 11000, she gave 5000 advance.";
+  "मेरे दो tenant हैं, Rahul और Vishal। Rent और complaint अलग रखना। Rahul का rent 8000, इस महीने का दे दिया। Vishal का 9500, अभी नहीं दिया। Rahul का नल leak कर रहा है, Vishal का fan कल ठीक करवा दिया। Neha 5 January को आएगी, rent 11000, advance 5000 दिया।";
 
 export interface SavedExample {
   id: string;
@@ -37,7 +37,7 @@ function mustParse(raw: unknown): AppDoc {
 
 /**
  * The four guided first-screen examples in presentation order:
- * 1. English three tenants (rent + complaints + people, said in one go)
+ * 1. Three tenants in Hindi mixed with English (rent + complaints + people, said in one go)
  * 2. Hindi temple rounds up to 108
  * 3. English tent house chair rentals due today
  * 4. Tamil ironing bill by the piece (shirt ₹10, saree ₹40)
@@ -46,10 +46,10 @@ export const SAVED_EXAMPLES: readonly SavedExample[] = [
   {
     id: TENANTS_EXAMPLE_ID,
     slug: "tenants",
-    spec: mustParse(demoTenantsEn),
+    spec: mustParse(demoTenantsHi),
     requestLine: TENANTS_REQUEST_LINE,
-    title: "Three tenants",
-    subtitle: "English · said in one go",
+    title: "तीन किरायेदार",
+    subtitle: "हिन्दी + English · एक बार में बोला",
   },
   {
     id: "ex_mala001",

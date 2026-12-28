@@ -105,7 +105,10 @@ export function MomentScreen({
   initialBanner = null,
 }: MomentScreenProps) {
   const [phase, setPhase] = useState<Phase>("idle");
-  const [promptIdx, setPromptIdx] = useState(0);
+  // Starts in the language of the first example below it
+  const [promptIdx, setPromptIdx] = useState(() =>
+    Math.max(0, ROTATING_PROMPTS.findIndex((p) => p.lang === SAVED_EXAMPLES[0]?.spec.lang)),
+  );
   const [uiLang, setUiLang] = useState<string>("en-IN");
   const [level, setLevel] = useState(0);
   const [countdown, setCountdown] = useState<number | null>(null);
@@ -1217,7 +1220,10 @@ export function MomentScreen({
   }
 
   // ==================== QUESTION / FIRST SCREEN ====================
-  const activePrompt = ROTATING_PROMPTS[promptIdx] ?? ROTATING_PROMPTS[0]!;
+  // While an example plays, the question above it is in the example's language
+  const activePrompt =
+    (demoActive && ROTATING_PROMPTS.find((p) => p.lang === demoLang)) ||
+    (ROTATING_PROMPTS[promptIdx] ?? ROTATING_PROMPTS[0]!);
   const micVisualState: MicVisualState =
     phase === "asking_permission"
       ? "asking_permission"

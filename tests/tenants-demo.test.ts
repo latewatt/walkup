@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, statSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -139,13 +139,18 @@ function createTenantsHarness(
   };
 }
 
+// The same request in English: what is tested below doesn't depend on the example's language
+const readJson = (file: string) => JSON.parse(readFileSync(file, "utf8"));
+const englishDoc = (): AppDoc => mustParseParts(readJson("fixtures/demo-tenants.en.json"));
+const englishReply = (): TellReply => readJson("tests/tenants-reply.en.json");
+
 describe("1. Tenants guided example", () => {
   it("is first in SAVED_EXAMPLES, ships valid fixtures & audio files, and opens via /api/apps/:id", async () => {
     const first = SAVED_EXAMPLES[0]!;
     expect(first.id).toBe(TENANTS_EXAMPLE_ID);
     expect(first.slug).toBe("tenants");
-    expect(first.title).toBe("Three tenants");
-    expect(first.subtitle).toBe("English · said in one go");
+    expect(first.title).toBe("तीन किरायेदार");
+    expect(first.subtitle).toBe("हिन्दी + English · एक बार में बोला");
     expect(first.requestLine).toBe(TENANTS_REQUEST_LINE);
     expect(isPartsApp(first.spec)).toBe(true);
 
@@ -280,7 +285,7 @@ describe("1. Tenants guided example", () => {
     const fixedNow = new Date(2026, 11, 28, 10, 0, 0);
     vi.setSystemTime(fixedNow);
 
-    const baseDoc = loadTenantsDemoDoc();
+    const baseDoc = englishDoc();
     if (!isPartsApp(baseDoc)) throw new Error("Expected PartsApp");
     const renamedDoc: PartsApp = mustParseParts({
       ...baseDoc,
@@ -385,7 +390,7 @@ describe("1. Tenants guided example", () => {
             {
               id: "real_extra",
               created: fixedNow.getTime() - 10_000,
-              values: { tenant: "Karan", rent_amount: 5000, paid: false },
+              values: { tenant: "Karan", rent: 5000, paid: false },
             },
           ],
           meta: {},
@@ -544,8 +549,8 @@ describe("2. One sentence after keeping (src/lib/summary.ts)", () => {
   }
 
   it("produces exact English sentences with plural, singular, fallback total, and zero omission", () => {
-    const doc = loadTenantsDemoDoc();
-    const reply = loadTenantsDemoReply();
+    const doc = englishDoc();
+    const reply = englishReply();
     const { data } = applyTellPure(doc, {}, reply, {
       now: new Date(2026, 11, 28, 10, 0),
     });
@@ -624,7 +629,7 @@ describe("2. One sentence after keeping (src/lib/summary.ts)", () => {
   });
 
   it("counts people, not months, and never adds two parts' money together", () => {
-    const doc = loadTenantsDemoDoc();
+    const doc = englishDoc();
     const months: DocData = {
       p1: {
         records: [1, 2, 3].map((n) => ({
@@ -814,7 +819,7 @@ describe("2. One sentence after keeping (src/lib/summary.ts)", () => {
 
 describe("3. PersonSheet tag and people summary for non-payment yes/no boxes", () => {
   it("shows 'Fixed: No' on PersonSheet and 'Not fixed yet: 1' in people summary for complaints, never 'Unpaid'", () => {
-    const doc = loadTenantsDemoDoc();
+    const doc = englishDoc();
     if (!isPartsApp(doc)) throw new Error("Expected PartsApp");
     const rentPart = doc.parts[0]!;
     const complaintsPart = doc.parts[1]!;
@@ -911,7 +916,7 @@ describe("3. PersonSheet tag and people summary for non-payment yes/no boxes", (
     expect(vishalCompSummary?.tone).toBe("ok");
 
     // Directory integrates both Rent and Complaints summaries cleanly
-    const { data } = applyTellPure(doc, {}, loadTenantsDemoReply());
+    const { data } = applyTellPure(doc, {}, englishReply());
     const dir = buildPeopleDirectory(doc, {
       [PEOPLE_PART]: data[PEOPLE_PART]!.records,
       [rentPart.id]: data[rentPart.id]!.records,

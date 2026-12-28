@@ -174,7 +174,7 @@ describe("guided desk-judge demo examples", () => {
       "ironing",
     ]);
     expect(SAVED_EXAMPLES.map((e) => e.spec.lang)).toEqual([
-      "en-IN",
+      "hi-IN",
       "hi-IN",
       "en-IN",
       "ta-IN",
