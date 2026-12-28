@@ -1,5 +1,5 @@
 import type { MakeResult, PaintedLine } from "../lib/api";
-import { loadTenantsDemoDoc, loadTenantsDemoReply, TENANTS_DEMO_AUDIO, TENANTS_EXAMPLE_ID, clearTenantsDemoSamples } from "../lib/tenantsDemo";
+import { loadTenantsDemoDoc, loadTenantsDemoReply, TENANTS_EXAMPLE_ID, clearTenantsDemoSamples } from "../lib/tenantsDemo";
 import type { Ear, EarCallbacks } from "./ear";
 import type { ShopIo } from "./talk";
 
@@ -12,7 +12,8 @@ interface Utterance {
 
 const HUMAN: Utterance[] = [
   {
-    ...TENANTS_DEMO_AUDIO.request,
+    url: "/demo/shop/request.mp3",
+    durationMs: 15_950,
     parts: [
       "मेरे दो tenant हैं, Rahul और Vishal।",
       "Rent और complaint अलग रखना।",
@@ -29,6 +30,10 @@ const HUMAN: Utterance[] = [
   { url: "/demo/shop/bas.mp3", durationMs: 700, parts: ["बस"] },
   { url: "/demo/shop/haan.mp3", durationMs: 700, parts: ["हाँ"] },
 ];
+
+/** The recorded person has another voice than the app */
+const PERSON_VOICE = { speaker: "shubh_enhi_ads", pace: 1.2 };
+export const EXAMPLE_PERSON = HUMAN.map((u) => ({ file: `public${u.url}`, text: u.parts.join(" "), ...PERSON_VOICE }));
 
 const line = (name: string, amount: number | null = null, paid: boolean | null = null, detail = ""): PaintedLine =>
   ({ name, amount, money: true, paid, detail }) as PaintedLine;
@@ -47,8 +52,12 @@ const PAINTED: PaintedLine[][] = [
   [line("Rahul", 8000, true, "नल leak"), line("Vishal", 9500, false, "fan ठीक"), line("Neha", 11000, null, "5 January · advance 5000")],
 ];
 
+/** The day it was recorded. "5 January" is still to come on that day, whenever somebody watches. */
+export const EXAMPLE_NOW = new Date(2026, 11, 28, 18);
+
 /** The words the recorded voice says back. If the app would say anything else, the recording stays silent. */
-export const EXAMPLE_SAYBACK = "";
+export const EXAMPLE_SAYBACK =
+  "Rahul ने दे दिया। Vishal के साढ़े नौ हज़ार बाकी हैं। Rahul, नल leak कर रहा है। Neha 5 जनवरी से, 11000 रुपये। ठीक है?";
 const EXAMPLE_SAYBACK_URL = "/demo/shop/back.mp3";
 
 /** Plays a recorded person into the same conversation a real one has. Nothing is sent anywhere. */
@@ -141,6 +150,7 @@ export async function exampleIo(real: ShopIo, playUrl: (url: string, signal?: Ab
   return {
     ...real,
     sample: true,
+    now: () => EXAMPLE_NOW,
     ear,
     hear: async (p) => ({ ok: true, text: ear.heard.get(p.index) ?? "", lang: "hi-IN" }),
     paint: async (text) => PAINTED[parts.filter((x) => text.includes(x)).length - 1] ?? [],

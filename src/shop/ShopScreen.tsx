@@ -213,7 +213,7 @@ export function ShopScreen({ appId, publicOrigin, onNavigate }: ShopScreenProps)
     );
   }
 
-  const board = open && s.app ? buildShopBoard(s.app.doc, s.data, new Date()) : null;
+  const board = open && s.app ? buildShopBoard(s.app.doc, s.data, talk.now()) : null;
   const timerPart = board?.kind === "timer" && s.app ? partsOf(s.app.doc).find((p) => p.id === board.partId) : undefined;
   const word = s.phase === "closed" ? words.talk : "";
   const caption = s.caption && (s.caption.by === "person" ? lastWords(s.caption.text) : s.caption.text);

@@ -100,7 +100,7 @@ export class ShopTalk {
     this.state = { ...this.state, ...patch };
     this.onState(this.state);
   }
-  private now(): Date {
+  now(): Date {
     return this.io.now?.() ?? new Date();
   }
   private get words() {
