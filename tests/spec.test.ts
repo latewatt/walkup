@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import { isPartsApp, parseDoc } from "../src/parts.js";
 import { ICONS, KINDS, parseReply, parseSpec, type AppSpec } from "../src/spec.js";
 
 const FIXTURE_FILES = [
@@ -32,15 +33,19 @@ describe("fixtures", () => {
 
   it("parses every fixture and covers all kinds", () => {
     const seenKinds = new Set<string>();
-    const allFiles = readdirSync(resolve(process.cwd(), "fixtures")).filter((f) =>
-      f.endsWith(".json"),
+    const allFiles = readdirSync(resolve(process.cwd(), "fixtures")).filter(
+      (f) => f.endsWith(".json") && !f.endsWith(".reply.json"),
     );
     for (const file of allFiles) {
       const raw = readFileSync(resolve(process.cwd(), "fixtures", file), "utf8");
-      const result = parseSpec(JSON.parse(raw));
+      const result = parseDoc(JSON.parse(raw));
       expect(result.ok, `${file}: ${result.ok ? "" : result.errors.join("; ")}`).toBe(true);
       if (result.ok) {
-        seenKinds.add(result.value.kind);
+        if (isPartsApp(result.value)) {
+          for (const part of result.value.parts) seenKinds.add(part.spec.kind);
+        } else {
+          seenKinds.add(result.value.kind);
+        }
       }
     }
     expect([...seenKinds].sort()).toEqual([...KINDS].sort());

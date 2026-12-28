@@ -3280,7 +3280,98 @@ body {
   overflow-wrap: anywhere;
 }
 
+/* ==================== POST-KEEP SUMMARY CARD ==================== */
+
+.wu-summary-wrap {
+  position: fixed;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: calc(158px + env(safe-area-inset-bottom, 0px));
+  width: calc(100% - 28px);
+  max-width: 452px;
+  z-index: 52;
+  pointer-events: none;
+}
+
+.wu-summary-card {
+  pointer-events: auto;
+  width: 100%;
+  background: var(--wu-surface);
+  color: var(--wu-ink);
+  border: 2px solid var(--app-primary-border, var(--wu-border));
+  border-radius: 22px;
+  padding: 14px 16px 16px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.22);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  cursor: pointer;
+  animation: wu-sheet-in 180ms var(--wu-ease);
+}
+
+.wu-summary-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.wu-summary-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--wu-ok-bg);
+  color: var(--wu-ok);
+  font-size: 13px;
+  font-weight: 800;
+  line-height: 1.3;
+}
+
+.wu-summary-close {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+}
+
+.wu-summary-text {
+  margin: 0;
+  font-size: 21px;
+  font-weight: 800;
+  line-height: 1.38;
+  color: var(--wu-ink);
+  overflow-wrap: anywhere;
+}
+
+/* ==================== DEMO CHECKLIST STAGGER & BUTTON PRESS ==================== */
+
+.wu-checklist-card--enter {
+  animation: wu-row-in 180ms var(--wu-ease) both;
+}
+
+.wu-main-btn--demo-press {
+  transform: scale(0.95);
+  filter: brightness(0.8);
+  box-shadow: inset 0 3px 10px rgba(0, 0, 0, 0.32);
+  outline: 3px solid rgba(255, 255, 255, 0.55);
+  outline-offset: -5px;
+}
+
+.wm-app-stage:has(.wm-demo-bar) .wu-sheet-backdrop {
+  top: 62px;
+}
+
+.wm-app-stage:has(.wm-demo-bar) .wu-sheet {
+  height: calc(100vh - 62px);
+  height: calc(100dvh - 62px);
+}
+
 @media (prefers-reduced-motion: reduce) {
+  .wu-main-btn--demo-press {
+    transform: none;
+  }
+
   *,
   *::before,
   *::after {

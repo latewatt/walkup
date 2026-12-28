@@ -986,6 +986,36 @@ let lastAnswerBlobUrl: string | null = null;
 
 export const ANSWER_FALLBACK_TIMEOUT_MS = 1500;
 
+const VOICE_OFF_STORAGE_KEY = "walkup:voice_off";
+let voiceSwitchedOffMemory = false;
+
+/** Returns true when the person has switched the app's voice off. */
+export function isVoiceSwitchedOff(): boolean {
+  if (voiceSwitchedOffMemory) return true;
+  try {
+    if (typeof localStorage !== "undefined" && localStorage !== null) {
+      return localStorage.getItem(VOICE_OFF_STORAGE_KEY) === "1";
+    }
+  } catch {
+    // Ignore storage access errors
+  }
+  return false;
+}
+
+/** Switches the app's spoken voice on or off. */
+export function setVoiceSwitchedOff(off: boolean): void {
+  voiceSwitchedOffMemory = off;
+  if (off) stopLocalSpeech();
+  try {
+    if (typeof localStorage !== "undefined" && localStorage !== null) {
+      if (off) localStorage.setItem(VOICE_OFF_STORAGE_KEY, "1");
+      else localStorage.removeItem(VOICE_OFF_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage access errors
+  }
+}
+
 export function stopLocalSpeech(): void {
   if (typeof window !== "undefined" && "speechSynthesis" in window) {
     try {
@@ -1002,6 +1032,7 @@ export function stopLocalSpeech(): void {
  * Records never leave the phone.
  */
 export function speakLocallyIfAvailable(text: string, lang: string): boolean {
+  if (isVoiceSwitchedOff()) return false;
   if (typeof window === "undefined" || !("speechSynthesis" in window)) {
     return false;
   }
@@ -1207,6 +1238,7 @@ export async function playDemoAudioUrl(
     signal?: AbortSignal;
     maxWaitMs?: number;
     onState?: (speaking: boolean) => void;
+    onProgress?: (elapsedMs: number, totalMs: number) => void;
   },
 ): Promise<DemoAudioOutcome> {
   if (opts?.signal?.aborted) return "stopped";
@@ -1247,9 +1279,17 @@ export async function playDemoAudioUrl(
       try {
         const result = await new Promise<DemoAudioOutcome>((resolve, reject) => {
           let settled = false;
+          let progressTimer: number | null = null;
+          const stopProgress = () => {
+            if (progressTimer !== null) {
+              window.clearInterval(progressTimer);
+              progressTimer = null;
+            }
+          };
           const finish = (outcome: DemoAudioOutcome) => {
             if (settled) return;
             settled = true;
+            stopProgress();
             window.clearTimeout(safetyTimer);
             el.onended = null;
             el.onerror = null;
@@ -1263,10 +1303,34 @@ export async function playDemoAudioUrl(
             finish("played");
           }, maxWaitMs);
 
-          el.onended = () => finish("played");
+          if (opts?.onProgress) {
+            progressTimer = window.setInterval(() => {
+              if (settled) return;
+              const durMs =
+                Number.isFinite(el.duration) && el.duration > 0
+                  ? el.duration * 1000
+                  : 0;
+              const curMs = Number.isFinite(el.currentTime)
+                ? el.currentTime * 1000
+                : 0;
+              opts.onProgress?.(curMs, durMs);
+            }, 90);
+          }
+
+          el.onended = () => {
+            if (opts?.onProgress) {
+              const durMs =
+                Number.isFinite(el.duration) && el.duration > 0
+                  ? el.duration * 1000
+                  : 0;
+              opts.onProgress(durMs, durMs);
+            }
+            finish("played");
+          };
           el.onerror = () => {
             if (settled) return;
             settled = true;
+            stopProgress();
             window.clearTimeout(safetyTimer);
             el.onended = null;
             el.onerror = null;
@@ -1278,6 +1342,7 @@ export async function playDemoAudioUrl(
             playPromise.catch((err) => {
               if (settled) return;
               settled = true;
+              stopProgress();
               window.clearTimeout(safetyTimer);
               el.onended = null;
               el.onerror = null;

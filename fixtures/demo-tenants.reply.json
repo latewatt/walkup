@@ -1,0 +1,74 @@
+{
+  "ok": true,
+  "heard": "I have two tenants, Rahul and Vishal. I want rent and complaints separate. Rahul has been here since January 2024, rent 8000, he paid this month. Vishal came last August, 9500, not paid yet. Rahul's bathroom tap is leaking and Vishal says the fan is broken, I fixed the fan yesterday. Oh and a third one, Neha, moves in on 5 January, 11000, she gave 5000 advance.",
+  "rows": [
+    {
+      "part": "people",
+      "mode": "update",
+      "values": {
+        "name": "Rahul",
+        "joined": "2024-01",
+        "rent": 8000
+      }
+    },
+    {
+      "part": "people",
+      "mode": "update",
+      "values": {
+        "name": "Vishal",
+        "joined": "2026-08",
+        "rent": 9500
+      }
+    },
+    {
+      "part": "people",
+      "mode": "update",
+      "values": {
+        "name": "Neha",
+        "joined": "2027-01-05",
+        "rent": 11000,
+        "advance": 5000
+      }
+    },
+    {
+      "part": "p1",
+      "mode": "add",
+      "values": {
+        "tenant": "Rahul",
+        "rent_amount": 8000,
+        "paid": true
+      }
+    },
+    {
+      "part": "p1",
+      "mode": "add",
+      "values": {
+        "tenant": "Vishal",
+        "rent_amount": 9500,
+        "paid": false
+      }
+    },
+    {
+      "part": "p2",
+      "mode": "add",
+      "values": {
+        "tenant": "Rahul",
+        "issue": "bathroom tap is leaking",
+        "fixed": false
+      }
+    },
+    {
+      "part": "p2",
+      "mode": "add",
+      "values": {
+        "tenant": "Vishal",
+        "issue": "fan is broken",
+        "fixed": true
+      }
+    }
+  ],
+  "renames": [],
+  "did": [
+    "Found: Tenants 3, Rent 2, Complaints 2"
+  ]
+}

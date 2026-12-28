@@ -19,6 +19,7 @@ import {
   type DemoScript,
   type DemoStepName,
 } from "../src/lib/demoScript.js";
+import { isPartsApp } from "../src/parts.js";
 import { findSavedExample, SAVED_EXAMPLES } from "../src/lib/examples.js";
 import { getMomentCopy } from "../src/lib/i18n.js";
 import { createServerApp } from "../server/index.js";
@@ -165,13 +166,23 @@ function createInMemoryDriver(
 }
 
 describe("guided desk-judge demo examples", () => {
-  it("lists the three examples in exact order and keeps the credit ledger available", () => {
-    expect(SAVED_EXAMPLES.map((e) => e.slug)).toEqual(["temple", "tent", "ironing"]);
-    expect(SAVED_EXAMPLES.map((e) => e.spec.lang)).toEqual(["hi-IN", "en-IN", "ta-IN"]);
+  it("lists the four examples in exact order and keeps the credit ledger available", () => {
+    expect(SAVED_EXAMPLES.map((e) => e.slug)).toEqual([
+      "tenants",
+      "temple",
+      "tent",
+      "ironing",
+    ]);
+    expect(SAVED_EXAMPLES.map((e) => e.spec.lang)).toEqual([
+      "en-IN",
+      "hi-IN",
+      "en-IN",
+      "ta-IN",
+    ]);
     expect(SAVED_EXAMPLES.some((e) => e.id === "ex_shop001")).toBe(false);
     const ledger = findSavedExample("ex_shop001");
     expect(ledger).not.toBeNull();
-    expect(ledger!.spec.kind).toBe("balance");
+    expect(!isPartsApp(ledger!.spec) && ledger!.spec.kind).toBe("balance");
   });
 
   it("ships all Bulbul audio clips under public/demo/ well under 1.5 MB", () => {

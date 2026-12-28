@@ -45,16 +45,20 @@ import { hearAudio, tellApp } from "../lib/api";
 import { speechCallbacks, type LongSpeechSession } from "../lib/longSpeech";
 import {
   shouldRejectSilentClip,
+  speakLocallyIfAvailable,
+  stopLocalSpeech,
   stopSpokenAudio,
   unlockAudioSession,
   VoiceRecorder,
   type RecordedClip,
 } from "../lib/audio";
-import { AppView } from "./AppView";
+import { buildKeepSummary, type KeepSummary } from "../lib/summary";
+import { AppView, type AppViewDemoBridge } from "./AppView";
 import { AppMicButton, type AppMicState } from "./components/AppMicButton";
 import { CheckList } from "./components/CheckList";
 import { EntrySheet, type EntrySheetResult } from "./components/EntrySheet";
 import { PersonSheet } from "./components/PersonSheet";
+import { SummaryCard } from "./components/SummaryCard";
 import { UndoToast } from "./components/UndoToast";
 import { VoiceStatusPill } from "./components/VoiceOverlays";
 import "./styles.css";
@@ -92,6 +96,10 @@ export interface PartsAppViewProps {
   initialTab?: string;
   /** Optional initial person sheet open (useful for previews/tests). */
   initialPerson?: string | null;
+  /** Forwarded to the active embedded AppView for guided demos. */
+  demoBridgeRef?: { current: AppViewDemoBridge | null };
+  /** Exposes the real tab switcher for guided demos. */
+  tabSelectRef?: { current: ((tabId: string) => void) | null };
 }
 
 interface TabItem {
@@ -119,6 +127,8 @@ export function PartsAppView({
   onExternalCommandHandled,
   initialTab,
   initialPerson = null,
+  demoBridgeRef,
+  tabSelectRef,
 }: PartsAppViewProps) {
   const strings = getStrings(doc.lang);
   const htmlLang = normalizeLang(doc.lang);
@@ -168,6 +178,7 @@ export function PartsAppView({
   } | null>(() => (initialTell ? { reply: initialTell, extraUnused: [] } : null));
   const [localCommand, setLocalCommand] = useState<PendingPartCommand | null>(null);
   const [toast, setToast] = useState<LocalToast | null>(null);
+  const [keepSummary, setKeepSummary] = useState<KeepSummary | null>(null);
 
   const toastTimerRef = useRef<number | null>(null);
   const recorderRef = useRef<VoiceRecorder | null>(null);
@@ -562,7 +573,11 @@ export function PartsAppView({
   const handleLocalKeepTell = useCallback(
     async (editedReply: TellReply) => {
       try {
-        const { snapshot } = await commitTellToStore(appId, doc, editedReply);
+        const { snapshot, result } = await commitTellToStore(
+          appId,
+          doc,
+          editedReply,
+        );
         setPendingTell(null);
         setLocalDataVersion((v) => v + 1);
         await refreshAllParts();
@@ -575,8 +590,16 @@ export function PartsAppView({
           });
         }
 
+        const summary = buildKeepSummary(result.doc, result.data);
+        setKeepSummary(summary);
+        if (summary) {
+          speakLocallyIfAvailable(summary.spokenText, result.doc.lang);
+        }
+
         const runUndo = async (snap: TellCommitSnapshot) => {
           setToast(null);
+          setKeepSummary(null);
+          stopLocalSpeech();
           await undoTellFromStore(snap);
           setLocalDataVersion((v) => v + 1);
           await refreshAllParts();
@@ -614,11 +637,19 @@ export function PartsAppView({
     />
   );
 
-  const selectTab = (tabId: string) => {
+  const selectTab = useCallback((tabId: string) => {
     setActiveTab(tabId);
     const el = tabRefs.current[tabId];
     el?.scrollIntoView?.({ inline: "nearest", block: "nearest" });
-  };
+  }, []);
+
+  useEffect(() => {
+    if (!tabSelectRef) return;
+    tabSelectRef.current = selectTab;
+    return () => {
+      tabSelectRef.current = null;
+    };
+  }, [tabSelectRef, selectTab]);
 
   const handleTabKeyDown = (
     ev: JSX.TargetedKeyboardEvent<HTMLButtonElement>,
@@ -843,6 +874,7 @@ export function PartsAppView({
             key={activePart.id}
             spec={activePart.spec}
             appId={partStoreId(appId, doc, activePart.id)}
+            demoBridgeRef={demoBridgeRef}
             embedded
             micSlotOverride={sharedMicSlot}
             knownNames={knownNames}
@@ -901,6 +933,14 @@ export function PartsAppView({
           workingLabel={strings.working}
           heardText={heardText}
           readingLabel={readingTell ? strings.readingHeard : undefined}
+        />
+      )}
+
+      {!externalMicSlot && keepSummary && (
+        <SummaryCard
+          text={keepSummary.text}
+          lang={doc.lang}
+          onDismiss={() => setKeepSummary(null)}
         />
       )}
 

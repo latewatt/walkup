@@ -1,0 +1,146 @@
+{
+  "v": 2,
+  "name": "Rent and complaints",
+  "lang": "en-IN",
+  "icon": "home",
+  "parts": [
+    {
+      "id": "p1",
+      "spec": {
+        "v": 1,
+        "kind": "list",
+        "name": "Rent",
+        "lang": "en-IN",
+        "icon": "notebook",
+        "settings": [],
+        "fields": [
+          {
+            "id": "tenant",
+            "label": "Tenant",
+            "type": "person",
+            "required": false
+          },
+          {
+            "id": "rent_date",
+            "label": "Date",
+            "type": "date",
+            "required": false
+          },
+          {
+            "id": "rent_amount",
+            "label": "Rent amount",
+            "type": "money",
+            "required": false
+          },
+          {
+            "id": "paid",
+            "label": "Paid",
+            "type": "yesno",
+            "required": false
+          }
+        ],
+        "action": {
+          "label": "Add rent"
+        },
+        "totals": [
+          {
+            "id": "total_received",
+            "label": "Total received",
+            "op": "sum",
+            "plus": [
+              "rent_amount"
+            ],
+            "minus": [],
+            "period": "all",
+            "where": {
+              "field": "paid",
+              "is": true
+            }
+          },
+          {
+            "id": "total_due",
+            "label": "Total due",
+            "op": "sum",
+            "plus": [
+              "rent_amount"
+            ],
+            "minus": [],
+            "period": "all",
+            "where": {
+              "field": "paid",
+              "is": false
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "p2",
+      "spec": {
+        "v": 1,
+        "kind": "list",
+        "name": "Complaints",
+        "lang": "en-IN",
+        "icon": "notebook",
+        "settings": [],
+        "fields": [
+          {
+            "id": "tenant",
+            "label": "Tenant",
+            "type": "person",
+            "required": false
+          },
+          {
+            "id": "issue",
+            "label": "What is wrong",
+            "type": "text",
+            "required": false
+          },
+          {
+            "id": "fixed",
+            "label": "Fixed",
+            "type": "yesno",
+            "required": false
+          }
+        ],
+        "action": {
+          "label": "Add complaint"
+        },
+        "totals": [
+          {
+            "id": "pending_count",
+            "label": "Not fixed yet",
+            "op": "count",
+            "plus": [],
+            "minus": [],
+            "period": "all",
+            "where": {
+              "field": "fixed",
+              "is": false
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "people": {
+    "label": "Tenants",
+    "facts": [
+      {
+        "id": "joined",
+        "label": "Joined",
+        "type": "date"
+      },
+      {
+        "id": "rent",
+        "label": "Monthly rent",
+        "type": "money"
+      },
+      {
+        "id": "advance",
+        "label": "Advance",
+        "type": "money"
+      }
+    ]
+  }
+}

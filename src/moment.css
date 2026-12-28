@@ -468,6 +468,11 @@
   box-sizing: border-box;
 }
 
+.wm-live-words-badge {
+  margin-right: 8px;
+  vertical-align: middle;
+}
+
 .wm-mic-caption {
   font-size: 17px;
   font-weight: 700;

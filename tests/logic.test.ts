@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import { parseDoc, partsOf } from "../src/parts.js";
 import { parseReply, parseSpec, type AppSpec } from "../src/spec.js";
 import {
   addEntry,
@@ -150,28 +151,37 @@ describe("formula tokenizer, parser, validator, and evaluator", () => {
 
 describe("format2 spec validation and Reply outcome cannot", () => {
   it("validates every fixture in fixtures/ and round-trips cleanly", () => {
-    const files = readdirSync(resolve(process.cwd(), "fixtures")).filter((f) =>
-      f.endsWith(".json"),
+    const files = readdirSync(resolve(process.cwd(), "fixtures")).filter(
+      (f) => f.endsWith(".json") && !f.endsWith(".reply.json"),
     );
     expect(files.length).toBeGreaterThanOrEqual(20);
     const now = new Date(2026, 2, 15, 10, 30, 0);
 
     for (const file of files) {
-      const spec = loadFixture(file);
-      const roundTrip = parseSpec(JSON.parse(JSON.stringify(spec)));
+      const raw = JSON.parse(
+        readFileSync(resolve(process.cwd(), "fixtures", file), "utf8"),
+      );
+      const parsed = parseDoc(raw);
+      expect(parsed.ok, file).toBe(true);
+      if (!parsed.ok) continue;
+      const doc = parsed.value;
+      const roundTrip = parseDoc(JSON.parse(JSON.stringify(doc)));
       expect(roundTrip.ok, file).toBe(true);
       if (roundTrip.ok) {
-        expect(roundTrip.value).toEqual(spec);
+        expect(roundTrip.value).toEqual(doc);
       }
 
-      // sampleState + computeAll must work deterministically on every fixture
-      const s1 = sampleState(spec, now);
-      const s2 = sampleState(spec, now);
-      expect(s1).toEqual(s2);
-      const facts = computeAll(spec, s1, now);
-      expect(Array.isArray(facts)).toBe(true);
-      for (const f of facts) {
-        expect(f.text.includes("—")).toBe(false);
+      // sampleState + computeAll must work deterministically on every fixture part
+      for (const part of partsOf(doc)) {
+        const spec = part.spec;
+        const s1 = sampleState(spec, now);
+        const s2 = sampleState(spec, now);
+        expect(s1).toEqual(s2);
+        const facts = computeAll(spec, s1, now);
+        expect(Array.isArray(facts)).toBe(true);
+        for (const f of facts) {
+          expect(f.text.includes("—")).toBe(false);
+        }
       }
     }
   });
