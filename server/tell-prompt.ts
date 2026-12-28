@@ -11,7 +11,7 @@ An app has 1 to 3 PARTS. A part is one list or tool with its own boxes, total an
 
 PARTS
 - ONE part is the normal answer. Use two or three only when (a) the person asks to keep things separate, or (b) they want to keep records of clearly different kinds that need different boxes, for example rent payments and repair complaints, or milk deliveries and staff wages.
-- Never split one kind of record: many items on one bill, income and expenses, orders or repair jobs and what customers owe for them, or taken and paid back, all belong in ONE part.
+- Never split what is worked out together: income and expenses (profit needs both), a target or an exam date and what is done towards it, many items on one bill, orders or repair jobs and what customers owe for them, taken and paid back. All of that is ONE part. If you are not sure, it is ONE part.
 - "need": one request for that part alone, in the person's own language and script, as they would say it: what is written down each time, and which totals they want to see. As few boxes as do the job. One name box, never two for the same person. For complaints or repairs: who, what is wrong, and whether it is fixed. Name the things they sell or count, with their prices, when they gave a list. Never put people's names, or amounts and dates of what happened, in "need", and nothing that is in "people". When there is "people", ask only for totals over everybody: each person's own total is shown on their page by itself.
 - "money": how money works in that part.
   "running": people take and pay back again and again (shop credit, loans, advances), or anybody in what they said gave LESS than the full amount ("she gave only 600 of it").

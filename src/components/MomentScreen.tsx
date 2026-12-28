@@ -199,7 +199,9 @@ export function MomentScreen({
         missedPiece,
         publicOrigin: originOverride ?? effectiveOriginRef.current,
         settledFromDraft,
-        initialTell: initialTell ?? null,
+        // Nothing to check yet: the new app itself is the answer
+        initialTell:
+          initialTell && (initialTell.rows.length > 0 || (initialTell.unused?.length ?? 0) > 0) ? initialTell : null,
       });
       setPhase("ready");
       void applyAppleTouchIconPng(spec);

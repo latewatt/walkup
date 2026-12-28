@@ -438,7 +438,13 @@ export function completeFromAgreed(rows: TellRow[], doc: AppDoc): void {
       for (const [name, full] of agreed) {
         const own = here.filter((r) => r.values[person] === name);
         const at = own[0] ? rows.indexOf(own[0]) : rows.length;
-        if (own.some((r) => r.direction === "gave")) continue;
+        const dues = own.filter((r) => r.direction === "gave");
+        const paid = own.filter((r) => r.direction === "got");
+        // "The fee is 1,500, Meera gave 1,200": 1,200 is no smaller fee for her
+        if (dues.length === 1 && paid.length === 1 && dues[0]!.values[amount] === paid[0]!.values[amount] && Number(dues[0]!.values[amount]) < full) {
+          dues[0]!.values[amount] = full;
+        }
+        if (dues.length > 0) continue;
         rows.splice(at, 0, {
           part: id,
           mode: "add",
@@ -1025,6 +1031,11 @@ export async function tellFirst(
 ): Promise<TellResult | null> {
   const plan = await opts.plan;
   if (!plan || (!plan.records && (plan.parts?.length ?? 0) < 2)) return null;
+  // An honest "I can't do that" stays one: two lists wouldn't make it true
+  if (!simple && !plan.records) return null;
+  // Profit out of income and expenses, days to an exam, a target: apart, those sums are lost
+  const oneSum = simple && (simple.goal || simple.totals.some((t) => t.op === "formula" || t.op === "until") || simple.fields.some((f) => f.formula !== undefined));
+  if (oneSum && !plan.records && !plan.people) return null;
   const words = opts.text.trim().split(/\s+/).length;
   const base = { ...opts, names: [], hasRecords: [] };
   // One thing, briefly put: the design from their own words is the best one we have

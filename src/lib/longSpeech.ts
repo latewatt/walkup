@@ -23,6 +23,8 @@ export interface LongSpeechSessionOptions {
   retryDelayMs?: number;
 }
 
+/** The same line the recorder uses for a clip without speech */
+const SILENT_PEAK = 0.008;
 const MIN_TRAILING_PIECE_MS = 200;
 const MIN_TRAILING_PIECE_BYTES = 200;
 
@@ -98,6 +100,9 @@ export class LongSpeechSession {
     ) {
       return;
     }
+
+    // Silence isn't sent: the speech model can make up a word for it
+    if (piece.meterRan && piece.peakLevel < SILENT_PEAK) return;
 
     this._pieceCount += 1;
     const task = this.processPiece(piece);
