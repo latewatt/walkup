@@ -27,7 +27,7 @@ export interface TellRename {
   to: string;
 }
 
-/** POST /api/tell, JSON: { text, spec: AppDoc, names: string[], hasRecords: string[] (part ids that hold records) } */
+/** POST /api/tell, JSON: { appId, text, names: string[] (people already in any part), hasRecords: string[] (part ids that hold records), today } */
 export interface TellReply {
   ok: true;
   heard: string;
