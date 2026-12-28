@@ -38,7 +38,7 @@ const PlanSchema = z.object({
   partial: str,
   command: str,
   parts: z
-    .array(z.object({ id: str, name: str, need: str, edit: str, money: z.enum(["none", "paid_or_not", "running"]).catch("none"), tick: z.boolean().catch(false) }))
+    .array(z.object({ id: str, name: str, need: str, edit: str, money: z.enum(["none", "paid_or_not", "running"]).catch("none"), owes: z.enum(["they", "me"]).optional().catch(undefined), tick: z.boolean().catch(false) }))
     .nullable()
     .catch(null),
   people: z
@@ -1655,6 +1655,39 @@ function inHeardLetters(name: string, text: string): string {
   return name;
 }
 
+/** Asked again, the model often repeats a row with less in it, or an amount taken as an amount paid. */
+function saysTheSame(there: TellRow, row: TellRow, pieces: readonly string[]): boolean {
+  if (there.part !== row.part || there.item !== row.item || row.part === PEOPLE_PART) return false;
+  const told = Object.entries(row.values).filter(([, v]) => v !== undefined);
+  if (!told.every(([k, v]) => there.values[k] === v)) return false;
+  const amounts = told.map(([, v]) => v).filter((v): v is number => typeof v === "number");
+  const saidAgain = amounts.length > 0 && amounts.every((n) => pieces.filter((p) => extractNumbersFromTranscript(p).has(n)).length > 1);
+  if (there.direction !== row.direction) return !saidAgain && !pieces.some((p) => ALSO_PAID_RE.test(p) && amounts.some((n) => extractNumbersFromTranscript(p).has(n)));
+  return !saidAgain;
+}
+const ALSO_PAID_RE = /\b(?:paid|gave|given|returned|settled|cleared)\b|दिए|दिया|दे दि|चुका|लौटा|दिले|দিয়ে|দিল|શોધ|આપ્યા|ਦਿੱਤ|கொடுத்|தந்த|கட்டி|ఇచ్చ|కట్ట|ಕೊಟ್ಟ|ಕಟ್ಟಿ|തന്നു|കൊടുത്തു|ଦେଲ/iu;
+
+/** "He paid 500 advance" is no rent of 500 that is still due, unless they said that number twice. */
+function advanceIsNotDue(rows: TellRow[], doc: AppDoc, pieces: readonly string[]): void {
+  if (!isPartsApp(doc) || !doc.people) return;
+  const advance = doc.people.facts.find((f) => f.type === "money" && ADVANCE_RE.test(`${f.id} ${f.label}`))?.id;
+  if (!advance) return;
+  for (const person of rows.filter((r) => r.part === PEOPLE_PART && typeof r.values[advance] === "number")) {
+    const n = person.values[advance] as number;
+    const at = pieces.filter((p) => extractNumbersFromTranscript(p).has(n));
+    if (at.length !== 1 || !ADVANCE_RE.test(at[0]!)) continue;
+    for (const f of doc.people.facts) if (f.type === "money" && f.id !== advance && person.values[f.id] === n) delete person.values[f.id];
+    for (const { id, spec } of partsOf(doc)) {
+      const who = whoIn(doc, id);
+      if (spec.kind !== "list" || !who) continue;
+      for (const r of rows) {
+        if (r.part !== id || r.values[who] !== person.values.name) continue;
+        for (const f of spec.fields) if (f.type === "money" && r.values[f.id] === n && !ADVANCE_RE.test(`${f.id} ${f.label}`)) delete r.values[f.id];
+      }
+    }
+  }
+}
+
 const sameRow = (a: TellRow, b: TellRow) =>
   a.part === b.part && a.direction === b.direction && a.item === b.item && JSON.stringify(a.values) === JSON.stringify(b.values);
 
@@ -1745,7 +1778,7 @@ export async function readRows(
             Object.entries(o.values).every(([k, v]) => row.values[k] === v),
         );
         if (fixIdx >= 0) rows[fixIdx] = row;
-        else if (!rows.some((o) => sameRow(o, row))) rows.push(row);
+        else if (!rows.some((o) => sameRow(o, row) || saysTheSame(o, row, pieces))) rows.push(row);
       }
       for (const n of more.seen) seen.add(n);
       for (const n of more.used) read.used.add(n);
@@ -1762,6 +1795,7 @@ export async function readRows(
   }
   datesOfPeople(rows, opts.doc, pieces, opts.today);
   amountsOfPeople(rows, opts.doc, pieces, opts.today);
+  advanceIsNotDue(rows, opts.doc, pieces);
   lastMonthSaid(rows, opts.text, opts.today);
   const joined = joinSameThing(rows, opts.doc);
   // Nothing is written down there yet, so there is nothing to change
@@ -2049,10 +2083,23 @@ export async function tellFirst(
   const base = { ...opts, names: [], hasRecords: [] };
   // One thing, briefly put: the design from their own words is the best one we have
   if (simple && (plan.parts?.length ?? 0) < 2 && !plan.people?.facts.length && words <= 40) {
+    const lost = (r: TellResult | null) => (r?.newDoc ? (r.unused ?? []).filter((p) => missedNumbers(p, []).length > 0).length : Infinity);
+    const planned = () => tell({ ...base, doc: null, plan: { ...plan, command: "" } }).catch(() => null);
+    // The simple design has no place for "still owes" when that is what they are talking about
+    const need = plan.parts?.[0];
+    const otherSide = need?.money === "running" && simple.balance !== undefined && simple.balance.side !== (need.owes === "me" ? "i_owe" : "they_owe");
+    const first = need && plan.records && (otherSide || !keepsMoneyAs(simple, need.money)) ? await planned() : null;
+    if (first && first.rows.length > 0 && lost(first) === 0) return first;
     const res = await tell({ ...base, doc: simple, plan: { ...plan, command: "", parts: null, people: null, renames: [] } });
     const names = res.rows.map((r) => r.values[whoIn(simple, r.part) ?? ""]).filter((v): v is string => typeof v === "string");
     const amounts = res.rows.flatMap((r) => Object.values(r.values)).filter((v): v is number => typeof v === "number");
-    return { ...res, newDoc: withoutRecords(simple, names, amounts), nothing: false };
+    const whole = { ...res, newDoc: withoutRecords(simple, names, amounts), nothing: false };
+    if (!need || !plan.records || lost(whole) === 0) return whole;
+    // An amount they said has no box here, so the design is made again around what they told
+    const other = first ?? (await planned());
+    const costInr = res.costInr + (other?.costInr ?? 0);
+    const calls = res.calls + (other?.calls ?? 0);
+    return other && other.rows.length > 0 && lost(other) < lost(whole) ? { ...other, costInr, calls } : { ...whole, costInr, calls };
   }
   const res = await tell({ ...base, doc: null, plan });
   if (twoPartsRefused) {

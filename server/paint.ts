@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { SarvamClient } from "./sarvam.js";
 import { isNumberInTranscript, normalizeIndicDigits } from "./numbers.js";
+import { withoutTakenBack } from "./corrections.js";
 import { redactText } from "./redact.js";
 import { extractJsonObject, wasTextSaid } from "./use.js";
 import { loosePhoneticKey } from "../src/logic/names.js";
@@ -157,9 +158,10 @@ export function checkPaint(raw: unknown, text: string): PaintLine[] {
 }
 
 export async function paint(
-  text: string,
+  said: string,
   client: SarvamClient,
 ): Promise<{ lines: PaintLine[]; costInr: number }> {
+  const text = withoutTakenBack(said);
   const res = await client.chat({
     messages: [
       { role: "system", content: PROMPT },

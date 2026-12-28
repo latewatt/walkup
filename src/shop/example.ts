@@ -13,7 +13,7 @@ interface Utterance {
 const HUMAN: Utterance[] = [
   {
     url: "/demo/shop/request.mp3",
-    durationMs: 15_950,
+    durationMs: 12_701,
     parts: [
       "मेरे दो tenant हैं, Rahul और Vishal।",
       "Rent और complaint अलग रखना।",

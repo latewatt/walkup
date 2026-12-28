@@ -2,7 +2,7 @@ import type { Context } from "hono";
 import { BodyTimeoutError, BodyTooLargeError, TooManyUploadsError, type BodyReadGate } from "./body.js";
 import type { SpendingLimiter } from "./limits.js";
 import { MAX_PAINT_CHARS, paint } from "./paint.js";
-import type { SarvamClient } from "./sarvam.js";
+import { meterClient, type SarvamClient } from "./sarvam.js";
 
 const MAX_PAINT_BYTES = 16 * 1024;
 /** 2,000 characters in and 700 tokens out, at the dearest */
@@ -50,17 +50,16 @@ export function createPaintHandler(deps: PaintRouteDeps) {
 
     const reserved = await deps.limits.reserveSpend(visitorId, WORST_CASE_PAINT_INR);
     if (!reserved.ok) return limited(reserved.code);
-    let billed = reserved.reservation.reservedInr;
+    const meter = meterClient(deps.sarvamClient);
     try {
-      const res = await paint(text, deps.sarvamClient);
-      billed = res.costInr;
+      const res = await paint(text, meter.client);
       deps.logPaint(res.costInr, performance.now() - start, "OK", res.lines.length);
       return c.json({ ok: true, lines: res.lines });
     } catch {
-      deps.logPaint(billed, performance.now() - start, "MODEL_FAILED", 0);
+      deps.logPaint(meter.spentInr(), performance.now() - start, "MODEL_FAILED", 0);
       return c.json({ code: "MODEL_FAILED" }, 502);
     } finally {
-      await reserved.reservation.settle(billed);
+      await reserved.reservation.settle(meter.spentInr());
     }
   };
 }

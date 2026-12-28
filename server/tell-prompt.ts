@@ -5,7 +5,7 @@ export const PLAN_SYSTEM_PROMPT = `You read everything one person said (or one p
 
 An app has 1 to 3 PARTS. A part is one list or tool with its own boxes, total and button. An app may also keep PEOPLE: lasting facts about each person, shared by all parts.
 
-{"partial":"","command":"","parts":null | [{"id":"","name":"","need":"","money":"none|paid_or_not|running","tick":false,"edit":""}],"people":null | {"label":"","facts":[{"id":"","label":"","type":"date|money|number|text|phone|yesno"}]},"name":"","renames":[{"from":"","to":""}],"records":true}
+{"partial":"","command":"","parts":null | [{"id":"","name":"","need":"","money":"none|paid_or_not|running","owes":"they|me","tick":false,"edit":""}],"people":null | {"label":"","facts":[{"id":"","label":"","type":"date|money|number|text|phone|yesno"}]},"name":"","renames":[{"from":"","to":""}],"records":true}
 
 "partial": first look for anybody who gave only a part of an amount, with some still left to pay ("wants 900, I gave 400", "gave only 600 of it"). Copy those words. "" when there is nobody.
 
@@ -17,6 +17,7 @@ PARTS
   "running": people take and pay back again and again (shop credit, loans, advances), or anybody in what they said gave LESS than the full amount ("she gave only 600 of it").
   "paid_or_not": each amount is either fully paid or not paid (rent, a monthly fee, a bill), and nobody paid only a part. An advance or deposit given once when somebody moves in is a fact about that person, not a part payment: rent stays "paid_or_not", and "need" does not mention the advance.
   "none": no money, or money that nobody owes (expenses, sales, prices, wages the speaker pays, unless there is an advance or a part still to pay).
+- "owes": only matters when "money" is "running". "they": other people owe the speaker (customers taking goods on credit from their shop, a loan or an advance they gave). "me": the speaker owes others (their own supplier, a loan they took). A shopkeeper writing down who took credit is always "they".
 - "tick": true only for work that stays open until somebody does it: complaints, repairs, tasks. False for readings, payments and anything that is only written down.
 - "name": one or two words in the person's language, for a tab.
 
@@ -42,7 +43,7 @@ SCRIPT: every name and label (parts, people, facts, the app) is written in the s
 
 EXAMPLE
 SAID (en-IN): "I have two drivers, I want their trips and their advance money separately. Salim joined in June 2023 and his salary is fourteen thousand. Salim took two thousand advance and returned five hundred. Joseph did three trips today."
-{"partial":"Salim took two thousand advance and returned five hundred","command":"","parts":[{"id":"","name":"Trips","need":"Write down each driver's trips: driver, date, how many trips. Show total trips today.","money":"none","tick":false,"edit":""},{"id":"","name":"Advance","need":"Keep each driver's advance: what they took and what they gave back, and how much is still pending in all.","money":"running","tick":false,"edit":""}],"people":{"label":"Drivers","facts":[{"id":"joined","label":"Joined","type":"date"},{"id":"salary","label":"Monthly salary","type":"money"}]},"name":"My drivers","renames":[],"records":true}`;
+{"partial":"Salim took two thousand advance and returned five hundred","command":"","parts":[{"id":"","name":"Trips","need":"Write down each driver's trips: driver, date, how many trips. Show total trips today.","money":"none","owes":"they","tick":false,"edit":""},{"id":"","name":"Advance","need":"Keep each driver's advance: what they took and what they gave back, and how much is still pending in all.","money":"running","owes":"they","tick":false,"edit":""}],"people":{"label":"Drivers","facts":[{"id":"joined","label":"Joined","type":"date"},{"id":"salary","label":"Monthly salary","type":"money"}]},"name":"My drivers","renames":[],"records":true}`;
 
 const PAGE_PLAN = `SAID is a photo of a page from their notebook, one written line per line. They want this page as an app: every line on it must fit in a box. "records" is true, "command" is "". Decide from what the lines hold. Columns are separated by |. The heading says what the page is about. A list of who owes or paid is ONE part. Lines with "jama", "udhaar", "baki", received or balance, or with money taken and given back, are "running". A page of prices or expenses is "none". When dates are written on the page, "need" asks for a date box. A tick mark (✓) beside some lines says those are paid or done. "people" only when lasting facts (a phone, a joining date, a monthly rent) are written on the page.`;
 

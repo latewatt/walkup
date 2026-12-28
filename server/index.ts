@@ -26,6 +26,7 @@ import {
   WORST_CASE_TEXT_MAKE_INR,
   type LimitsConfig,
 } from "./limits.js";
+import { withoutTakenBack } from "./corrections.js";
 import { probeAudioDurationSeconds } from "./audio-duration.js";
 import { buildAppManifest, escapeHtmlAttr, renderAppIconSvg } from "./manifest.js";
 import { redactDoc, redactReply } from "./redact.js";
@@ -33,6 +34,7 @@ import type { TellReply } from "../src/tell-types.js";
 import {
   createSarvamClient,
   loadWalkupEnv,
+  meterClient,
   type SarvamClient,
 } from "./sarvam.js";
 import {
@@ -84,7 +86,7 @@ export const MAX_JSON_MAKE_BYTES = 64 * 1024;
 export const MAX_JSON_SAY_BYTES = 4 * 1024;
 export const MAX_TEXT_CHARS = 500;
 /** Three quick calls, or one slow look */
-const UNFINISHED_DESIGN_INR = 0.3;
+const UNFINISHED_DESIGN_INR = 0.06;
 /** Two minutes of speech, already turned into text */
 export const MAX_SPOKEN_TEXT_CHARS = MAX_TELL_CHARS;
 
@@ -706,15 +708,14 @@ export function createServerApp(options: ServerOptions = {}): Hono {
     }
 
     let actualCostInr = 0;
-    let billedInr = reserved.reservation.reservedInr; // a failed call may still be billed
+    const meter = meterClient(sarvamClient);
     try {
-      const tts = await sarvamClient.speak({
+      const tts = await meter.client.speak({
         text,
         languageCode: lang,
         speaker,
       });
       actualCostInr = tts.costInr;
-      billedInr = tts.costInr;
       if (cacheable) {
         await storage.setCachedAudio(cacheKey, tts.audio).catch(() => {});
       }
@@ -736,7 +737,7 @@ export function createServerApp(options: ServerOptions = {}): Hono {
       );
       return c.json({ code: "TTS_FAILED" }, 502);
     } finally {
-      await reserved.reservation.settle(billedInr);
+      await reserved.reservation.settle(meter.spentInr());
     }
   });
 
@@ -895,15 +896,14 @@ export function createServerApp(options: ServerOptions = {}): Hono {
     }
 
     let actualCostInr = 0;
-    let billedInr = reserved.reservation.reservedInr;
+    const meter = meterClient(sarvamClient);
     try {
       const stt = await audioToText(audioBytes, audioMime, {
-        client: sarvamClient,
+        client: meter.client,
         filename: audioFilename,
         durationSec: billableSec,
       });
       actualCostInr = stt.costInr;
-      billedInr = stt.costInr;
       const cleaned = stt.transcript.trim();
       const words = countTranscriptWords(cleaned);
       logRequest(
@@ -934,7 +934,7 @@ export function createServerApp(options: ServerOptions = {}): Hono {
       });
       return c.json({ code: "STT_FAILED" }, 502);
     } finally {
-      await reserved.reservation.settle(billedInr);
+      await reserved.reservation.settle(meter.spentInr());
     }
   });
 
@@ -1286,7 +1286,9 @@ export function createServerApp(options: ServerOptions = {}): Hono {
           controller.enqueue(encoder.encode(`${JSON.stringify(payload)}\n`));
         };
 
+        const meter = meterClient(sarvamClient);
         let totalCostInr = 0;
+        let designLeft = false;
         let outcomeCode = "ERROR";
         let speechMs = 0;
         let designMs = 0;
@@ -1303,7 +1305,7 @@ export function createServerApp(options: ServerOptions = {}): Hono {
           if (mode === "audio" && audioBytes) {
             try {
               const stt = await audioToText(audioBytes, audioMime, {
-                client: sarvamClient,
+                client: meter.client,
                 filename: audioFilename,
                 durationSec: billableAudioSec,
               });
@@ -1359,21 +1361,23 @@ export function createServerApp(options: ServerOptions = {}): Hono {
 
           // Two things in one wish, or records said along with it? Found out while the design is made.
           const planSpent = { costInr: 0, calls: 0 };
+          // They hear their own words back, but an amount they took back is never read
+          const meant = withoutTakenBack(transcript);
           const plan = effectivePrevious || transcriptWords < 3
             ? null
             : planTell(
-                { text: transcript, lang: detectedLang, doc: null, names: [], client: sarvamClient },
+                { text: meant, lang: detectedLang, doc: null, names: [], client: meter.client },
                 planSpent,
               ).catch(() => null);
 
           // A notebook page is read line by line. Its lines are no wish, so the simple design would only guess.
           const page = plan !== null && isPage(transcript);
           const design = page ? new Promise<never>(() => undefined) : textToReply(
-            transcript,
+            meant,
             detectedLang,
             effectivePrevious,
             {
-              client: sarvamClient,
+              client: meter.client,
               onDraft: (draftApp) => {
                 emit({ type: "draft", app: draftApp });
               },
@@ -1383,7 +1387,7 @@ export function createServerApp(options: ServerOptions = {}): Hono {
 
           let told: TellResult | null = null;
           const first = plan ? await plan : null;
-          const tellOpts = { text: transcript, lang: detectedLang, today: istDayKey(), client: sarvamClient };
+          const tellOpts = { text: meant, lang: detectedLang, today: istDayKey(), client: meter.client };
           if (first && (page || standsAlone(first, transcript))) {
             // Its own parts are designed one by one, so there's no need to wait for the simple design
             told = await tellFirst({ ...tellOpts, plan: first }, null).catch(() => null);
@@ -1398,7 +1402,7 @@ export function createServerApp(options: ServerOptions = {}): Hono {
           const pending = Symbol("pending");
           const early = told?.newDoc ? await Promise.race([design, new Promise<typeof pending>((r) => setTimeout(() => r(pending), 0))]) : await design;
           const chatRes = early === pending ? null : early;
-          // Still running: counted at the most it can cost
+          designLeft = chatRes === null && !page;
           totalCostInr += chatRes ? chatRes.costInr : page ? 0 : UNFINISHED_DESIGN_INR;
           designMs = chatRes?.designMs ?? 0;
           checkMs = chatRes?.checkMs ?? 0;
@@ -1541,20 +1545,8 @@ export function createServerApp(options: ServerOptions = {}): Hono {
           if (!savedApp) {
             await appSlot.release();
           }
-          // A failed call may still be billed, so keep the full reservation
-          const failed = ![
-            "app",
-            "cannot",
-            "unclear",
-            "refuse",
-            "HEARD_NOTHING",
-            "HEARD_LITTLE",
-          ].includes(outcomeCode);
-          await reserved.reservation.settle(
-            failed
-              ? Math.max(totalCostInr, reserved.reservation.reservedInr)
-              : totalCostInr,
-          );
+          // A design that is still running is counted for the most it can cost
+          await reserved.reservation.settle(meter.spentInr() + (designLeft ? UNFINISHED_DESIGN_INR : 0));
           logRequest(
             "POST",
             "/api/make",

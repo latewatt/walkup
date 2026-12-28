@@ -9,6 +9,8 @@ export const DEFAULT_MAX_RETRIES = 4;
 export const STT_INR_PER_MIN = 0.49;
 export const TTS_INR_PER_1K_CHARS = 2.0;
 export const CHAT_INPUT_INR_PER_1M = 10.0;
+/** Words the model has just read before, like our long instructions, cost 40 times less */
+export const CHAT_CACHED_INR_PER_1M = 0.25;
 export const CHAT_OUTPUT_INR_PER_1M = 25.0;
 
 export function loadWalkupEnv(): void {
@@ -38,14 +40,17 @@ export function ttsCostInr(charCount: number): number {
 export function chatCostInr(
   promptTokens: number,
   completionTokens: number,
+  cachedTokens = 0,
 ): number {
   const p = Number.isFinite(promptTokens) && promptTokens > 0 ? promptTokens : 0;
   const c =
     Number.isFinite(completionTokens) && completionTokens > 0
       ? completionTokens
       : 0;
+  const cached = Number.isFinite(cachedTokens) ? Math.min(p, Math.max(0, cachedTokens)) : 0;
   return (
-    (p / 1_000_000) * CHAT_INPUT_INR_PER_1M +
+    ((p - cached) / 1_000_000) * CHAT_INPUT_INR_PER_1M +
+    (cached / 1_000_000) * CHAT_CACHED_INR_PER_1M +
     (c / 1_000_000) * CHAT_OUTPUT_INR_PER_1M
   );
 }
@@ -63,6 +68,33 @@ export function estimateAudioDurationSeconds(
     return Math.min(30, probed);
   }
   return 30;
+}
+
+/**
+ * Counts what one request really spends, also when it fails halfway. An answer with an
+ * error is free. A call that never answered may have been charged, so it counts in full.
+ */
+export function meterClient(client: SarvamClient): { client: SarvamClient; spentInr: () => number } {
+  let spent = 0;
+  const run = async <T extends { costInr: number }>(call: () => Promise<T>, ifLost: number): Promise<T> => {
+    try {
+      const res = await call();
+      spent += res.costInr;
+      return res;
+    } catch (err) {
+      if (!(err instanceof SarvamApiError && err.status !== undefined)) spent += ifLost;
+      throw err;
+    }
+  };
+  return {
+    spentInr: () => spent,
+    client: {
+      ...client,
+      transcribe: (i) => run(() => client.transcribe(i), sttCostInr(i.durationSec ?? 30)),
+      chat: (i) => run(() => client.chat(i), chatCostInr(i.messages.reduce((n, m) => n + m.content.length, 0) / 3, 600)),
+      speak: (i) => run(() => client.speak(i), ttsCostInr(i.text.length)),
+    },
+  };
 }
 
 export function sanitizeSecret(text: string, secret?: string): string {
@@ -475,7 +507,7 @@ export function createSarvamClient(options: SarvamClientOptions = {}): SarvamCli
           ? promptDetails.cached_tokens
           : 0;
 
-      const costInr = chatCostInr(promptTokens, completionTokens);
+      const costInr = chatCostInr(promptTokens, completionTokens, cachedTokens);
       recordSpend({ endpoint: "chat", costInr, durationMs, requestId });
 
       return {

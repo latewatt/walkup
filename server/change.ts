@@ -12,7 +12,8 @@ import {
   type SpendingLimiter,
 } from "./limits.js";
 import { redactReply } from "./redact.js";
-import type { ChatInput, ChatMessage, ChatResult, SarvamClient } from "./sarvam.js";
+import { meterClient, type SarvamClient } from "./sarvam.js";
+import type { ChatInput, ChatMessage, ChatResult } from "./sarvam.js";
 import {
   isValidAppId,
   StorageFullError,
@@ -809,6 +810,7 @@ export function createChangeHandler(deps: ChangeRouteDeps) {
       );
     }
 
+    const meter = meterClient(deps.sarvamClient);
     let totalCostInr = 0;
     let callsMade = 0;
     let outcomeCode = "ERROR";
@@ -816,7 +818,7 @@ export function createChangeHandler(deps: ChangeRouteDeps) {
 
     try {
       const result = await changeAppSpec(oldSpec, text, {
-        client: deps.sarvamClient,
+        client: meter.client,
       });
       totalCostInr = result.costInr;
       callsMade = result.calls;
@@ -870,12 +872,7 @@ export function createChangeHandler(deps: ChangeRouteDeps) {
       if (!savedApp) {
         await appSlot.release();
       }
-      const ok = ["app", "cannot", "unclear", "refuse"].includes(outcomeCode);
-      await reserved.reservation.settle(
-        ok
-          ? totalCostInr
-          : Math.max(totalCostInr, reserved.reservation.reservedInr),
-      );
+      await reserved.reservation.settle(meter.spentInr());
       deps.logChange(
         totalCostInr,
         performance.now() - start,
@@ -885,3 +882,4 @@ export function createChangeHandler(deps: ChangeRouteDeps) {
     }
   };
 }
+

@@ -4,8 +4,9 @@ import type { TellReply } from "../src/tell-types.js";
 import { parseLocalDateKey } from "../src/logic/format.js";
 import { BodyTimeoutError, BodyTooLargeError, TooManyUploadsError, type BodyReadGate } from "./body.js";
 import { istDayKey, WORST_CASE_TELL_INR, type SpendingLimiter } from "./limits.js";
+import { withoutTakenBack } from "./corrections.js";
 import { redactDoc } from "./redact.js";
-import type { SarvamClient } from "./sarvam.js";
+import { meterClient, type SarvamClient } from "./sarvam.js";
 import { isBulbulLang, signAnswerTicket } from "./sign.js";
 import { isValidAppId, StorageFullError, StorageUnavailableError, type Storage } from "./storage.js";
 import { MAX_TELL_CHARS, tell } from "./tell.js";
@@ -99,12 +100,13 @@ export function createTellHandler(deps: TellRouteDeps) {
       return limited(reserved.code);
     }
 
+    const meter = meterClient(deps.sarvamClient);
     let cost = 0;
     let outcome = "ERROR";
     let saved = false;
     let meta = { calls: 0, words: text.split(/\s+/).length, parts: partsOf(doc).length, rows: 0, unused: 0, changed: false };
     try {
-      const res = await tell({ text, lang: null, doc, names: names.names, hasRecords, today, client: deps.sarvamClient });
+      const res = await tell({ text: withoutTakenBack(text), lang: null, doc, names: names.names, hasRecords, today, client: meter.client });
       cost = res.costInr;
       let design: TellReply["design"];
       if (res.newDoc) {
@@ -151,7 +153,7 @@ export function createTellHandler(deps: TellRouteDeps) {
     } finally {
       if (!saved) await slot.release();
       await reserved.reservation.settle(
-        outcome.startsWith("tell_") ? cost : Math.max(cost, reserved.reservation.reservedInr),
+        Math.max(cost, meter.spentInr()),
       );
       deps.logTell(cost, performance.now() - start, outcome, meta);
     }

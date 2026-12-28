@@ -705,7 +705,7 @@ describe("POST /api/paint route", () => {
     expect(chatCalls).toHaveLength(2);
   });
 
-  it("returns 502 when the model is down, keeps the money reserved, and logs nothing said", async () => {
+  it("returns 502 when the model is down, gives back the reserved money, and logs nothing said", async () => {
     const dir = makeTempDir();
     const storage = new FileStorage(dir);
     const secretText = "सुरेश प्राइवेटबात 7500 बाकी";
@@ -752,8 +752,9 @@ describe("POST /api/paint route", () => {
     expect(logs.join("\n")).not.toContain("प्राइवेटबात");
     expect(JSON.stringify(entries)).not.toContain("सुरेश");
 
-    // A failed call may still be billed, so the reservation stays, as on every other route
+    // Sarvam answered with an error, which costs nothing: the money is given back
     const visitorId = limits.visitorIdFromRequest(req, "10.0.3.1");
-    expect(await limits.getVisitorSpentInr(visitorId)).toBeGreaterThan(0);
+    expect(await limits.getVisitorSpentInr(visitorId)).toBe(0);
+    expect(await limits.getGlobalSpentInr()).toBe(0);
   });
 });

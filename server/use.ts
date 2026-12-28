@@ -35,7 +35,8 @@ import {
   TooManyUploadsError,
 } from "./body.js";
 import { extractNumbersFromTranscript, isNumberInTranscript } from "./numbers.js";
-import type { ChatMessage, SarvamClient } from "./sarvam.js";
+import { meterClient, type SarvamClient } from "./sarvam.js";
+import type { ChatMessage } from "./sarvam.js";
 import {
   isBulbulLang,
   MAX_SAY_CHARS,
@@ -2191,6 +2192,7 @@ export function createUseHandler(deps: UseRouteDeps) {
           controller.enqueue(encoder.encode(`${JSON.stringify(payload)}\n`));
         };
 
+        const meter = meterClient(deps.sarvamClient);
         let totalCostInr = 0;
         let outcomeCode = "ERROR";
 
@@ -2205,7 +2207,7 @@ export function createUseHandler(deps: UseRouteDeps) {
               names,
               pending,
               today,
-              client: deps.sarvamClient,
+              client: meter.client,
               signingKey: deps.signingKey,
               onHeard: (transcript, lang) => {
                 emit({ type: "heard", transcript, lang });
@@ -2242,7 +2244,7 @@ export function createUseHandler(deps: UseRouteDeps) {
               names,
               pending,
               today,
-              client: deps.sarvamClient,
+              client: meter.client,
             });
             totalCostInr = chatRes.costInr;
 
@@ -2276,12 +2278,7 @@ export function createUseHandler(deps: UseRouteDeps) {
           outcomeCode = "SERVER_ERROR";
           emit({ type: "error", code: "SERVER_ERROR" });
         } finally {
-          const ok = outcomeCode.startsWith("use_");
-          await reserved.reservation.settle(
-            ok
-              ? totalCostInr
-              : Math.max(totalCostInr, reserved.reservation.reservedInr),
-          );
+          await reserved.reservation.settle(meter.spentInr());
           deps.logUse(totalCostInr, performance.now() - start, outcomeCode, {
             audioBytes: audioBytes ? audioBytes.byteLength : 0,
             audioSec: probedAudioSec,
