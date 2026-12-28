@@ -65,7 +65,7 @@
   display: block;
   margin-top: 2px;
   padding-block: 2px 4px;
-  font-size: clamp(68px, 22vw, 104px);
+  font-size: clamp(68px, 22cqw, 104px);
   line-height: 1.06;
   font-weight: 800;
   font-stretch: 80%;
@@ -75,12 +75,12 @@
 }
 
 .sb-head-value--md {
-  font-size: clamp(46px, 14vw, 76px);
+  font-size: clamp(46px, 14cqw, 76px);
   line-height: 1.12;
 }
 
 .sb-head-value--sm {
-  font-size: clamp(36px, 10.5vw, 56px);
+  font-size: clamp(36px, 10.5cqw, 56px);
   line-height: 1.16;
 }
 
@@ -253,7 +253,7 @@
 /* Strip typography */
 .sb-row-name {
   grid-column: 1;
-  font-size: clamp(38px, 11.2vw, 50px);
+  font-size: clamp(38px, 11.2cqw, 50px);
   line-height: 1.3;
   padding: 0;
   font-weight: 800;
@@ -278,7 +278,7 @@
   justify-self: end;
   align-self: center;
   font-style: normal;
-  font-size: clamp(28px, 8vw, 36px);
+  font-size: clamp(28px, 8cqw, 36px);
   line-height: 1.1;
   font-weight: 700;
   font-stretch: 80%;
@@ -286,7 +286,7 @@
 }
 
 .sb-row-amount--long {
-  font-size: clamp(20px, 5.8vw, 28px);
+  font-size: clamp(20px, 5.8cqw, 28px);
 }
 
 .sb-row-detail {
@@ -326,7 +326,7 @@
 
 .sb-empty-name {
   margin: 0;
-  font-size: clamp(40px, 12vw, 60px);
+  font-size: clamp(40px, 12cqw, 60px);
   line-height: 1.2;
   font-weight: 800;
   font-stretch: 88%;
@@ -385,7 +385,7 @@
 }
 
 .sb-counter-giant-num {
-  font-size: clamp(88px, 30vw, 148px);
+  font-size: clamp(88px, 30cqw, 148px);
   line-height: 1;
   font-weight: 800;
   font-stretch: 80%;
@@ -508,7 +508,7 @@
 .sb-counter-item-count {
   grid-column: 2;
   grid-row: 1 / span 2;
-  font-size: clamp(40px, 12vw, 56px);
+  font-size: clamp(40px, 12cqw, 56px);
   line-height: 1;
   font-weight: 800;
   font-stretch: 80%;

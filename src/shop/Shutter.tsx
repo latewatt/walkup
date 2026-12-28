@@ -16,12 +16,12 @@ export function Shutter({ word, lang, lines, talking, up }: { word: string; lang
     if (!el) return;
     const fit = () => {
       el.style.fontSize = "";
-      const room = el.clientWidth;
-      const size = parseFloat(getComputedStyle(el).fontSize);
-      if (el.scrollWidth > room) el.style.fontSize = `${Math.floor((size * (room - 12)) / el.scrollWidth)}px`;
+      const wide = el.firstElementChild!.getBoundingClientRect().width;
+      const room = el.clientWidth - 24;
+      if (wide > room) el.style.fontSize = `${Math.floor((parseFloat(getComputedStyle(el).fontSize) * room) / wide)}px`;
     };
     fit();
-    void document.fonts?.ready.then(fit);
+    void document.fonts?.load('800 100px Anek', word).then(fit, fit);
     window.addEventListener("resize", fit);
     return () => window.removeEventListener("resize", fit);
   }, [word]);
@@ -34,13 +34,13 @@ export function Shutter({ word, lang, lines, talking, up }: { word: string; lang
 
   return (
     <section class={`sh-shutter ${up ? "sh-shutter--up" : ""}`} lang={lang}>
-      <div ref={hello} class={`sh-paint sh-hello ${talking || lines.length > 0 ? "sh-hello--away" : ""}`} aria-hidden="true">{word}</div>
+      <div ref={hello} class={`sh-paint sh-hello ${talking || lines.length > 0 ? "sh-hello--away" : ""}`} aria-hidden="true"><span>{word}</span></div>
       <ul ref={list} class={`sh-lines ${lines.length > 3 ? "sh-lines--many" : ""}`}>
         {lines.map((l, i) => {
           const amount = amountText(l);
           return (
             <li class="sh-line" key={i}>
-              <b key={l.name} class={`sh-paint sh-brush ${l.name.length > 9 ? "sh-long" : ""}`}>{l.name}</b>
+              <b key={l.name} class={`sh-paint sh-brush ${[...l.name].length > 9 ? "sh-long" : ""}`}>{l.name}</b>
               {amount && (
                 <em key={`${amount}${l.paid}`} class="sh-brush" style={{ "--d": "0.3s" }}>
                   {amount}
