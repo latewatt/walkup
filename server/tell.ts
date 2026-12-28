@@ -9,7 +9,7 @@ import {
   type AppPart,
   type AppPeople,
 } from "../src/parts.js";
-import type { AppSpec, Reply } from "../src/spec.js";
+import { parseSpec, type AppSpec, type Reply } from "../src/spec.js";
 import type { TellRename, TellReply, TellRow } from "../src/tell-types.js";
 import type { UncertainName, UseAction } from "../src/use-types.js";
 import { parseLocalDateKey } from "../src/logic/format.js";
@@ -131,10 +131,28 @@ export async function planTell(
   // Somebody paid a part of it: a paid box can't hold that, a running account can
   // An advance is kept with the person. It doesn't make this month's rent a part payment.
   const advance = ADVANCE_RE.test(plan.partial) && plan.people?.facts.some((f) => f.type === "money" && ADVANCE_RE.test(`${f.id} ${f.label}`));
-  if (plan.partial && !advance && plan.parts && inTheirWords(plan.partial, opts.text)) {
-    for (const p of plan.parts) if (p.money === "paid_or_not") p.money = "running";
+  const partly = plan.partial && !advance && inTheirWords(plan.partial, opts.text) && isPartOfMore(plan.partial, opts.text);
+  const advanceKept = plan.people?.facts.some((f) => f.type === "money" && ADVANCE_RE.test(`${f.id} ${f.label}`)) ?? false;
+  for (const p of plan.parts ?? []) {
+    if (partly && p.money === "paid_or_not") p.money = "running";
+    // Rent that only looked like a running account because of the advance
+    else if (!partly && !p.id && advanceKept && p.money === "running" && AGREED_RE.test(`${p.name} ${p.need}`)) p.money = "paid_or_not";
   }
   return plan;
+}
+
+const NOT_PAID_RE =
+  /\b(?:not|never|hasn'?t|haven'?t|didn'?t|nahi|nahin)\b[^.]{0,12}\b(?:paid|pay|given|give|gave|diya|di)\b|नहीं दि|नहीं दी|नहीं दे|नहीं चुका|दिले? ?नाही|दिलं नाही|দেয় ?নি|দেয়নি|দেননি|નથી આપ|આપ્યા નથી|આપ્યું નથી|ਨਹੀਂ ਦਿ|கொடுக்கல|கொடுக்கவில்ல|தரல|தரவில்ல|ఇవ్వలే|ಕೊಟ್ಟಿಲ್ಲ|തന്നില്ല|കൊടുത്തില്ല|ଦେଇ ?ନା/iu;
+
+/** "9,500, not paid yet" is no part payment. Part of an amount means a bigger amount was said by then. */
+export function isPartOfMore(partial: string, text: string): boolean {
+  const amounts = [...extractNumbersFromTranscript(partial)];
+  if (amounts.length !== 1) return true;
+  if (NOT_PAID_RE.test(partial)) return false;
+  const pieces = piecesOf(text);
+  const at = pieces.findIndex((p) => extractNumbersFromTranscript(p).has(amounts[0]!));
+  if (at < 0) return true;
+  return pieces.slice(0, at + 1).some((p) => [...extractNumbersFromTranscript(p)].some((n) => n > amounts[0]! && !(n >= 1900 && n <= 2100)));
 }
 
 /** What is plainly wrong with a plan, said so that the model can put it right */
@@ -146,6 +164,9 @@ function planProblems(plan: TellPlan, opts: { text: string; lang: string | null;
   const alike = facts.filter((f) => f.id.includes("_") && facts.some((o) => o !== f && o.type === f.type && o.id.includes("_") && o.id.split("_")[0] === f.id.split("_")[0]));
   if (alike.length > 1) {
     out.push(`In people.facts, ${alike.map((f) => `"${f.id}"`).join(", ")} are the same fact about different persons. Every person has the same boxes: give ONE fact for each kind, with no person's name in any "id" or "label".`);
+  }
+  if (plan.people && facts.length === 0 && before.length === 0 && extractNumbersFromTranscript(opts.text).size > 0 && (AGREED_RE.test(opts.text) || ADVANCE_RE.test(opts.text))) {
+    out.push('people.facts is empty, but they said amounts that are agreed with each person. Give one fact of type money for the monthly rent, fee or salary, one for an advance if they said one, and one of type date if they said since when or from when somebody is there.');
   }
   if ((plan.parts ?? []).filter((p) => p.money === "running").length > 1) {
     out.push("What people take and what they pay back are ONE running account: give one part for both, or nobody's balance can be worked out.");
@@ -181,14 +202,16 @@ const ADVANCE_RE = /advance|deposit|security|एडवांस|अग्रि�
 
 const ID_RE = /^[a-z][a-z0-9_]{0,23}$/;
 
-function cleanPeople(people: TellPlan["people"], before: AppPeople | undefined, text: string): AppPeople | undefined {
+export function cleanPeople(people: TellPlan["people"], before: AppPeople | undefined, text: string): AppPeople | undefined {
   if (!people) return before;
   const named = new Set((text.match(/\b[A-Z][a-z]+\b/g) ?? []).map((w) => w.toLowerCase()));
   const facts: AppPeople["facts"] = [...(before?.facts ?? [])];
   for (const f of people.facts) {
-    const id = f.id.toLowerCase().replace(/[^a-z0-9_]+/g, "_").replace(/^[^a-z]+/, "")
+    const own = f.id.toLowerCase().replace(/[^a-z0-9_]+/g, "_").replace(/^[^a-z]+/, "")
       // "rent_rahul" is everybody's rent
-      .split("_").filter((w, i) => i === 0 || !named.has(w)).join("_").slice(0, 24);
+      .split("_").filter((w, i) => i === 0 || !named.has(w)).join("_").replace(/_+$/, "").slice(0, 24);
+    // The id is often empty, or written in Hindi. The label is what counts: the box is never dropped for it.
+    const id = ID_RE.test(own) ? own : `${ADVANCE_RE.test(`${f.id} ${f.label}`) ? "advance" : f.type}_${facts.length + 1}`;
     if (!ID_RE.test(id) || id === "name" || !f.label || facts.length >= 4) continue;
     if (facts.some((o) => o.id === id || o.label === f.label)) continue;
     facts.push({ id, label: f.label.slice(0, 40), type: f.type });
@@ -201,7 +224,7 @@ const MONEY_SHAPE = {
   none: "",
   paid_or_not:
     ' (kind "list": the name as a person, the amount as money, paid as yes/no, and two totals: the sum of amounts paid and the sum of amounts not paid yet)',
-  running: ' (kind "balance": the name as a person, one amount, and the total still pending; side "they_owe" when others owe this person)',
+  running: ' (kind "balance": the name as a person, one amount, and the total still pending; side "they_owe" when others owe this person; "gave" names what became due, "got" names the money received, neither says advance unless the part is about advances)',
 } as const;
 const TICK_SHAPE = ' (kind "list": what it is, a yes/no box for whether it is done, and one total: the count of those not done yet)';
 
@@ -227,6 +250,16 @@ function withoutMonthBox(spec: AppSpec): AppSpec {
   return { ...spec, fields: spec.fields.filter((f) => f !== month) };
 }
 const MONTH_BOX_RE = /^(?:(?:rent |fee |which )?month|महीना|माह|किस महीने|महिना|மாதம்|నెల|ತಿಂಗಳು|মাস|મહિનો|ਮਹੀਨਾ|മാസം|ମାସ)$/iu;
+
+function withoutAdvanceBox(spec: AppSpec): AppSpec {
+  const extra = new Set(spec.fields.filter((f) => f.type === "money" && ADVANCE_RE.test(`${f.id} ${f.label}`)).map((f) => f.id));
+  if (extra.size === 0 || !spec.fields.some((f) => f.type === "money" && !extra.has(f.id)) || spec.fields.some((f) => f.formula !== undefined)) return spec;
+  const totals = spec.totals
+    .map((t) => ({ ...t, plus: t.plus.filter((id) => !extra.has(id)), minus: t.minus.filter((id) => !extra.has(id)) }))
+    .filter((t, i) => t.plus.length > 0 || spec.totals[i]!.plus.length === 0);
+  const slim = parseSpec({ ...spec, fields: spec.fields.filter((f) => !extra.has(f.id)), totals });
+  return slim.ok ? slim.value : spec;
+}
 
 function withoutTwins(spec: AppSpec): AppSpec {
   const rest = JSON.stringify({ ...spec, fields: spec.fields.map((f) => f.formula ?? "") });
@@ -309,10 +342,15 @@ export async function buildDoc(
       }
       // A timer isn't a thing to tick off
       if (TIMER_WORD_RE.test(`${w.name} ${w.need}`)) w.tick = false;
+      // The advance is kept with the person: the rent list doesn't hear about it
+      const rentOnly = (s: string) =>
+        w.money === "paid_or_not" && people?.facts.some((f) => ADVANCE_RE.test(`${f.id} ${f.label}`))
+          ? s.split(/\s+/).filter((t) => !ADVANCE_RE.test(t)).join(" ")
+          : s;
       const design = async () => {
         // One thing said briefly: their own words hold items and prices a summary may lose
         const wish = !doc && wanted.length === 1 && opts.text.split(/\s+/).length <= 40 && !plan.records ? opts.text : w.need;
-        const got = await textToReply(`${wish}${MONEY_SHAPE[w.money]}${w.tick && w.money === "none" ? TICK_SHAPE : ""}${people ? " (with one box for the person's name)" : ""}`, doc?.lang ?? opts.lang, null, {
+        const got = await textToReply(`${rentOnly(wish)}${MONEY_SHAPE[w.money]}${w.tick && w.money === "none" ? TICK_SHAPE : ""}${people ? " (with one box for the person's name)" : ""}`, doc?.lang ?? opts.lang, null, {
           client,
           // Tried again below when it's no good: quicker than one slow look, and it says as much
           retryReasoningEffort: "none",
@@ -370,7 +408,10 @@ export async function buildDoc(
   const lang = doc?.lang ?? parts[0]!.spec.lang;
   const used = new Set(parts.map((p) => p.id).filter(Boolean));
   let n = 1;
+  const advanceKept = people?.facts.some((f) => ADVANCE_RE.test(`${f.id} ${f.label}`)) ?? false;
   for (const p of parts) {
+    // One place for each fact: the advance is kept with the person
+    if (!p.id && advanceKept && p.spec.kind === "list") p.spec = withoutAdvanceBox(p.spec);
     if (!p.id) {
       while (used.has(`p${n}`)) n += 1;
       p.id = `p${n}`;
@@ -559,7 +600,34 @@ export function checkRows(
   const swapped: SwappedValue[] = [];
   const pieces = piecesOf(text);
   const whoBox = (part: string) => (part === PEOPLE_PART ? "name" : (whoIn(doc, part) ?? ""));
+  // "Rent 11,000, advance 5,000" is nobody's name
+  for (const r of reply.rows) {
+    const id = r && whoBox(r.part);
+    const v = id ? r.values[id] : undefined;
+    if (id && typeof v === "string" && !names.includes(v) && /\d/.test(normalizeIndicDigits(v)) && (AGREED_RE.test(v) || ADVANCE_RE.test(v))) delete r.values[id];
+  }
   const everybody = [...new Set(reply.rows.map((r) => r?.values[whoBox(r.part)]).filter((v): v is string => typeof v === "string" && v !== ""))];
+
+  // Whom each piece is about: the names in it, or else whoever was named last before it
+  const known = [...new Set([...everybody, ...names])];
+  let last: string[] = [];
+  const about = pieces.map((p) => {
+    const named = known.filter((n) => wasSaid(n, p));
+    if (named.length > 0) last = named;
+    return { who: last, named: named.length > 0, shared: EACH_RE.test(p) };
+  });
+  /** "Neha comes on 5 January. Rent 11,000.": the one person a nameless piece with this number goes on about */
+  const numberOf = (v: unknown): string | null => {
+    if (typeof v !== "number" || v === 0 || isPage(text)) return null;
+    const at = pieces.flatMap((p, i) => (extractNumbersFromTranscript(p).has(v) ? [i] : []));
+    if (at.length === 0 || at.some((i) => about[i]!.named || about[i]!.shared)) return null;
+    const who = new Set(at.flatMap((i) => about[i]!.who));
+    return who.size === 1 ? [...who][0]! : null;
+  };
+  const saidAfter = (name: string, v: number) => {
+    const at = pieces.findIndex((p) => extractNumbersFromTranscript(p).has(v));
+    return pieces.slice(at + 1).some((p) => wasSaid(name, p));
+  };
 
   // Pieces that were already applied as an app-design change are not records
   const changePieceSet = new Set<number>();
@@ -595,6 +663,26 @@ export function checkRows(
       }
       return false;
     };
+
+    // Neha's rent never lands on Rahul, or on nobody
+    const whoId = whoBox(r.part);
+    if (whoId) {
+      const mine = r.values[whoId];
+      const nameless = typeof mine !== "string" || mine.trim() === "";
+      const owners = new Set(Object.values(r.values).map(numberOf).filter((n): n is string => n !== null));
+      if (nameless && owners.size === 1) r.values[whoId] = [...owners][0]!;
+      if (!nameless) {
+        for (const [id, v] of Object.entries(r.values)) {
+          const whose = numberOf(v);
+          if (whose === null || whose === mine || wasSaid(mine, whose) || saidAfter(mine, v as number)) continue;
+          delete r.values[id];
+          // Somebody else's row may hold it already. Otherwise it is asked for once more.
+          if (!reply.rows.some((o) => o && o !== r && o.values[whoBox(o.part)] === whose && Object.values(o.values).includes(v as number))) {
+            swapped.push({ pieces: pieces.flatMap((p, i) => (extractNumbersFromTranscript(p).has(v as number) ? [i + 1] : [])), fieldId: id, badValue: `${v} of ${mine}` });
+          }
+        }
+      }
+    }
 
     // "Diya missed class on Monday" is no row for Meera
     const owner = r.values[whoBox(r.part)];
@@ -756,7 +844,8 @@ export function completeFromAgreed(rows: TellRow[], doc: AppDoc, today: string):
   if (!isPartsApp(doc) || !doc.people) return;
   const fact = agreedFact(doc.people);
   if (!fact) return;
-  const dates = doc.people.facts.filter((f) => f.type === "date").map((f) => f.id);
+  const { people } = doc;
+  const dates = people.facts.filter((f) => f.type === "date").map((f) => f.id);
   const agreed = new Map<unknown, number>();
   /** Not here yet, so nothing is due from them */
   const later = new Set<unknown>();
@@ -792,7 +881,9 @@ export function completeFromAgreed(rows: TellRow[], doc: AppDoc, today: string):
         r.values[box.paid] = false;
         r.unsure = [...new Set([...(r.unsure ?? []), box.paid])];
       }
-      if (later.has(name) && r.values[box.paid] !== true && (amount === undefined || amount === agreed.get(name))) rows.splice(i, 1);
+      // "Rent 11,000, she gave 5,000 advance": what she gave was the advance, not the rent
+      const gaveAdvance = rows.some((o) => o.part === PEOPLE_PART && o.values.name === name && people.facts.some((f) => ADVANCE_RE.test(`${f.id} ${f.label}`) && o.values[f.id] !== undefined));
+      if (later.has(name) && (r.values[box.paid] !== true || gaveAdvance) && (amount === undefined || amount === agreed.get(name))) rows.splice(i, 1);
     }
   }
   if (agreed.size === 0) return;
@@ -812,7 +903,14 @@ export function completeFromAgreed(rows: TellRow[], doc: AppDoc, today: string):
       const { person, amount, side } = spec.balance;
       if (side !== "they_owe") continue;
       for (const [name, full] of agreed) {
-        if (later.has(name)) continue;
+        if (later.has(name)) {
+          // "Neha moves in on 5 January, 11,000": nothing is due from her yet
+          for (let k = rows.length - 1; k >= 0; k -= 1) {
+            const r = rows[k]!;
+            if (r.part === id && r.mode === "add" && r.direction === "gave" && r.values[person] === name && r.values[amount] === full) rows.splice(k, 1);
+          }
+          continue;
+        }
         const own = here.filter((r) => r.values[person] === name);
         const at = own[0] ? rows.indexOf(own[0]) : rows.length;
         const dues = own.filter((r) => r.direction === "gave");
@@ -1469,6 +1567,13 @@ function datesOfPeople(rows: TellRow[], doc: AppDoc, pieces: readonly string[], 
   if (dates.length !== 1) return;
   const id = dates[0]!.id;
   const people = rows.filter((r) => r.part === PEOPLE_PART && typeof r.values.name === "string");
+  // "He paid this month" doesn't say he came this month
+  for (const r of people) {
+    const v = r.values[id];
+    if (typeof v !== "string" || v.slice(0, 7) !== today.slice(0, 7)) continue;
+    const about = pieces.filter((p) => wasSaid(r.values.name as string, p));
+    if (missedMonths(about.join(" "), []).length === 0 && !about.some((p) => SINCE_RE.test(p) || COMING_RE.test(p))) delete r.values[id];
+  }
   let last: TellRow | undefined;
   for (const piece of pieces) {
     const named = people.filter((r) => wasSaid(r.values.name as string, piece));
@@ -1498,6 +1603,35 @@ function datesOfPeople(rows: TellRow[], doc: AppDoc, pieces: readonly string[], 
     if (coming && !year && typeof v === "string" && v < today.slice(0, v.length) && Number(v.slice(5, 7)) === months[0]) {
       const ahead = [0, 1, 2].map((n) => `${Number(today.slice(0, 4)) + n}${v.slice(4)}`).find((d) => d >= today.slice(0, d.length));
       if (ahead) owner.values[id] = ahead;
+    }
+  }
+}
+
+/**
+ * "Neha comes on 5 January. Rent 11,000, advance 5,000.": both amounts stand next to the word
+ * that says what they are, so they can be read without the model when it left them out.
+ */
+export function amountsOfPeople(rows: TellRow[], doc: AppDoc, pieces: readonly string[], today: string): void {
+  if (!isPartsApp(doc) || !doc.people || isPage(pieces.join(" "))) return;
+  const { facts } = doc.people;
+  const advance = facts.find((f) => f.type === "money" && ADVANCE_RE.test(`${f.id} ${f.label}`))?.id;
+  const agreed = agreedFact(doc.people)?.id;
+  const dates = facts.filter((f) => f.type === "date").map((f) => f.id);
+  const people = rows.filter((r) => r.part === PEOPLE_PART && typeof r.values.name === "string");
+  let last: TellRow[] = [];
+  for (const piece of pieces) {
+    const named = people.filter((r) => wasSaid(r.values.name as string, piece));
+    if (named.length > 0) last = named;
+    if (last.length !== 1 || EACH_RE.test(piece)) continue;
+    const { values } = last[0]!;
+    const later = dates.some((id) => typeof values[id] === "string" && (values[id] as string) > today.slice(0, String(values[id]).length));
+    for (const clause of piece.split(/[,;]\s+|\s(?:and|और|आणि|এবং|আর|અને|ਅਤੇ|ਤੇ|மற்றும்|మరియు|ಮತ್ತು|ഒപ്പം|ଏବଂ)\s/iu)) {
+      const amounts = [...extractNumbersFromTranscript(clause)].filter((n) => n >= 100);
+      if (amounts.length !== 1) continue;
+      if (ADVANCE_RE.test(clause)) {
+        if (advance && values[advance] === undefined) values[advance] = amounts[0]!;
+        // Only for somebody still to come: "Meera gave 1,200 fees" is a payment
+      } else if (later && agreed && values[agreed] === undefined && AGREED_RE.test(clause)) values[agreed] = amounts[0]!;
     }
   }
 }
@@ -1627,6 +1761,7 @@ export async function readRows(
     }
   }
   datesOfPeople(rows, opts.doc, pieces, opts.today);
+  amountsOfPeople(rows, opts.doc, pieces, opts.today);
   lastMonthSaid(rows, opts.text, opts.today);
   const joined = joinSameThing(rows, opts.doc);
   // Nothing is written down there yet, so there is nothing to change

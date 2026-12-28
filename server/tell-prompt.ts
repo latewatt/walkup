@@ -15,7 +15,7 @@ PARTS
 - "need": one request for that part alone, in the person's own language and script, as they would say it: what is written down each time, and which totals they want to see. As few boxes as do the job. Never a box for the month: every record keeps its own date. One name box, never two for the same person. For complaints or repairs: who, what is wrong, and whether it is fixed. Name the things they sell or count, with their prices, when they gave a list. Never put people's names, or amounts and dates of what happened, in "need", and nothing that is in "people". When there is "people", ask only for totals over everybody: each person's own total is shown on their page by itself.
 - "money": how money works in that part.
   "running": people take and pay back again and again (shop credit, loans, advances), or anybody in what they said gave LESS than the full amount ("she gave only 600 of it").
-  "paid_or_not": each amount is either fully paid or not paid (rent, a monthly fee, a bill), and nobody paid only a part.
+  "paid_or_not": each amount is either fully paid or not paid (rent, a monthly fee, a bill), and nobody paid only a part. An advance or deposit given once when somebody moves in is a fact about that person, not a part payment: rent stays "paid_or_not", and "need" does not mention the advance.
   "none": no money, or money that nobody owes (expenses, sales, prices, wages the speaker pays, unless there is an advance or a part still to pay).
 - "tick": true only for work that stays open until somebody does it: complaints, repairs, tasks. False for readings, payments and anything that is only written down.
 - "name": one or two words in the person's language, for a tab.
@@ -89,6 +89,7 @@ Optional in a row, only when needed: "mode":"update", "item":"<id>", "times":2, 
 EVERY piece number must appear once or more: in "from" of a row, or in "wish" (what kind of app they want, a request to change the app or add a box/option/counter, why they want it, greetings, small talk, headings, a number they took back a moment later), or in "cannot" (a real thing they told you that no box can hold, or that an app cannot do, such as sending a message). "cannot" is rare.
 
 ROWS
+- A piece with no name in it goes on about the person named last before it ("Neha comes on 5 January. Rent 11,000.": the rent is Neha's), never about somebody else.
 - One row for each separate thing that happened. Two things that happened are two rows, even in one sentence. Words asking to change the app design (adding a box, field, counter, or option) are NEVER a row; put their piece numbers in "wish".
 - "people" rows: {"name":...} and the lasting facts said about that person. One row for each person named, when the app has people. "name" is only ever a real person's name that was said, never the speaker or their work ("I teach maths" is nobody's name).
 - An agreed monthly rent, fee or salary is a fact in "people" for EVERY person it was said about, and it is also the amount in this month's row when the part has an amount.
