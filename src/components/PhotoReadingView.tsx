@@ -1,3 +1,4 @@
+import { PHOTO_ON } from "../lib/photo";
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { JSX } from "preact";
 import { UiIcon } from "../renderer/icons";
@@ -108,6 +109,9 @@ export function NotebookPhotoAction({
   const inputRef = useRef<HTMLInputElement | null>(null);
   const copy = getPhotoCopy(lang);
   const htmlLang = normalizeLang(lang);
+  if (!PHOTO_ON) {
+    return keyboardButton ? <div class="wp-first-block"><div class="wp-first-row">{keyboardButton}</div></div> : null;
+  }
 
   return (
     <div class="wp-first-block" lang={htmlLang}>

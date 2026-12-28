@@ -23,7 +23,7 @@ import {
 } from "../lib/timerTell";
 import { hearAudio, tellApp } from "../lib/api";
 import { speechCallbacks, type LongSpeechSession } from "../lib/longSpeech";
-import { revokePhotoUrl } from "../lib/photo";
+import { PHOTO_ON, revokePhotoUrl } from "../lib/photo";
 import { usePhotoSession } from "../lib/usePhotoSession";
 import {
   shouldRejectSilentClip,
@@ -623,13 +623,13 @@ export function AppDocView({
   }, [releasePendingPhoto]);
 
   const appPhotoSlot = useMemo(
-    () => (
+    () => PHOTO_ON ? (
       <AppPhotoButton
         lang={active.doc.lang}
         disabled={photoSession.reading !== null}
         onPickFile={(file) => void handlePickAppPhoto(file)}
       />
-    ),
+    ) : undefined,
     [active.doc.lang, handlePickAppPhoto, photoSession.reading],
   );
 
@@ -731,7 +731,7 @@ export function AppDocView({
           tabSelectRef={tabSelectRef}
           externalMicSlot={partsMicSlot}
           photoSlot={appPhotoSlot}
-          onPickPhoto={(file) => void handlePickAppPhoto(file)}
+          onPickPhoto={PHOTO_ON ? (file) => void handlePickAppPhoto(file) : undefined}
           onExternalTell={(text, missed) => void runTellText(text, missed)}
           externalDataVersion={dataVersion}
           externalCommand={pendingCommand}
@@ -747,7 +747,7 @@ export function AppDocView({
           appId={active.appId}
           demoBridgeRef={demoBridgeRef}
           photoSlot={appPhotoSlot}
-          onPickPhoto={(file) => void handlePickAppPhoto(file)}
+          onPickPhoto={PHOTO_ON ? (file) => void handlePickAppPhoto(file) : undefined}
           onAppChanged={(next) =>
             notifyDocChanged({
               appId: next.appId,

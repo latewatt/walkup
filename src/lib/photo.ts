@@ -1,3 +1,6 @@
+/** Off: reading a page has not been tried on a real person's handwriting, so no photo button is shown. */
+export const PHOTO_ON: boolean = false;
+
 /**
  * Client-side preparation for notebook page photos.
  * Resizes to at most 1600 px on the long side, respects camera EXIF rotation,
