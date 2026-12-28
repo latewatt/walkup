@@ -34,7 +34,6 @@ import {
   findStatusYesNoField,
   namesMatchExact,
   recordMatchesPerson,
-  summarizePersonInPart,
 } from "../lib/people";
 import { balanceSideLabel, formatComputedTotalValue } from "../renderer/display";
 import {
@@ -193,6 +192,157 @@ function cleanDisplayText(raw: string): string {
     .replace(/[—–]/g, ", ")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+function unitFromLabel(label: string): string | null {
+  const m = /\(([^()]+)\)\s*$/.exec(label.trim());
+  if (!m) return null;
+  const unit = m[1]!.trim();
+  if (!unit || unit.length > 20) return null;
+  return unit;
+}
+
+function pickMainMoneyField(
+  spec: AppSpec,
+): AppSpec["fields"][number] | undefined {
+  if (spec.group?.sum) {
+    const gf = spec.fields.find(
+      (f) => f.id === spec.group!.sum && f.type === "money",
+    );
+    if (gf) return gf;
+  }
+  for (const t of spec.totals) {
+    if (t.op === "sum") {
+      for (const pid of t.plus) {
+        const tf = spec.fields.find((f) => f.id === pid && f.type === "money");
+        if (tf) return tf;
+      }
+    }
+  }
+  return spec.fields.find((f) => f.type === "money");
+}
+
+function pickMainNumberField(
+  spec: AppSpec,
+): AppSpec["fields"][number] | undefined {
+  if (spec.group?.sum) {
+    const gf = spec.fields.find(
+      (f) => f.id === spec.group!.sum && f.type === "number",
+    );
+    if (gf) return gf;
+  }
+  for (const t of spec.totals) {
+    if (t.op === "sum") {
+      for (const pid of t.plus) {
+        const tf = spec.fields.find((f) => f.id === pid && f.type === "number");
+        if (tf) return tf;
+      }
+    }
+  }
+  return spec.fields.find((f) => f.type === "number");
+}
+
+function hasNumericFieldValue(
+  spec: AppSpec,
+  records: readonly AppRecord[],
+  fieldId: string,
+  eff: Record<string, SettingValue>,
+): boolean {
+  for (const r of records) {
+    const vals = withComputed(spec, r.values, eff, { keepSaved: true });
+    const raw = vals[fieldId];
+    if (typeof raw === "number" && Number.isFinite(raw)) return true;
+    if (
+      typeof raw === "string" &&
+      raw.trim() !== "" &&
+      Number.isFinite(Number(raw))
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+interface NumberStripDisplay {
+  amount: string;
+  detailLabel?: string;
+  combined: string;
+}
+
+function formatNumberTotalForStrip(
+  spec: AppSpec,
+  field: AppSpec["fields"][number],
+  computed: ComputedTotal,
+): NumberStripDisplay {
+  if (isHoursField(spec, field.id)) {
+    const txt = formatLocalizedElapsed(
+      Math.round((computed.value ?? 0) * 60),
+      spec.lang,
+    );
+    return { amount: txt, combined: txt };
+  }
+  const numText = computed.formatted;
+  const unit = unitFromLabel(field.label);
+  if (unit) {
+    const withUnit = `${numText} ${unit}`;
+    return { amount: withUnit, combined: withUnit };
+  }
+  return {
+    amount: numText,
+    detailLabel: field.label,
+    combined: `${numText} ${field.label}`,
+  };
+}
+
+function collectPartExtraDetails(
+  spec: AppSpec,
+  matching: readonly AppRecord[],
+  eff: Record<string, SettingValue>,
+  now: Date,
+  excludeIds: ReadonlySet<string>,
+): string[] {
+  const details: string[] = [];
+  const sorted = [...matching].sort(
+    (a, b) => entryMoment(spec, b) - entryMoment(spec, a),
+  );
+
+  for (const f of spec.fields) {
+    if (
+      excludeIds.has(f.id) ||
+      f.type === "person" ||
+      f.type === "date" ||
+      f.type === "time" ||
+      f.type === "phone" ||
+      f.type === "photo" ||
+      f.type === "yesno" ||
+      f.type === "money"
+    ) {
+      continue;
+    }
+    if (f.type === "number") {
+      if (!hasNumericFieldValue(spec, matching, f.id, eff)) continue;
+      const computed = computeTotal(
+        spec,
+        { label: f.label, op: "sum", plus: [f.id], minus: [], period: "all" },
+        matching,
+        now,
+        { settings: eff },
+      );
+      if (computed.value !== null && computed.value !== 0) {
+        details.push(formatNumberTotalForStrip(spec, f, computed).combined);
+      }
+    } else if (f.type === "text") {
+      for (const r of sorted) {
+        const vals = withComputed(spec, r.values, eff, { keepSaved: true });
+        const raw = vals[f.id];
+        if (typeof raw === "string" && raw.trim()) {
+          details.push(raw.trim());
+        }
+      }
+    }
+  }
+
+  return details;
 }
 
 function joinDetails(facts: Array<string | null | undefined>, max = 2): string | undefined {
@@ -560,12 +710,15 @@ function buildPeopleBoard(
     let hasFutureDate = false;
     let hasDoneWork = false;
     let partMoneyPaise = 0;
+    let partNumberMain: NumberStripDisplay | null = null;
+    let totalMatchingRecords = 0;
     let primaryPartId: string | undefined;
     let primaryRecordId: string | undefined;
 
     const openNonMoneyIssues: string[] = [];
     const overdueJobTexts: string[] = [];
     const futureJobTexts: string[] = [];
+    const partExtraDetails: string[] = [];
 
     for (const part of parts) {
       const spec = part.spec;
@@ -574,6 +727,7 @@ function buildPeopleBoard(
         recordMatchesPerson(spec, r, person.name),
       );
       if (matching.length === 0) continue;
+      totalMatchingRecords += matching.length;
 
       const eff = effectiveSettings(spec, {
         settings: data[part.id]?.meta.settings ?? {},
@@ -614,15 +768,28 @@ function buildPeopleBoard(
             primaryRecordId = matching[0]?.id;
           }
         }
+        partExtraDetails.push(
+          ...collectPartExtraDetails(
+            spec,
+            matching,
+            eff,
+            now,
+            new Set([payment.moneyField.id, payment.yesNoField.id]),
+          ),
+        );
         continue;
       }
 
       if (spec.kind === "balance" && spec.balance) {
         const balances = computePersonBalances(spec, recs);
         let paise = 0;
+        let gavePaise = 0;
+        let gotPaise = 0;
         for (const b of balances) {
           if (namesMatchExact(b.name, person.name)) {
             paise += b.paise;
+            gavePaise += b.gavePaise;
+            gotPaise += b.gotPaise;
           }
         }
         if (paise > 0) {
@@ -639,14 +806,26 @@ function buildPeopleBoard(
             const label = partIOwe ? strings.iOweThem : strings.theyOweMe;
             openNonMoneyIssues.push(`${formatMoneyPaise(paise)} ${label}`);
           }
-        } else {
+        } else if (paise < 0 || gavePaise > 0) {
           hasPaid = true;
-          balanceSettled = paise === 0;
+          balanceSettled = paise === 0 && gavePaise > 0;
           if (!primaryPartId) {
             primaryPartId = part.id;
             primaryRecordId = matching[0]?.id;
           }
+        } else if (!primaryPartId) {
+          primaryPartId = part.id;
+          primaryRecordId = matching[0]?.id;
         }
+        partExtraDetails.push(
+          ...collectPartExtraDetails(
+            spec,
+            matching,
+            eff,
+            now,
+            new Set([spec.balance.person, spec.balance.amount]),
+          ),
+        );
         continue;
       }
 
@@ -717,17 +896,62 @@ function buildPeopleBoard(
         continue;
       }
 
-      // Generic part with records for this person
-      const moneyField = spec.fields.find((f) => f.type === "money");
+      // Generic part with records for this person: never add money and other numbers together
+      const excludeIds = new Set<string>();
+      const moneyField = pickMainMoneyField(spec);
       if (moneyField) {
-        for (const r of matching) {
-          const vals = withComputed(spec, r.values, eff, { keepSaved: true });
-          const amt = Number(vals[moneyField.id] ?? 0);
-          if (Number.isFinite(amt) && amt > 0) {
-            partMoneyPaise += toPaise(amt);
+        excludeIds.add(moneyField.id);
+        const computedMoney = computeTotal(
+          spec,
+          {
+            label: moneyField.label,
+            op: "sum",
+            plus: [moneyField.id],
+            minus: [],
+            period: "all",
+          },
+          matching,
+          now,
+          { settings: eff },
+        );
+        if (computedMoney.paise > 0) {
+          partMoneyPaise += computedMoney.paise;
+        }
+      }
+      const numberField = pickMainNumberField(spec);
+      if (numberField) {
+        excludeIds.add(numberField.id);
+        if (hasNumericFieldValue(spec, matching, numberField.id, eff)) {
+          const computedNum = computeTotal(
+            spec,
+            {
+              label: numberField.label,
+              op: "sum",
+              plus: [numberField.id],
+              minus: [],
+              period: "all",
+            },
+            matching,
+            now,
+            { settings: eff },
+          );
+          if (computedNum.value !== null && computedNum.value !== 0) {
+            const formattedNum = formatNumberTotalForStrip(
+              spec,
+              numberField,
+              computedNum,
+            );
+            if (!partNumberMain) {
+              partNumberMain = formattedNum;
+            } else {
+              partExtraDetails.push(formattedNum.combined);
+            }
           }
         }
       }
+      partExtraDetails.push(
+        ...collectPartExtraDetails(spec, matching, eff, now, excludeIds),
+      );
       if (!primaryPartId) {
         primaryPartId = part.id;
         primaryRecordId = matching[0]?.id;
@@ -738,7 +962,9 @@ function buildPeopleBoard(
     let futureDateFact: { dateKey: string; label: string } | null = null;
     let pastDateFact: { dateKey: string; label: string } | null = null;
     const peopleMoneyFacts: Array<{ id: string; label: string; value: number }> = [];
+    const peopleNumberFacts: Array<{ label: string; value: number }> = [];
     const peopleTextFacts: string[] = [];
+    const peopleYesNoFacts: string[] = [];
 
     for (const fact of peopleFacts) {
       const val = person.facts[fact.id];
@@ -759,13 +985,47 @@ function buildPeopleBoard(
         if (Number.isFinite(num) && num > 0) {
           peopleMoneyFacts.push({ id: fact.id, label: fact.label, value: num });
         }
+      } else if (fact.type === "number") {
+        const num = Number(val);
+        if (Number.isFinite(num) && num !== 0) {
+          peopleNumberFacts.push({ label: fact.label, value: num });
+        }
       } else if (fact.type === "text" && typeof val === "string" && val.trim()) {
         peopleTextFacts.push(val.trim());
+      } else if (fact.type === "yesno" && typeof val === "boolean") {
+        peopleYesNoFacts.push(`${fact.label}: ${val ? strings.yes : strings.no}`);
       }
     }
 
     const firstMoneyFact = peopleMoneyFacts[0];
-    const extraMoneyFacts = peopleMoneyFacts.slice(1);
+    const pastDateStr = pastDateFact
+      ? w.fromDate(formatDateCompact(pastDateFact.dateKey, now, doc.lang))
+      : undefined;
+
+    const buildPeopleDetails = (
+      mainMoneyPaise: number,
+      usedMoneyFactId: string | null,
+    ): string[] => {
+      const out: string[] = [];
+      for (const mf of peopleMoneyFacts) {
+        if (mf.id === usedMoneyFactId) continue;
+        if (
+          mf === firstMoneyFact &&
+          mainMoneyPaise > 0 &&
+          toPaise(mf.value) === mainMoneyPaise
+        ) {
+          continue;
+        }
+        out.push(`${formatMoney(mf.value)} ${mf.label}`);
+      }
+      for (const nf of peopleNumberFacts) {
+        const numText = formatIndianNumber(nf.value, { maxDecimals: 3 });
+        const unit = unitFromLabel(nf.label);
+        out.push(unit ? `${numText} ${unit}` : `${numText} ${nf.label}`);
+      }
+      out.push(...peopleTextFacts, ...peopleYesNoFacts);
+      return out;
+    };
 
     let tone: StripTone;
     let icon: StripIcon;
@@ -776,18 +1036,26 @@ function buildPeopleBoard(
     if (owesMoney || hasOverdueWork) {
       tone = "due";
       icon = owesMoney ? "clock" : "wrench";
+      let mainMoneyPaise = 0;
+      let usedMoneyFactId: string | null = null;
       if (duePaise > 0) {
         amount = formatMoneyPaise(duePaise);
+        mainMoneyPaise = duePaise;
       } else if (firstMoneyFact) {
         amount = formatMoney(firstMoneyFact.value);
+        mainMoneyPaise = toPaise(firstMoneyFact.value);
+        usedMoneyFactId = firstMoneyFact.id;
       }
+      const peopleDetails = buildPeopleDetails(mainMoneyPaise, usedMoneyFactId);
       if (owesMoney) {
         detail = joinDetails([
           isIOwe ? strings.iOweThem : w.stillOwes,
           openNonMoneyIssues[0],
+          ...partExtraDetails,
+          ...peopleDetails,
         ]);
       } else {
-        detail = joinDetails(overdueJobTexts);
+        detail = joinDetails([...overdueJobTexts, ...peopleDetails]);
       }
       sortRank = 0;
     } else if (hasPaid) {
@@ -795,83 +1063,139 @@ function buildPeopleBoard(
       // never turning them red.
       tone = "done";
       icon = "check";
+      let mainMoneyPaise = 0;
+      let usedMoneyFactId: string | null = null;
       if (paidTotalPaise > 0) {
         amount = formatMoneyPaise(paidTotalPaise);
+        mainMoneyPaise = paidTotalPaise;
       } else if (balanceSettled) {
         amount = formatMoneyPaise(0);
       } else if (firstMoneyFact) {
         amount = formatMoney(firstMoneyFact.value);
+        mainMoneyPaise = toPaise(firstMoneyFact.value);
+        usedMoneyFactId = firstMoneyFact.id;
       }
+      const peopleDetails = buildPeopleDetails(mainMoneyPaise, usedMoneyFactId);
       const statusWord = balanceSettled && paidTotalPaise === 0 ? strings.settled : w.paid;
-      detail = joinDetails([statusWord, openNonMoneyIssues[0]]);
+      detail = joinDetails([
+        statusWord,
+        openNonMoneyIssues[0],
+        ...partExtraDetails,
+        ...peopleDetails,
+      ]);
       sortRank = openNonMoneyIssues.length > 0 ? 1 : 3;
     } else if (hasFutureDate) {
       tone = "soon";
       icon = "calendar";
+      let mainMoneyPaise = 0;
+      let usedMoneyFactId: string | null = null;
       if (partMoneyPaise > 0) {
         amount = formatMoneyPaise(partMoneyPaise);
+        mainMoneyPaise = partMoneyPaise;
       } else if (firstMoneyFact) {
         amount = formatMoney(firstMoneyFact.value);
+        mainMoneyPaise = toPaise(firstMoneyFact.value);
+        usedMoneyFactId = firstMoneyFact.id;
       }
       const dateStr = futureDateFact
         ? w.fromDate(formatDateCompact(futureDateFact.dateKey, now, doc.lang))
         : futureJobTexts[0];
-      const extraMoney = extraMoneyFacts[0]
-        ? `${formatMoney(extraMoneyFacts[0].value)} ${extraMoneyFacts[0].label}`
-        : undefined;
-      detail = joinDetails([dateStr, extraMoney ?? openNonMoneyIssues[0] ?? peopleTextFacts[0]]);
+      const peopleDetails = buildPeopleDetails(mainMoneyPaise, usedMoneyFactId);
+      detail = joinDetails([
+        dateStr,
+        ...peopleDetails,
+        ...openNonMoneyIssues,
+        ...partExtraDetails,
+      ]);
       sortRank = 2;
     } else if (openNonMoneyIssues.length > 0) {
       tone = "due";
       icon = "wrench";
+      let mainMoneyPaise = 0;
+      let usedMoneyFactId: string | null = null;
+      let usedMainNumber = false;
       if (partMoneyPaise > 0) {
         amount = formatMoneyPaise(partMoneyPaise);
+        mainMoneyPaise = partMoneyPaise;
+      } else if (partNumberMain) {
+        amount = partNumberMain.amount;
+        usedMainNumber = true;
       } else if (firstMoneyFact) {
         amount = formatMoney(firstMoneyFact.value);
+        mainMoneyPaise = toPaise(firstMoneyFact.value);
+        usedMoneyFactId = firstMoneyFact.id;
       }
-      detail = joinDetails(openNonMoneyIssues);
+      const peopleDetails = buildPeopleDetails(mainMoneyPaise, usedMoneyFactId);
+      detail = joinDetails([
+        ...openNonMoneyIssues,
+        usedMainNumber ? partNumberMain?.detailLabel : partNumberMain?.combined,
+        ...partExtraDetails,
+        ...peopleDetails,
+      ]);
       sortRank = 0;
     } else if (hasDoneWork) {
       tone = "done";
       icon = "check";
+      let mainMoneyPaise = 0;
+      let usedMoneyFactId: string | null = null;
       if (partMoneyPaise > 0) {
         amount = formatMoneyPaise(partMoneyPaise);
+        mainMoneyPaise = partMoneyPaise;
       } else if (firstMoneyFact) {
         amount = formatMoney(firstMoneyFact.value);
+        mainMoneyPaise = toPaise(firstMoneyFact.value);
+        usedMoneyFactId = firstMoneyFact.id;
       }
-      detail = strings.done;
+      const peopleDetails = buildPeopleDetails(mainMoneyPaise, usedMoneyFactId);
+      detail = joinDetails([strings.done, ...partExtraDetails, ...peopleDetails]);
       sortRank = 3;
     } else {
       tone = "plain";
       icon = "person";
       if (partMoneyPaise > 0) {
         amount = formatMoneyPaise(partMoneyPaise);
+        const peopleDetails = buildPeopleDetails(partMoneyPaise, null);
+        detail = joinDetails([
+          partNumberMain?.combined,
+          ...partExtraDetails,
+          ...peopleDetails,
+          pastDateStr,
+        ]);
+      } else if (partNumberMain) {
+        amount = partNumberMain.amount;
+        const peopleDetails = buildPeopleDetails(0, null);
+        detail = joinDetails([
+          partNumberMain.detailLabel,
+          ...partExtraDetails,
+          ...peopleDetails,
+          pastDateStr,
+        ]);
       } else if (firstMoneyFact) {
         amount = formatMoney(firstMoneyFact.value);
+        const peopleDetails = buildPeopleDetails(
+          toPaise(firstMoneyFact.value),
+          firstMoneyFact.id,
+        );
+        detail = joinDetails([
+          ...partExtraDetails,
+          ...peopleDetails,
+          pastDateStr,
+        ]);
+        if (!detail) {
+          detail = cleanDisplayText(firstMoneyFact.label) || undefined;
+        }
+      } else {
+        const peopleDetails = buildPeopleDetails(0, null);
+        detail = joinDetails([
+          ...partExtraDetails,
+          ...peopleDetails,
+          pastDateStr,
+        ]);
+        if (!detail && totalMatchingRecords > 1) {
+          detail = `${formatIndianNumber(totalMatchingRecords, { maxDecimals: 0 })} ${strings.entries}`;
+        }
       }
-      const fallbackSummary =
-        person.summaries[0]?.text ??
-        (pastDateFact
-          ? w.fromDate(formatDateCompact(pastDateFact.dateKey, now, doc.lang))
-          : undefined);
-      const extraMoney = extraMoneyFacts[0]
-        ? `${formatMoney(extraMoneyFacts[0].value)} ${extraMoneyFacts[0].label}`
-        : undefined;
-      detail = joinDetails([fallbackSummary, extraMoney ?? peopleTextFacts[0]]);
       sortRank = 4;
-    }
-
-    // Also consult summarizePersonInPart if detail is completely empty for a person with part entries
-    if (!detail && person.summaries.length === 0 && parts[0]) {
-      const partSum = summarizePersonInPart(
-        parts[0],
-        data[parts[0].id]?.records ?? [],
-        person.name,
-        data[parts[0].id]?.meta,
-      );
-      if (partSum) {
-        detail = cleanDisplayText(partSum.text);
-      }
     }
 
     return {
@@ -925,24 +1249,66 @@ function buildBalancePart(
     return { hero: null, strips: [] };
   }
 
-  const strips: ShopStrip[] = balances.map((b, i) => {
+  const excludeIds = new Set<string>([spec.balance.person, spec.balance.amount]);
+
+  const ranked = balances.map((b, i) => {
+    const hasMoney = b.gavePaise > 0 || b.gotPaise > 0;
     const isDue = b.paise > 0;
+    const isSettled = b.paise === 0 && b.gavePaise > 0;
+    const extraDetails = collectPartExtraDetails(
+      spec,
+      b.records,
+      eff,
+      now,
+      excludeIds,
+    );
+
+    if (!hasMoney) {
+      const detail = joinDetails(extraDetails);
+      return {
+        strip: {
+          id: `bal:${part.id}:${b.key}:${i}`,
+          name: b.name,
+          ...(detail ? { detail } : {}),
+          tone: "plain" as StripTone,
+          icon: "person" as StripIcon,
+          personName: b.name,
+          partId: part.id,
+          recordId: b.records[0]?.id,
+        } satisfies ShopStrip,
+        sortRank: 2,
+        index: i,
+      };
+    }
+
     const tone: StripTone = isDue ? "due" : "done";
     const icon: StripIcon = isDue ? "clock" : "check";
     const amount = formatMoneyPaise(b.paise, { abs: true });
-    const detail = balanceSideLabel(side, b.paise, strings);
+    const sideText = isSettled
+      ? strings.settled
+      : balanceSideLabel(side, b.paise, strings);
+    const detail = joinDetails([sideText, ...extraDetails]);
     return {
-      id: `bal:${part.id}:${b.key}:${i}`,
-      name: b.name,
-      amount,
-      detail,
-      tone,
-      icon,
-      personName: b.name,
-      partId: part.id,
-      recordId: b.records[0]?.id,
+      strip: {
+        id: `bal:${part.id}:${b.key}:${i}`,
+        name: b.name,
+        amount,
+        ...(detail ? { detail } : {}),
+        tone,
+        icon,
+        personName: b.name,
+        partId: part.id,
+        recordId: b.records[0]?.id,
+      } satisfies ShopStrip,
+      sortRank: isDue ? 0 : 1,
+      index: i,
     };
   });
+
+  ranked.sort((a, b) =>
+    a.sortRank !== b.sortRank ? a.sortRank - b.sortRank : a.index - b.index,
+  );
+  const strips: ShopStrip[] = ranked.map((r) => r.strip);
 
   const pending = computePartPendingInfo(part, recs, eff, now);
   const hero = heroFromPendingParts(
@@ -1442,9 +1808,17 @@ function buildPlainListPart(
         moneyFields[0] ??
         numberFields[0];
     }
-    const amount = amountField
+    const rawAmount = amountField
       ? formatFieldCompact(spec, amountField, live[amountField.id], now) ?? undefined
       : undefined;
+    const amountUnit =
+      amountField &&
+      amountField.type === "number" &&
+      !isHoursField(spec, amountField.id)
+        ? unitFromLabel(amountField.label)
+        : null;
+    const amount =
+      rawAmount && amountUnit ? `${rawAmount} ${amountUnit}` : rawAmount;
 
     // Pick primary name: first non-empty text/person field, else date field, else entry date
     let usedNameFieldId: string | undefined;
