@@ -119,7 +119,82 @@ function keepPaidApartFromReturned(app: Obj): void {
   }
 }
 
+const OWES_ME_RE =
+  /\b(?:customer|client|tenant|student|pupil|child|kid|member)s?\b|ग्राहक|किराएदार|किरायेदार|भाडेकर|बच्च|छात्र|विद्यार्थी|ಗ್ರಾಹಕ|ಬಾಡಿಗೆದಾರ|ಮಕ್ಕಳ|ವಿದ್ಯಾರ್ಥಿ|வாடிக்கையாளர்|வாடகைதாரர்|மாணவ|కస్టమర్|ఖాతాదారు|అద్దెదారు|విద్యార్థి|গ্রাহক|খদ্দের|ভাড়াটে|ছাত্র|ગ્રાહક|ભાડૂત|વિદ્યાર્થી|ഉപഭോക്താ|വാടകക്കാര|വിദ്യാർത്ഥി|ਗਾਹਕ|ਕਿਰਾਏਦਾਰ|ਵਿਦਿਆਰਥੀ|ଗ୍ରାହକ|ଭଡ଼ାଟିଆ|ଛାତ୍ର/iu;
 const MONEY_BACK_ID_RE = /(?:^|_)(?:got|received|repaid|returned|paid|payment|took_back)(?:_|$)/;
+
+// Words for settling money owed. On the button that RAISES the debt they turn every balance upside down.
+export const LABEL_SETTLES_RE =
+  /(?:\bpay(?:ment)?s?\b(?!\s+for)|\bpaid\b(?!\s+for)|\bdeposit|\brepa(?:y|id)|\breceived?\b|जमा|भुगतान|चुका|वसूल|भरणा|भरले|জমা|পরিশোধ|শোধ|செலுத்த|கட்டிய|வசூல்|చెల్లిం|జమ|వసూల|ಪಾವತಿ|ಜಮಾ|ವಸೂಲ|അടച്ചു|അടവ്|ജമ|જમા|ચૂકવ|વસૂલ|ਜਮ੍ਹਾ|ਜਮ੍ਹਾਂ|ਭੁਗਤਾਨ|ਵਸੂਲ|ଜମା|ପରିଶୋଧ|ଅସୁଲ)/iu;
+// "Fee given" is the customer paying, not a new debt
+export const LABEL_FEE_GIVEN_RE =
+  /(?=.*(?:\b(?:fees?|rent|instal?lments?|emi)\b|फीस|फ़ीस|किराय|किस्त|फी|ফি|ভাড়া|கட்டண|வாடகை|ఫీజు|అద్దె|ಶುಲ್ಕ|ಬಾಡಿಗೆ|ഫീസ്|വാടക|ફી|ભાડ|ਫੀਸ|ਕਿਰਾਇ|ଫି|ଭଡା))(?=.*(?:\bg[ai]ven?\b|दी|दिया|दिली|दिले|দিয়ে|দিল|கொடு|ఇచ్చ|ಕೊಟ್ಟ|കൊടു|આપ|ਦਿੱਤ|ଦେ))/iu;
+const DUE: Record<string, [string, string]> = {
+  "en-IN": ["Due", "Total due"], "hi-IN": ["बाकी", "कुल बाकी"], "mr-IN": ["बाकी", "एकूण बाकी"],
+  "bn-IN": ["বাকি", "মোট বাকি"], "gu-IN": ["બાકી", "કુલ બાકી"], "pa-IN": ["ਬਾਕੀ", "ਕੁੱਲ ਬਾਕੀ"],
+  "ta-IN": ["பாக்கி", "மொத்த பாக்கி"], "te-IN": ["బాకీ", "మొత్తం బాకీ"], "kn-IN": ["ಬಾಕಿ", "ಒಟ್ಟು ಬಾಕಿ"],
+  "ml-IN": ["ബാക്കി", "ആകെ ബാക്കി"], "od-IN": ["ବାକି", "ମୋଟ ବାକି"],
+};
+
+/**
+ * What a button does follows from its name. "Fee paid" can only bring a debt down,
+ * so when it sits on the button that raises it, the names are put the right way round.
+ */
+function nameBalanceForWhatItDoes(app: Obj): void {
+  const due = DUE[String(app.lang)];
+  if (app.kind !== "balance" || !isObj(app.balance) || !due) return;
+  const b = app.balance;
+  const settles = (x: unknown) =>
+    typeof x === "string" && !LABEL_OWED_RE.test(x) && (LABEL_SETTLES_RE.test(x) || LABEL_FEE_GIVEN_RE.test(x));
+  if (settles(b.gave)) {
+    const payment = b.gave;
+    b.gave = typeof b.got === "string" && LABEL_OWED_RE.test(b.got) ? b.got : due[0];
+    if (!settles(b.got)) b.got = payment;
+  }
+  // The total of a book like this is what is still owed, never what came in
+  const totals = objects(app.totals).filter((t) => t.op === "balance");
+  const misnamed = totals.filter((t) => settles(t.label));
+  if (misnamed.length > 0 && misnamed.length < totals.length) {
+    app.totals = objects(app.totals).filter((t) => !misnamed.includes(t));
+  } else if (misnamed.length > 0) misnamed[0]!.label = due[1];
+}
+
+/**
+ * A list that subtracts each payment from one unknown fee charges the whole fee
+ * again on every part payment. Fees paid bit by bit are a running account per person.
+ * The same goes for an account whose totals were written as plain sums.
+ */
+function feesAreARunningAccount(app: Obj): void {
+  const fields = objects(app.fields);
+  const total = { id: "total_due", label: (DUE[String(app.lang)] ?? DUE["en-IN"]!)[1], op: "balance", period: "all" };
+  if (app.kind === "balance") {
+    const totals = objects(app.totals);
+    const kept = totals.filter((t) => t.op !== "sum");
+    // A plain sum alone may be a shared bill, so that one goes back to the model
+    const lessPaid = totals.some((t) => t.op === "sum" && Array.isArray(t.minus) && t.minus.length > 0);
+    if (kept.length < totals.length && lessPaid) app.totals = kept.length > 0 ? kept : [total];
+    return;
+  }
+  if (app.kind !== "list") return;
+  const person = fields.find((f) => f.type === "person");
+  const unset = new Map(
+    objects(app.settings)
+      .filter((x) => x.value == null && x.type === "money" && /(?:^|_)(?:fees?|rent|total|instal?lment|emi)(?:_|$)/.test(String(x.id)))
+      .map((x) => [x.id, x]),
+  );
+  for (const left of fields) {
+    const [, whole, typed] = /^\s*(\w+)\s*-\s*(\w+)\s*$/.exec(String(left.formula ?? "")) ?? [];
+    const paid = fields.find((f) => f.id === typed && f.type === "money" && !f.formula);
+    if (!person || !paid || !unset.has(whole) || !MONEY_BACK_ID_RE.test(String(paid.id))) continue;
+    app.kind = "balance";
+    app.balance = { person: person.id, amount: paid.id, gave: DUE[String(app.lang)]?.[0] ?? "Due", got: paid.label, side: "they_owe" };
+    app.fields = fields.filter((f) => !f.formula && f.type !== "yesno");
+    app.settings = objects(app.settings).filter((x) => x.id !== whole);
+    app.totals = [total];
+    for (const k of ["group", "goal"]) delete app[k];
+    return;
+  }
+}
 
 /**
  * In a give-and-take book, money coming back has its own button. A "paid" tick or
@@ -127,24 +202,41 @@ const MONEY_BACK_ID_RE = /(?:^|_)(?:got|received|repaid|returned|paid|payment|to
  */
 function oneAmountPerBalanceEntry(app: Obj): void {
   if (app.kind !== "balance" || !isObj(app.balance) || !Array.isArray(app.fields)) return;
-  const { person, amount } = app.balance;
-  const fields = objects(app.fields);
+  const { person } = app.balance;
+  let { amount } = app.balance;
+  let fields = objects(app.fields);
+  // "Fee minus paid" is what the book works out by itself. What gets entered is the sum paid.
+  const worked = fields.find((f) => f.id === amount && f.formula);
+  const [, whole, typed] = /^\s*(\w+)\s*-\s*(\w+)\s*$/.exec(String(worked?.formula ?? "")) ?? [];
+  if (worked && fields.some((f) => f.id === typed && f.type === "money" && !f.formula)) {
+    amount = app.balance.amount = typed;
+    fields = app.fields = fields.filter((f) => f !== worked);
+    app.settings = objects(app.settings).filter((x) => x.id !== whole);
+  }
   const main = fields.find((f) => f.id === amount && f.type === "money");
   if (!main) return;
+  // Customers, tenants and pupils owe the person keeping the book, never the reverse
+  const who = objects(fields).find((f) => f.id === person);
+  if (app.balance.side === "i_owe" && OWES_ME_RE.test(`${String(who?.id).replace(/_/g, " ")} ${String(who?.label)}`)) {
+    app.balance.side = "they_owe";
+  }
+  // One box serves both buttons, so it can't be named after the payment alone
+  if (MONEY_BACK_ID_RE.test(String(main.id))) main.label = AMOUNT[String(app.lang)] ?? "Amount";
   const inUse = JSON.stringify([app.totals, app.group, app.goal, fields.map((f) => f.formula)]);
   const idle = fields.filter(
     (f) =>
       f.id !== amount &&
       f.id !== person &&
-      !f.formula &&
       !new RegExp(`\\b${String(f.id)}\\b`).test(inUse) &&
-      ((f.type === "yesno" && PAID_ID_RE.test(String(f.id))) ||
-        (f.type === "money" && MONEY_BACK_ID_RE.test(String(f.id)))),
+      // A worked-out box has no place on this kind of screen
+      (f.formula ||
+        (f.type === "yesno" && PAID_ID_RE.test(String(f.id))) ||
+        f.type === "money"),
   );
   if (idle.length === 0) return;
   app.fields = fields.filter((f) => !idle.includes(f));
   // With one box left for both directions, "Given" would be the wrong name for it
-  if (idle.some((f) => f.type === "money")) main.label = AMOUNT[String(app.lang)] ?? "Amount";
+  if (idle.some((f) => f.type === "money" && !f.formula)) main.label = AMOUNT[String(app.lang)] ?? "Amount";
 }
 
 /** A sum asked for as a box and again as a setting is one value: keep the box. */
@@ -156,12 +248,53 @@ function boxAskedForTwice(app: Obj): void {
     formulas.some((f) => new RegExp(`\\b${String(id)}\\b`).test(String(f.formula)));
   const idle = fields.filter((f) => !f.formula && ["number", "money"].includes(String(f.type)) && !uses(f.id));
   const unset = objects(app.settings).filter((s) => s.value == null && s.type !== "names" && uses(s.id));
+  // Every number was stated and used: a box that feeds nothing only confuses
+  const stated = objects(app.settings).filter((x) => typeof x.value === "number" && uses(x.id));
+  if (idle.length > 0 && unset.length === 0 && stated.length >= 2 && fields.length === idle.length + formulas.length) {
+    app.fields = formulas;
+    return;
+  }
   if (idle.length !== 1 || unset.length !== 1) return;
   if ((idle[0]!.type === "money") !== (unset[0]!.type === "money")) return;
   for (const f of formulas) {
     f.formula = String(f.formula).replace(new RegExp(`\\b${String(unset[0]!.id)}\\b`, "g"), String(idle[0]!.id));
   }
   app.settings = objects(app.settings).filter((s) => s !== unset[0]);
+}
+
+const EACH_RE =
+  /\b(?:each|apiece|per[ -](?:person|head|flat|family))\b|हर|प्रति|प्रत्येक|प्रत्येकी|ಪ್ರತಿ|ಒಬ್ಬ|தலா|ஒவ்வொரு|ఒక్కొక్క|ఒక్కో|ప్రతి|প্রতি|প্রত্যেক|জনপ্রতি|દરેક|પ્રતિ|ഓരോ|ഒരാൾ|ਹਰ|ਪ੍ਰਤੀ|ପ୍ରତି|ପ୍ରତ୍ୟେକ/iu;
+
+/**
+ * "The others' share" already divided by the others, then divided by them again,
+ * shows half of what each person owes. One of the two divisions goes.
+ */
+function splitOnlyOnce(app: Obj): void {
+  const tidy = (x: string) => x.replace(/\s+/g, "").replace(/^\((.*)\)$/, "$1");
+  const parts = (f: unknown) => /^(.*\S)\s*\/\s*(\([^()]*\)|\w+)\s*$/.exec(String(f ?? ""));
+  const boxes = objects(app.fields);
+  for (const second of [...boxes, ...objects(app.totals)]) {
+    const outer = parts(second.formula);
+    if (!outer || /^10+$/.test(tidy(outer[2]!))) continue;
+    const first = boxes.find((f) => f.id === tidy(outer[1]!) && f !== second);
+    const inner = parts(first?.formula);
+    if (!first || !inner || tidy(inner[2]!) !== tidy(outer[2]!)) continue;
+    // Named "each"? Then the first is the answer and the second only repeats it.
+    if (EACH_RE.test(String(first.label))) second.formula = String(first.id);
+    else first.formula = inner[1]!;
+  }
+  // What one pays plus ONE other's share is not the total paid: count every share
+  for (const sum of boxes) {
+    const add = /^\s*(\w+)\s*\+\s*(\w+)\s*$/.exec(String(sum.formula ?? ""));
+    if (!add) continue;
+    for (const [part, id] of [[add[1]!, add[2]!], [add[2]!, add[1]!]] as const) {
+      const share = parts(boxes.find((f) => f.id === id)?.formula);
+      if (share && new RegExp(`^\\w+-${part}$`).test(tidy(share[1]!))) {
+        sum.formula = `${part} + ${id} * ${share[2]}`;
+        break;
+      }
+    }
+  }
 }
 
 export function repairShape(app: Obj, isPerPersonLabel: (label: string) => boolean): void {
@@ -280,6 +413,7 @@ export function repairShape(app: Obj, isPerPersonLabel: (label: string) => boole
 
   keepPaidApartFromReturned(app);
   boxAskedForTwice(app);
+  splitOnlyOnce(app);
 
   // Days since the last visit is not a run of days in a row
   if (app.kind === "list" || app.kind === "counter") {
@@ -582,6 +716,8 @@ export function repairShape(app: Obj, isPerPersonLabel: (label: string) => boole
     if ((t.op === "since" || t.op === "until") && typeOf(t.field) === "time") delete t.field;
   }
 
+  feesAreARunningAccount(app);
+
   // Two money boxes, one per direction, become one amount with two buttons.
   const b = app.balance;
   if (app.kind === "balance" && isObj(b) && Array.isArray(app.fields)) {
@@ -599,6 +735,7 @@ export function repairShape(app: Obj, isPerPersonLabel: (label: string) => boole
   }
 
   oneAmountPerBalanceEntry(app);
+  nameBalanceForWhatItDoes(app);
 
   // A total built on earlier sums is the sum of what they add up
   const sums = new Map<unknown, Obj>();

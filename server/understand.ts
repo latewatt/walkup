@@ -1,4 +1,4 @@
-import { LABEL_MONEY_RE, fitSentences, repairShape, saysToday } from "./repairs.js";
+import { LABEL_MONEY_RE, fitSentences, repairShape, saysToday, LABEL_SETTLES_RE, LABEL_FEE_GIVEN_RE } from "./repairs.js";
 import {
   computeAll,
   effectiveSettings,
@@ -462,7 +462,7 @@ export function normalizeReplyInput(raw: unknown): unknown {
     const asked = blanks();
     repairShape(appObj, (label) => LABEL_SHARE_RE.test(label));
     // The question was about a blank that is gone
-    if (asked > 0 && blanks() === 0 && appObj.kind !== "balance") reply.question = null;
+    if (asked > 0 && blanks() === 0) reply.question = null;
     const kind = typeof appObj.kind === "string" ? appObj.kind : "";
 
     cleanUserTextField(appObj, "name");
@@ -1845,9 +1845,6 @@ const NEEDS_OUTSIDE_RE =
 
 const LABEL_TOTAL_RE = /(?:\btotal\b|कुल|एकूण|মোট|மொத்த|మొత్తం|ಒಟ್ಟು|ആകെ|કુલ|ਕੁੱਲ|ମୋଟ)/iu;
 
-// Words for settling money owed. On the button that RAISES the debt they turn every balance upside down.
-const LABEL_SETTLES_RE =
-  /(?:\bpay(?:ment)?s?\b(?!\s+for)|\bpaid\b(?!\s+for)|\bdeposit|\brepa(?:y|id)|\breceived?\b|जमा|भुगतान|चुका|वसूल|भरणा|भरले|জমা|পরিশোধ|শোধ|செலுத்த|கட்டிய|வசூல்|చెల్లిం|జమ|వసూల|ಪಾವತಿ|ಜಮಾ|ವಸೂಲ|അടച്ചു|അടവ്|ജമ|જમા|ચૂકવ|વસૂલ|ਜਮ੍ਹਾ|ਜਮ੍ਹਾਂ|ਭੁਗਤਾਨ|ਵਸੂਲ|ଜମା|ପରିଶୋଧ|ଅସୁଲ)/iu;
 
 const LABEL_NEXT_DUE_RE =
   /(?:\b(?:due|deadline|next|nearest|upcoming)\b|ड्यू|डेडलाइन|अगल[ाीे]|पुढ(?:ील|चा|ची|चे)|அடுத்த|తదుపరి|తర్వాతి|ಮುಂದಿನ|পরের|পরবর্তী|അടുത്ത|આગળન|આગામી|ਅਗਲ|ପରବର୍ତ୍ତୀ)/iu;
@@ -1855,9 +1852,6 @@ const BIRTHDAY_RE =
   /(?:birthda|b'?days?\b|anniversar|जन्मदिन|जन्म\s*दिन|बर्थडे|सालगिरह|वाढदिवस|பிறந்த\s*நாள்|பிறந்தநாள்|పుట్టిన\s*రోజు|పుట్టినరోజు|ಹುಟ್ಟು\s*ಹಬ್ಬ|ಹುಟ್ಟುಹಬ್ಬ|জন্মদিন|જન્મદિવસ|ജന്മദിന|പിറന്നാ|ਜਨਮ\s*ਦਿਨ|ଜନ୍ମଦିନ)/iu;
 // A fee or a course belongs to each person. Field ids are always in English.
 const EACH_PERSON_OWN_ID_RE = /(?:^|_)(?:fees?|rent|class(?:es)?|lessons?|sessions?|courses?|emi|instal?lments?)(?:_|$)/;
-// "Fee given" is the customer paying, not a new debt
-const LABEL_FEE_GIVEN_RE =
-  /(?=.*(?:\b(?:fees?|rent|instal?lments?|emi)\b|फीस|फ़ीस|किराय|किस्त|फी|ফি|ভাড়া|கட்டண|வாடகை|ఫీజు|అద్దె|ಶುಲ್ಕ|ಬಾಡಿಗೆ|ഫീസ്|വാടക|ફી|ભાડ|ਫੀਸ|ਕਿਰਾਇ|ଫି|ଭଡା))(?=.*(?:\bg[ai]ven?\b|दी|दिया|दिली|दिले|দিয়ে|দিল|கொடு|ఇచ్చ|ಕೊಟ್ಟ|കൊടു|આપ|ਦਿੱਤ|ଦେ))/iu;
 
 // Numbers anyone may use in a formula: percentages and everyday conversions
 const EVERYDAY_NUMBERS = new Set([0, 1, 2, 7, 10, 12, 24, 30, 60, 100, 365, 1000, 3600, 100000, 10000000]);
@@ -1898,6 +1892,9 @@ function settingCountedPerEntry(spec: AppSpec, formula: string): string | null {
 /**
  * Runs deterministic, zero-cost structural and semantic checks on a schema-valid Reply.
  */
+const AT_WHAT_TIME_RE =
+  /\bat what time\b|\bwhat time (?:is|are|each)\b|कितने बजे|किती वाजता|ਕਿੰਨੇ ਵਜੇ|કેટલા વાગ્યે|কটায়|কয়টায়|ক'টায়|எத்தனை மணிக்கு|ఎన్ని గంటలకు|ಎಷ್ಟು ಗಂಟೆಗೆ|എത്ര മണിക്ക്|କେତେଟା ବେଳେ|କେତେଟାରେ/iu;
+
 export function findFreeCheckErrors(
   reply: Reply,
   transcript: string,
@@ -1910,6 +1907,42 @@ export function findFreeCheckErrors(
   if (spec.balance && (LABEL_SETTLES_RE.test(spec.balance.gave) || LABEL_FEE_GIVEN_RE.test(spec.balance.gave))) {
     errors.push(
       `app.balance.gave ("${spec.balance.gave}"): this button RAISES what is owed, but its name says money was paid. "gave" must name the new debt (goods or money given on credit, a fee or bill falling due); the payment belongs in "got".`,
+    );
+  }
+
+  // "What is left" is money earned less money spent, never one expense less another
+  const isSpend = (id: string) => /(?:^|_)(?:cost|expense|expenses|spent|spend)(?:_|$)/.test(id);
+  for (const f of spec.fields) {
+    const [, from, less] = /^\s*(\w+)\s*-\s*(\w+)\s*$/.exec(f.formula ?? "") ?? [];
+    if (from && less && isSpend(from) && isSpend(less)) {
+      errors.push(
+        `app.fields.${f.id}: "${from}" and "${less}" are both money spent, so the difference is not what is left. Subtract what was spent from a money field for what was EARNED.`,
+      );
+    }
+    // A rate nobody gave, beside a typed box for the same thing that nothing uses
+    for (const x of spec.settings) {
+      if (x.value !== null || !new RegExp(`\\b${x.id}\\b`).test(f.formula ?? "")) continue;
+      const twin = spec.fields.find(
+        (y) =>
+          y.formula === undefined &&
+          (y.type === "number" || y.type === "money") &&
+          x.id.startsWith(`${y.id}_`) &&
+          !spec.fields.some((z) => new RegExp(`\\b${y.id}\\b`).test(z.formula ?? "")),
+      );
+      if (twin) {
+        errors.push(
+          `app.fields.${f.id}: it uses the setting "${x.id}" the user never gave, while the box "${twin.id}" is typed every time and not used. Remove "${f.id}" and "${x.id}" unless the user asked for that sum.`,
+        );
+      }
+    }
+  }
+  if (
+    AT_WHAT_TIME_RE.test(previous?.request ?? transcript) &&
+    spec.kind !== "timer" &&
+    !spec.fields.some((f) => f.type === "time")
+  ) {
+    errors.push(
+      'app.fields: the user asked at what time each one is, and no box keeps a time. Use kind "list" with a field of type "time" for it.',
     );
   }
 

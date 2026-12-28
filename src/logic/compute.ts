@@ -1657,7 +1657,7 @@ export function dueList(
 export function groupRows(
   spec: AppSpec,
   state: AppState,
-  _now: Date,
+  now: Date,
 ): GroupRow[] {
   if (spec.kind !== "list" || !spec.group) return [];
 
@@ -1666,6 +1666,13 @@ export function groupRows(
   const sumId = spec.group.sum;
   const sumField = spec.fields.find((f) => f.id === sumId);
   const unit: "money" | "number" = sumField?.type === "money" ? "money" : "number";
+
+  // The table follows the total above it: if that leaves out paid entries, so does this
+  const same = spec.totals.filter((t) => t.op === "sum" && t.plus.includes(sumId));
+  const where =
+    !spec.group.even && same.length > 0 && same.every((t) => t.where && JSON.stringify(t.where) === JSON.stringify(same[0]!.where))
+      ? same[0]!.where
+      : undefined;
 
   let peopleSettingMissing = false;
   const orderedKeys: string[] = [];
@@ -1703,7 +1710,7 @@ export function groupRows(
     }
     const vals = withComputed(spec, r.values, eff, { keepSaved: true });
     const val = parseOptionalNumber(vals[sumId]);
-    if (val !== null) {
+    if (val !== null && matchesWhere(spec, r, where, now)) {
       if (unit === "money") {
         bucket.paise += toPaise(val);
       } else {

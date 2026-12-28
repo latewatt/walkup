@@ -451,6 +451,122 @@ describe("shape repairs", () => {
     expect(app.fields[2]!.formula).toBe("price - price * percent / 100");
   });
 
+  it("splits a share between people once, not twice", () => {
+    const settings = [
+      { id: "rent", label: "Rent", type: "money", value: 24000 },
+      { id: "people", label: "People", type: "number", value: 3 },
+      { id: "fixed", label: "One pays", type: "money", value: 10000 },
+    ];
+    const split = (label: string) => {
+      const app = appOf({
+        kind: "formula", totals: [], settings,
+        fields: [
+          { id: "others", label, type: "money", formula: "(rent - fixed) / (people - 1)" },
+          { id: "share", label: "Each other person", type: "money", formula: "others / (people - 1)" },
+        ],
+      });
+      const v = withComputed(app, {}, { rent: 24000, people: 3, fixed: 10000 });
+      return [v.others, v.share];
+    };
+    expect(split("Others pay together")).toEqual([14000, 7000]);
+    expect(split("Each one pays")).toEqual([7000, 7000]);
+    const summed = appOf({
+      kind: "formula", totals: [], settings,
+      fields: [
+        { id: "others", label: "Others pay", type: "money", formula: "(rent - fixed) / (people - 1)" },
+        { id: "all", label: "Total paid", type: "money", formula: "fixed + others" },
+      ],
+    });
+    expect(withComputed(summed, {}, { rent: 24000, people: 3, fixed: 10000 }).all).toBe(24000);
+  });
+
+  it("never says the book keeper owes the customers", () => {
+    const app = appOf({
+      kind: "balance", totals: [{ id: "due", label: "Pending", op: "balance" }],
+      fields: [{ id: "child", label: "Child", type: "person" }, { id: "paid", label: "How much paid", type: "money" }],
+      balance: { person: "child", amount: "paid", gave: "Fee due", got: "Fee paid", side: "i_owe" },
+    });
+    expect(app.balance!.side).toBe("they_owe");
+    expect(app.fields[1]!.label).toBe("Amount");
+    const supplier = appOf({
+      kind: "balance", totals: [{ id: "due", label: "Pending", op: "balance" }],
+      fields: [{ id: "supplier", label: "Supplier", type: "person" }, { id: "amount", label: "Amount", type: "money" }],
+      balance: { person: "supplier", amount: "amount", gave: "Bought", got: "Paid", side: "i_owe" },
+    });
+    expect(supplier.balance!.side).toBe("i_owe");
+  });
+
+  it("flags one expense taken from another, an unused twin box and a missing time", () => {
+    const errs = (app: Record<string, unknown>, words = "keep a list") => {
+      const r = reply(app);
+      if (!r.ok) throw new Error(r.errors.join("; "));
+      return findFreeCheckErrors(r.value, words).join(" ");
+    };
+    const n = (id: string, extra = {}) => ({ id, label: id, type: "money", ...extra });
+    const list = (fields: unknown[], settings: unknown[] = []) => ({ kind: "list", totals: [], settings, fields });
+    expect(errs(list([n("total_cost"), n("fuel_spent"), n("left_over", { formula: "total_cost - fuel_spent" })]))).toContain("both money spent");
+    expect(errs(list([n("earned"), n("fuel_spent"), n("left_over", { formula: "earned - fuel_spent" })]))).not.toContain("both money spent");
+    const unset = { id: "fat_rate", label: "Rate", type: "number", value: null };
+    const num = (id: string, extra = {}) => ({ id, label: id, type: "number", ...extra });
+    expect(errs(list([num("litres"), num("fat"), num("amount", { formula: "litres * fat_rate" })], [unset]))).toContain("not used");
+    expect(errs(list([num("litres"), num("amount", { formula: "litres * fat_rate" })], [unset]))).not.toContain("not used");
+    expect(errs(list([person]), "who comes at what time")).toContain("at what time");
+    expect(errs(list([person, { id: "at", label: "At", type: "time" }]), "who comes at what time")).not.toContain("at what time");
+  });
+
+  it("puts a payment on the button that brings the debt down", () => {
+    const fees = (gave: string, got: string, label: string) =>
+      appOf({
+        kind: "balance", totals: [{ id: "due", label, op: "balance" }],
+        fields: [person, { id: "amount", label: "Amount", type: "money" }],
+        balance: { person: "who", amount: "amount", gave, got, side: "they_owe" },
+      });
+    const flipped = fees("Fee paid", "Fee pending", "Total deposited");
+    expect(flipped.balance).toMatchObject({ gave: "Fee pending", got: "Fee paid" });
+    expect(flipped.totals.map((t) => t.label)).toEqual(["Total due"]);
+    expect(fees("Fee paid", "Fee received", "Pending").balance).toMatchObject({ gave: "Due", got: "Fee received" });
+    const fine = fees("Gave credit", "Got money", "Total owed");
+    expect(fine.balance).toMatchObject({ gave: "Gave credit", got: "Got money" });
+    expect(fine.totals[0]!.label).toBe("Total owed");
+  });
+
+  it("enters what was paid, not what is left, in a running account", () => {
+    const app = appOf({
+      kind: "balance", totals: [{ id: "due", label: "Total due", op: "balance" }],
+      settings: [{ id: "fee", label: "Monthly fee", type: "money", value: null }],
+      fields: [person, { id: "paid", label: "Paid", type: "money" }, { id: "left", label: "Left", type: "money", formula: "fee - paid" }],
+      balance: { person: "who", amount: "left", gave: "Pay fee", got: "Take back", side: "they_owe" },
+    });
+    expect(app.settings).toEqual([]);
+    expect(app.fields.map((f) => f.label)).toEqual(["Who", "Amount"]);
+    expect(app.balance).toMatchObject({ amount: "paid", gave: "Due", got: "Pay fee" });
+  });
+
+  it("keeps part payments of a fee as a running account", () => {
+    const fee = { id: "monthly_fee", label: "Fee", type: "money", value: null };
+    const paid = { id: "paid", label: "Paid", type: "money" };
+    const fields = [person, paid, { id: "left", label: "Left", type: "money", formula: "monthly_fee - paid" }];
+    const app = appOf({
+      kind: "list", settings: [fee], fields,
+      totals: [{ id: "in", label: "Paid", op: "sum", plus: ["paid"] }],
+    });
+    expect(app).toMatchObject({ kind: "balance", settings: [], balance: { amount: "paid", gave: "Due", got: "Paid", side: "they_owe" } });
+    expect(app.totals).toMatchObject([{ label: "Total due", op: "balance" }]);
+    // A fee that was stated is left alone
+    expect(appOf({ kind: "list", settings: [{ ...fee, value: 500 }], fields, totals: [] }).kind).toBe("list");
+    const sums = appOf({
+      kind: "balance",
+      fields: [person, { id: "fee_amount", label: "Fee", type: "money" }, paid],
+      totals: [
+        { id: "a", label: "Total paid", op: "sum", plus: ["paid"] },
+        { id: "b", label: "Left", op: "sum", plus: ["fee_amount"], minus: ["paid"] },
+      ],
+      balance: { person: "who", amount: "fee_amount", gave: "Fee added", got: "Payment", side: "they_owe" },
+    });
+    expect(sums.fields.map((f) => f.label)).toEqual(["Who", "Amount"]);
+    expect(sums.totals).toMatchObject([{ label: "Total due", op: "balance" }]);
+  });
+
   it("never guesses how often turns change", () => {
     const settings = [{ id: "names", label: "Names", type: "names", value: ["A", "B"] }];
     expect(reply({ kind: "turns", settings, fields: [], totals: [] }).ok).toBe(false);
