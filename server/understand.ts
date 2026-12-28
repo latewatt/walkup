@@ -379,6 +379,20 @@ function worksOutItsOwnMoney(fields: unknown): boolean {
  * - converts a single-entry numeric-only `list` with a dividing formula total into `kind: "formula"`
  * - inserts/rewires an earlier `sum` total when a `list` formula total references a field id directly
  */
+const FIRST_PART_NOTICE: Record<string, string> = {
+  en: "This app does the first part. Ask for the other part as a new app.",
+  hi: "यह ऐप पहला काम करता है। दूसरे काम के लिए नया ऐप माँगिए।",
+  bn: "এই অ্যাপ প্রথম কাজটা করে। অন্য কাজের জন্য নতুন অ্যাপ চান।",
+  ta: "இந்த ஆப் முதல் வேலையைச் செய்யும். மற்றதற்குப் புது ஆப் கேளுங்கள்.",
+  te: "ఈ యాప్ మొదటి పని చేస్తుంది. రెండో పనికి కొత్త యాప్ అడగండి.",
+  kn: "ಈ ಆ್ಯಪ್ ಮೊದಲ ಕೆಲಸ ಮಾಡುತ್ತದೆ. ಇನ್ನೊಂದಕ್ಕೆ ಹೊಸ ಆ್ಯಪ್ ಕೇಳಿ.",
+  ml: "ഈ ആപ്പ് ആദ്യത്തെ കാര്യം ചെയ്യും. മറ്റേതിന് പുതിയ ആപ്പ് ചോദിക്കൂ.",
+  mr: "हे ॲप पहिलं काम करतं. दुसऱ्या कामासाठी नवीन ॲप मागा.",
+  gu: "આ ઍપ પહેલું કામ કરે છે. બીજા કામ માટે નવી ઍપ માગો.",
+  pa: "ਇਹ ਐਪ ਪਹਿਲਾ ਕੰਮ ਕਰਦੀ ਹੈ। ਦੂਜੇ ਕੰਮ ਲਈ ਨਵੀਂ ਐਪ ਮੰਗੋ।",
+  od: "ଏହି ଆପ୍ ପ୍ରଥମ କାମ କରେ। ଅନ୍ୟ କାମ ପାଇଁ ନୂଆ ଆପ୍ ମାଗନ୍ତୁ।",
+};
+
 export function normalizeReplyInput(raw: unknown): unknown {
   if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
     return raw;
@@ -412,6 +426,18 @@ export function normalizeReplyInput(raw: unknown): unknown {
     delete reply.offer;
   } else if (reply.outcome !== "cannot") {
     delete reply.offer;
+  }
+
+  // Two apps for two needs: open the first and say so
+  if (Array.isArray(reply.app)) {
+    const [first] = reply.app;
+    if (first && typeof first === "object") {
+      if (reply.app.length > 1) {
+        const lang = resolveLangKey(String((first as { lang?: unknown }).lang));
+        reply.notice = FIRST_PART_NOTICE[lang] ?? FIRST_PART_NOTICE.en!;
+      }
+      reply.app = first;
+    }
   }
 
   const app = reply.app;
@@ -2045,6 +2071,10 @@ export function findFreeCheckErrors(
         op === "until" ||
         op === "balance" ||
         (op === "sum" && total.minus.length > 0) ||
+        // They type what is left themselves, so adding that up is honest
+        ((op === "sum" || op === "latest") &&
+          total.plus.length > 0 &&
+          total.plus.every((id) => LABEL_LEFT_RE.test(spec.fields.find((f) => f.id === id)?.label ?? ""))) ||
         (op === "sum" &&
           total.plus.length === 1 &&
           (spec.fields.find((f) => f.id === total.plus[0])?.formula ?? "").includes("-")) ||
@@ -2923,7 +2953,9 @@ export function dropBrokenTotals(
     if (parsed.ok && errors.length === 0) {
       const spec = parsed.value.app!;
       const stillAnswers =
-        spec.totals.length > 0 || spec.group !== undefined || spec.kind === "jobs" || spec.kind === "cycle";
+        spec.totals.length > 0 ||
+        spec.group !== undefined ||
+        ["jobs", "cycle", "counter", "calculator"].includes(spec.kind); // these show their own answer
       if (dropped === 0) return changed ? parsed.value : null;
       if (!stillAnswers) return null;
       const lang = resolveLangKey(spec.lang);
@@ -3458,6 +3490,10 @@ export async function textToReply(
       ) {
         return makeOk(candidate);
       }
+
+      // Two objections in a row: the first design passed every check of our own, so show that one.
+      // Changing it to please the checking call makes it worse more often than better.
+      if (challenged) return makeOk(challenged);
 
       // Still rejected after the retry
       const settled = lastResort(fallbackLang);

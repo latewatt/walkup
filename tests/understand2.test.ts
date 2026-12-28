@@ -389,7 +389,7 @@ describe("Task 12 free checks and 105B check before showing", () => {
     expect(res.ok && res.reply.outcome).toBe("app");
   });
 
-  it("emits draft, runs compact check call, retries once on rejection, and caps at 4 quick calls and one slow look", async () => {
+  it("emits draft, runs compact check call, retries once on rejection, and keeps the first good design", async () => {
     const drafts: string[] = [];
     const { client, chatCalls } = makeMockClient({
       chatHandler: (_input, idx) => {
@@ -415,14 +415,14 @@ describe("Task 12 free checks and 105B check before showing", () => {
     );
 
     expect(drafts).toEqual(["Phone Savings"]);
-    expect(chatCalls.length).toBe(5);
+    expect(chatCalls.length).toBe(4);
     expect(res.ok).toBe(true);
-    expect(res.calls).toBe(5);
+    expect(res.calls).toBe(4);
     expect(res.checkRejections).toBe(2);
     if (res.ok) {
-      expect(res.reply.outcome).toBe("cannot");
-      expect(res.reply.notice).toBeTruthy();
-      expect(res.reply.offer).toBeTruthy();
+      // The first design passed every check of our own, so a second objection does not lose it
+      expect(res.reply.outcome).toBe("app");
+      expect(res.reply.app!.totals.length).toBe(VALID_SAVINGS_APP.app!.totals.length);
     }
 
     // Verify check prompt size is compact (well under 500 tokens ~ 2000 chars) and maxTokens <= 60
