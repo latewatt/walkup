@@ -3,6 +3,7 @@ import type { SarvamClient } from "./sarvam.js";
 import { isNumberInTranscript, normalizeIndicDigits } from "./numbers.js";
 import { redactText } from "./redact.js";
 import { extractJsonObject, wasTextSaid } from "./use.js";
+import { loosePhoneticKey } from "../src/logic/names.js";
 
 /** One line painted on the shutter while somebody is still talking. */
 export interface PaintLine {
@@ -59,28 +60,95 @@ function allSaid(value: string, text: string): boolean {
   });
 }
 
+/** A name may have an ending stuck to it when it is said ("राहुलने", "ராகுலுக்கு"). It is never longer than what was said. */
+function nameSaid(name: string, text: string): boolean {
+  const said = wordsOf(text).map((w) => w.toLocaleLowerCase());
+  const words = wordsOf(name).map((w) => w.toLocaleLowerCase());
+  return (
+    words.length > 0 &&
+    words.every((w) => {
+      const stem = w.replace(/\p{M}$/u, "");
+      return said.some((x) => x === w || (stem.length >= 3 && x.startsWith(stem) && x.length >= w.length) || (loosePhoneticKey(w).length > 1 && loosePhoneticKey(x) === loosePhoneticKey(w)));
+    })
+  );
+}
+
+const MONTHS = new Set(
+  ["en", "hi", "kn", "ta", "te", "bn", "mr", "gu", "ml", "pa", "or"].flatMap((l) =>
+    Array.from({ length: 12 }, (_, m) => new Intl.DateTimeFormat(l, { month: "long", timeZone: "UTC" }).format(Date.UTC(2026, m, 15)).toLocaleLowerCase()),
+  ),
+);
+
+/** The words an amount may come from: no phone numbers and no dates */
+function amountText(text: string): string {
+  const plain = redactText(normalizeIndicDigits(text)).replace(/\b\d{1,4}[/-]\d{1,2}[/-]\d{1,4}\b/g, " ");
+  const parts = plain.split(/(\s+)/);
+  const isMonth = (w: string | undefined) => {
+    const bare = w?.toLocaleLowerCase().replace(/[^\p{L}\p{M}]+/gu, "") ?? "";
+    return MONTHS.has(bare) || [...MONTHS].some((m) => m.length > 4 && bare.startsWith(m));
+  };
+  return parts
+    .filter((w, i) => {
+      const small = !/\d/.test(w) || Number(/\d+/.exec(w)![0]) <= 31;
+      return !(small && w.trim() && (isMonth(parts[i + 2]) || (/^\d/.test(w) && isMonth(parts[i - 2]))));
+    })
+    .join("");
+}
+
+/** What was said about one name: from each mention of it to the next mention of another */
+function saidAbout(name: string, others: readonly string[], text: string): string {
+  const low = text.toLocaleLowerCase();
+  const at = (n: string): number[] => {
+    const key = wordsOf(n)[0]?.toLocaleLowerCase();
+    const hits: number[] = [];
+    for (let i = key ? low.indexOf(key) : -1; i >= 0; i = low.indexOf(key!, i + 1)) hits.push(i);
+    return hits;
+  };
+  const own = at(name);
+  if (own.length === 0) return text;
+  const stops = others.flatMap(at).filter((i) => !own.includes(i));
+  return own.map((i) => text.slice(i, Math.min(text.length, ...stops.filter((x) => x > i)))).join(" . ");
+}
+
+/** "Paid" counts only when the last time those words were said about them, nothing near said "not" */
+function reallyPaid(words: string, about: string): boolean {
+  const key = wordsOf(words).at(-1)?.toLocaleLowerCase();
+  if (!key) return false;
+  const last = about
+    .split(/[.,।!?;\n]+/u)
+    .filter((c) => wordsOf(c.toLocaleLowerCase()).includes(key))
+    .at(-1);
+  return last !== undefined && !NOT_RE.test(last);
+}
+
 /** Only what was really said may be painted. Whatever wasn't is left out, never repaired. */
 export function checkPaint(raw: unknown, text: string): PaintLine[] {
   const parsed = ReplySchema.safeParse(raw);
   if (!parsed.success) return [];
   const out: PaintLine[] = [];
+  const amounts = amountText(text);
+  const names = parsed.data.lines.map((l) => l.name);
   for (const l of parsed.data.lines) {
     const name = l.name.replace(/[.,।!?]+$/u, "").trim();
-    if (!name || name.length > 40 || !allSaid(name, text)) continue;
-    const amount = l.amount !== null && l.amount > 0 && isNumberInTranscript(l.amount, text) ? l.amount : null;
+    if (!name || name.length > 40 || !nameSaid(name, text)) continue;
+    const amount = l.amount !== null && l.amount > 0 && isNumberInTranscript(l.amount, amounts) ? l.amount : null;
     const detail = l.detail.replace(/[.,।]+$/u, "").trim();
+    const about = saidAbout(name, names.filter((n) => n.toLocaleLowerCase() !== l.name.toLocaleLowerCase()), text);
     const line: PaintLine = {
       name: redactText(name),
       amount,
       money: amount !== null && l.money,
-      paid: l.paid !== "" && allSaid(l.paid, text) && !NOT_RE.test(l.paid) && !NOT_RE.test(detail),
+      paid: l.paid !== "" && allSaid(l.paid, text) && !NOT_RE.test(l.paid) && !NOT_RE.test(detail) && reallyPaid(l.paid, about),
       detail: detail && detail.length <= 80 && allSaid(detail, text) ? redactText(detail) : "",
     };
     const same = out.find((o) => o.name.toLocaleLowerCase() === line.name.toLocaleLowerCase());
     if (!same) out.push(line);
     else {
-      same.amount ??= line.amount;
-      same.money ||= line.money;
+      // "Nine and a half thousand, no, eight": the later one counts
+      if (line.amount !== null && (same.amount === null || NOT_RE.test(about))) {
+        same.amount = line.amount;
+        same.money = line.money;
+      }
       same.paid ||= line.paid;
       same.detail ||= line.detail;
     }

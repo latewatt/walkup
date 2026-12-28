@@ -76,6 +76,8 @@ export class ShopEar implements Ear {
   private mime: string | undefined;
   private loud = 0;
   private floor = 0;
+  /** The last three levels. One loud knock isn't how loud somebody speaks. */
+  private recent: number[] = [];
   private samples = 0;
   private lastSample = 0;
   private lastLoudAt = 0;
@@ -145,7 +147,12 @@ export class ShopEar implements Ear {
     }
     if (this.stream !== stream) return { ok: false, error: "unknown" };
     this.mime = this.deps.pickMimeType ? this.deps.pickMimeType() : pickRecorderMimeType();
-    this.meter = this.deps.createMeter ? await this.deps.createMeter(stream) : await browserMeter(stream);
+    const meter = this.deps.createMeter ? await this.deps.createMeter(stream) : await browserMeter(stream);
+    if (this.stream !== stream) {
+      meter?.close();
+      return { ok: false, error: "unknown" };
+    }
+    this.meter = meter;
     this.timer = setInterval(() => this.tick(), 50);
     return { ok: true };
   }
@@ -166,23 +173,30 @@ export class ShopEar implements Ear {
   /** While the app itself is talking, what the meter hears doesn't count as speech. */
   setDeaf(deaf: boolean): void {
     this.deaf = deaf;
-    if (!deaf) this.lastLoudAt = this.now();
+    if (deaf) return;
+    this.lastLoudAt = this.now();
+    // What was painted next must not start with the app's own voice. The take still has everything.
+    if (this.peek) {
+      this.discard(this.peek);
+      this.peek = this.start();
+    }
   }
 
   /** Stops hearing without closing the microphone. What was being recorded is thrown away. */
   drop(): void {
-    for (const t of [this.peek, this.take]) {
-      if (!t) continue;
-      t.recorder.onstop = null;
-      t.recorder.ondataavailable = null;
-      try {
-        if (t.recorder.state !== "inactive") t.recorder.stop();
-      } catch {
-        // Already stopped
-      }
-    }
+    for (const t of [this.peek, this.take]) if (t) this.discard(t);
     this.peek = null;
     this.take = null;
+  }
+
+  private discard(t: Track): void {
+    t.recorder.onstop = null;
+    t.recorder.ondataavailable = null;
+    try {
+      if (t.recorder.state !== "inactive") t.recorder.stop();
+    } catch {
+      // Already stopped
+    }
   }
 
   /** Hands over everything said until now. Resolves when `onTake` has been called. */
@@ -201,6 +215,7 @@ export class ShopEar implements Ear {
     this.stream = null;
     this.cb = null;
     this.samples = 0;
+    this.recent = [];
     for (const t of stream?.getTracks() ?? []) t.stop();
     if (stream) {
       try {
@@ -243,6 +258,8 @@ export class ShopEar implements Ear {
         if (over) return;
         over = true;
         clearTimeout(safety);
+        // Nobody spoke in it
+        if (t.metered && t.peak <= SPOKE_PEAK) return resolve();
         const mime = t.recorder.mimeType || t.chunks[0]?.type || this.mime || "audio/webm";
         const durationMs = Math.max(50, Math.round(stoppedAt - t.startedAt));
         send({
@@ -303,16 +320,20 @@ export class ShopEar implements Ear {
         if (!this.deaf && reading.peak > t.peak) t.peak = reading.peak;
       }
       const level = Math.min(1, reading.rms * 4.5);
-      this.samples += 1;
-      if (this.samples === 1) {
+      if (!this.deaf) this.samples += 1;
+      this.recent = [...this.recent.slice(-2), level];
+      if (this.samples === 1 && !this.deaf) {
         this.loud = level;
         this.floor = level;
       } else if (!this.deaf) {
-        this.loud += (level - this.loud) * (level > this.loud ? 0.35 : 0.006);
-        this.floor += (level - this.floor) * (level < this.floor ? 0.35 : 0.004);
+        const lasting = this.recent.length < 3 ? 0 : Math.min(...this.recent);
+        this.loud += lasting > this.loud ? (lasting - this.loud) * 0.35 : Math.min(0, level - this.loud) * 0.006;
+        this.floor += (level - this.floor) * (level < this.floor ? 0.35 : 0.002);
       }
       const line = Math.max(0.03, Math.min(this.loud * 0.65, this.floor + (this.loud - this.floor) * 0.3));
-      const isLoud = !this.deaf && level > line && reading.peak > SPOKE_PEAK;
+      // A fan or a road is loud but steady. Speech goes up and down.
+      const steady = this.samples > 20 && this.loud - this.floor < this.loud * 0.2;
+      const isLoud = !this.deaf && !steady && level > line && reading.peak > SPOKE_PEAK;
       this.cb?.onLevel(this.deaf ? 0 : level);
       if (isLoud) {
         this.lastLoudAt = now;
@@ -338,14 +359,8 @@ export class ShopEar implements Ear {
       const worth = !peek.metered || peek.peak > SPOKE_PEAK;
       if (!worth && age > PEEK_MAX_MS) {
         // Only silence so far: start again, so the next words aren't behind a long pause
-        peek.recorder.onstop = null;
-        peek.recorder.ondataavailable = null;
         this.peek = this.start();
-        try {
-          peek.recorder.stop();
-        } catch {
-          // Already stopped
-        }
+        this.discard(peek);
       } else if (worth && (age >= PEEK_MAX_MS || (age >= PEEK_MIN_MS && quiet !== null && quiet >= PEEK_QUIET_MS))) {
         this.cutPeek();
       }

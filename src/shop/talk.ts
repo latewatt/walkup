@@ -5,6 +5,7 @@ import { answerLookup } from "../logic/lookup";
 import { computeTimerDisplay, effectiveSettings } from "../logic/compute";
 import { localDateKey } from "../logic/format";
 import { loosePhoneticKey } from "../logic/names";
+import { extractNumbersFromTranscript } from "../../server/numbers";
 import { partsOf, type AppDoc } from "../parts";
 import { formatLookupAnswerForScreen, prepareTextForBulbul } from "../renderer/voiceFormat";
 import { formatClock } from "../logic/format";
@@ -12,7 +13,7 @@ import { formatSpokenDuration } from "../renderer/strings";
 import type { TellReply } from "../tell-types";
 import { readSpokenAnswer } from "./answer";
 import type { Ear, EarCallbacks } from "./ear";
-import { addStep, asCorrection, commandRows, markPartDone, pendingReply, replay, savePending, startPending, type Pending } from "./pending";
+import { addStep, asCorrection, answerOpen, commandRows, markPartDone, pendingReply, replay, rowName, savePending, startPending, type Pending } from "./pending";
 import { Said, type HearFn } from "./said";
 import { buildSayBack } from "./sayback";
 import type { PromptName } from "./voice";
@@ -146,7 +147,8 @@ export class ShopTalk {
     this.run += 1;
     this.io.stopVoice();
     this.io.ear.close();
-    this.set({ listening: false, busy: false });
+    const halfway = this.state.phase === "hearing" || this.state.phase === "making";
+    this.set({ listening: false, busy: false, ...(halfway ? { phase: "closed" as const, lines: [], caption: null } : {}) });
   }
 
   async openApp(id: string, doc: AppDoc): Promise<void> {
@@ -446,9 +448,10 @@ export class ShopTalk {
     if (wasQuestion && a.kind !== "yes" && a.kind !== "no") {
       const picked = pickSpokenName(p, text, this.now());
       if (picked) {
-        this.pending = picked;
+        this.pending = picked.pending;
         this.showPending();
-        return {};
+        // "Rahul, and it was six thousand" says more than the name
+        return picked.more ? this.fix(run, a.kind === "fix" ? a.rest : text) : {};
       }
     }
     if (a.kind === "yes") {
@@ -498,10 +501,17 @@ export class ShopTalk {
 
   private async fix(run: number, rest: string): Promise<"over" | { voice?: string }> {
     const p = this.pending!;
-    const names = this.names(p.doc, p.data);
+    const known = mentions(rest, this.names(p.doc, p.data));
     // "No, eight thousand" is about whoever was just mentioned. It's said back again, so a wrong guess shows.
-    const about = !mentions(rest, names) && this.sayTo ? `${this.sayTo}: ${rest}` : rest;
-    const res = await this.tell(p.design?.id ?? p.appId, p.doc, p.data, about);
+    const whose = !known && this.sayTo ? `${this.sayTo}: ${rest}` : null;
+    let about = whose && startsWithNumber(rest) ? whose : rest;
+    let res = await this.tell(p.design?.id ?? p.appId, p.doc, p.data, about);
+    if (whose && about === rest && res.ok && !res.command && !res.design && res.renames.length === 0 && !res.rows.some((r) => rowName(p.doc, r))) {
+      // Nobody was named in it after all
+      if (this.gone(run)) return "over";
+      about = whose;
+      res = await this.tell(p.design?.id ?? p.appId, p.doc, p.data, about);
+    }
     if (this.gone(run)) return "over";
     if (!res.ok) {
       await this.speak(this.problem(res.code), this.problem(res.code));
@@ -521,15 +531,20 @@ export class ShopTalk {
         return "over";
       }
       const rows = commandRows(part, action);
-      if (rows) this.pending = addStep(p, asCorrection(p, { ...res, command: undefined, rows }), this.now());
+      if (rows) this.correct(p, { ...res, command: undefined, rows });
       // Not a row, and what is waiting must be settled first. They are told it wasn't used.
       else this.pending = { ...p, steps: [...p.steps, { ...res, command: undefined, unused: [about] }] };
     } else {
-      const filled = fillStillOwed(p.doc, p.data, res);
-      this.pending = addStep(p, asCorrection(p, filled), this.now());
+      this.correct(p, fillStillOwed(p.doc, p.data, res));
     }
     this.showPending();
     return { voice: res.voice };
+  }
+
+  /** Puts a correction on top of what is waiting. If it answers what was asked, that isn't asked again. */
+  private correct(p: Pending, reply: TellReply): void {
+    const { pending, rest } = answerOpen(p, reply, this.now());
+    this.pending = rest ? addStep(pending, asCorrection(pending, rest), this.now()) : pending;
   }
 
   private showPending(): void {
@@ -572,7 +587,7 @@ export class ShopTalk {
       return;
     }
     if (this.pending) {
-      const next = await this.answer(run, heard.text, false);
+      const next = await this.answer(run, heard.text, stillAsks(this.pending));
       if (next !== "over" && !this.gone(run)) await this.confirm(run, next.voice);
       return;
     }
@@ -608,7 +623,7 @@ export class ShopTalk {
     this.showPending();
     // A count or a timer is one tap in any other app, so it doesn't wait for a yes. "Undo" takes it back.
     const kinds = new Map(partsOf(app.doc).map((p) => [p.id, p.spec.kind]));
-    if (!reply.design && !reply.unused?.length && reply.rows.every((r) => ["counter", "timer"].includes(kinds.get(r.part) ?? "") && !r.unsure?.length)) {
+    if (!reply.design && !reply.unused?.length && reply.renames.length === 0 && reply.rows.every((r) => ["counter", "timer"].includes(kinds.get(r.part) ?? "") && !r.unsure?.length)) {
       const back = buildSayBack(this.pending.doc, this.pending.data, pendingReply(this.pending), this.now(), { ask: false });
       const { snapshot, result } = await savePending(this.pending, this.now());
       this.pending = null;
@@ -685,6 +700,16 @@ export function mentions(text: string, names: readonly string[]): boolean {
   return names.some((n) => wordsOf(n).some((w) => said.has(loosePhoneticKey(w))));
 }
 
+/** "Eight thousand", "साढ़े नौ": a new amount and nobody's name in front of it */
+function startsWithNumber(text: string): boolean {
+  const [first, second] = wordsOf(text);
+  if (!first) return false;
+  if (extractNumbersFromTranscript(first).size > 0) return true;
+  if (!second) return false;
+  const alone = extractNumbersFromTranscript(second);
+  return [...extractNumbersFromTranscript(`${first} ${second}`)].some((n) => !alone.has(n));
+}
+
 const short = (text: string) => {
   const w = text.split(/\s+/);
   return w.length > 8 ? `${w.slice(0, 8).join(" ")}…` : text;
@@ -696,14 +721,16 @@ const stillAsks = (p: Pending): boolean => {
   return Boolean(all.ask) || all.rows.some((r) => r.unsure?.length || r.uncertain);
 };
 
-/** "Rahul or Rohit?" answered with the name that was heard, not the one we know. */
-export function pickSpokenName(p: Pending, answer: string, now: Date): Pending | null {
+/** "Rahul or Rohit?" answered with one of the two names. `more` when they said something else as well. */
+export function pickSpokenName(p: Pending, answer: string, now: Date): { pending: Pending; more: boolean } | null {
   for (const s of p.steps) {
     for (const r of s.rows) {
       for (const [field, u] of Object.entries(r.uncertain ?? {})) {
-        if (!mentions(answer, [u.spoken]) || mentions(answer, [u.candidate])) return null;
-        const steps = p.steps.map((x) => (x !== s ? x : { ...x, rows: x.rows.map((y) => (y !== r ? y : { ...y, values: { ...y.values, [field]: u.spoken } })) }));
-        return settleQuestion(replay(p, steps, now));
+        const heard = mentions(answer, [u.spoken]);
+        if (heard === mentions(answer, [u.candidate])) return null;
+        const name = heard ? u.spoken : u.candidate;
+        const steps = p.steps.map((x) => (x !== s ? x : { ...x, rows: x.rows.map((y) => (y !== r ? y : { ...y, values: { ...y.values, [field]: name } })) }));
+        return { pending: settleQuestion(replay(p, steps, now)), more: wordsOf(answer).length > wordsOf(name).length + 3 };
       }
     }
   }

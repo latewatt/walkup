@@ -20,6 +20,7 @@ export class Said {
   private readonly pending = new Set<Promise<void>>();
   private readonly stop = new AbortController();
   private _lang: string | null = null;
+  private langTake = -1;
   private _lastWordAt = 0;
   private _error: string | null = null;
 
@@ -45,7 +46,7 @@ export class Said {
   }
   /** Part of what was said could not be read at all */
   get missed(): boolean {
-    return [...this.takes.values()].some((t) => t.failed && t.peeks.size === 0);
+    return [...this.takes.values()].some((t) => t.failed && ![...t.peeks.values()].some(Boolean));
   }
 
   private take(index: number): Take {
@@ -60,7 +61,11 @@ export class Said {
   text(): string {
     return [...this.takes.entries()]
       .sort((a, b) => a[0] - b[0])
-      .map(([, t]) => t.text || [...t.peeks.entries()].sort((a, b) => a[0] - b[0]).map((p) => p[1]).join(" "))
+      .map(([, t]) => {
+        const peeks = [...t.peeks.entries()].sort((a, b) => a[0] - b[0]).map((p) => p[1]).join(" ").trim();
+        // A quick listen can make a word or two out of noise. More than that was really said.
+        return t.text || (t.text === "" && peeks.split(/\s+/).length < 3 ? "" : peeks);
+      })
       .filter(Boolean)
       .join(" ")
       .trim();
@@ -96,20 +101,26 @@ export class Said {
       if (signal.aborted) return;
       if (res.ok || res.retryable === false) break;
       if (isTake && attempt === 0) await new Promise((r) => setTimeout(r, 250));
+      if (signal.aborted) return;
     }
     if (signal.aborted) return;
     const t = this.take(piece.take);
     if (!res.ok) {
-      this._error = res.code;
-      if (isTake) t.failed = true;
+      if (isTake) {
+        t.failed = true;
+        this._error = res.code;
+      }
       return;
     }
-    this._error = null;
+    if (isTake) this._error = null;
     const words = res.text.trim();
     if (words) {
       this._lastWordAt = this.now();
       this._lang ??= res.lang;
-      if (isTake && res.lang) this._lang = res.lang;
+      if (isTake && res.lang && piece.take > this.langTake) {
+        this._lang = res.lang;
+        this.langTake = piece.take;
+      }
     }
     if (isTake) t.text = words;
     else if (t.text === null) t.peeks.set(piece.index, words);
@@ -119,7 +130,8 @@ export class Said {
 
   /** Waits for everything that is still being read. */
   async settle(): Promise<void> {
-    while (this.pending.size > 0) await Promise.all([...this.pending]);
+    const stopped = new Promise<void>((r) => this.stop.signal.addEventListener("abort", () => r(), { once: true }));
+    while (this.pending.size > 0 && !this.stop.signal.aborted) await Promise.race([Promise.all([...this.pending]), stopped]);
   }
 
   cancel(): void {

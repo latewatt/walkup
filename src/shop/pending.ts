@@ -99,7 +99,7 @@ export function rowName(doc: AppDoc, row: TellRow): string | null {
  * It never adds a second one next to it.
  */
 export function asCorrection(p: Pending, reply: TellReply): TellReply {
-  const waiting = p.steps.flatMap((s) => s.rows);
+  const waiting = p.steps.flatMap((s) => s.rows).filter((w) => w.mode === "add");
   return {
     ...reply,
     rows: reply.rows.map((row) => {
@@ -109,6 +109,41 @@ export function asCorrection(p: Pending, reply: TellReply): TellReply {
       return same.length === 1 && same[0]!.direction === row.direction ? { ...row, mode: "update" as const } : row;
     }),
   };
+}
+
+/**
+ * The first open question ("Rahul or Rohit?", "is it 9,500?") answered with something else.
+ * The answer goes into the row that was asked about, and the rest of the reply comes back.
+ */
+export function answerOpen(p: Pending, reply: TellReply, now: Date): { pending: Pending; rest: TellReply | null } {
+  for (const s of p.steps) {
+    for (const r of s.rows) {
+      const asked = Object.keys(r.uncertain ?? {})[0] ?? r.unsure?.[0];
+      if (asked === undefined) continue;
+      const nameAsked = asked === personFieldOf(partsOf(p.doc).find((x) => x.id === r.part)) || (r.part === PEOPLE_PART && asked === "name");
+      const own = rowName(p.doc, r);
+      const said = reply.rows.find((x) => {
+        if (x.part !== r.part || x.values[asked] === undefined || x.values[asked] === null) return false;
+        const name = rowName(p.doc, x);
+        return nameAsked || name === null || (own !== null && namesMatchExact(own, name));
+      });
+      if (!said) return { pending: p, rest: reply };
+      const given = Object.fromEntries(Object.entries(said.values).filter(([, v]) => v !== undefined && v !== null));
+      const uncertain = { ...Object.fromEntries(Object.entries(r.uncertain ?? {}).filter(([k]) => !(k in given))), ...said.uncertain };
+      const unsure = [...new Set([...(r.unsure ?? []).filter((k) => !(k in given)), ...(said.unsure ?? [])])];
+      const row: TellRow = {
+        ...r,
+        values: { ...r.values, ...given },
+        uncertain: Object.keys(uncertain).length > 0 ? uncertain : undefined,
+        unsure: unsure.length > 0 ? unsure : undefined,
+      };
+      const steps = p.steps.map((x) => (x !== s ? x : { ...x, rows: x.rows.map((y) => (y !== r ? y : row)) }));
+      const rows = reply.rows.filter((x) => x !== said);
+      const more = rows.length > 0 || reply.renames.length > 0 || reply.did.length > 0 || reply.unused?.length || reply.ask || reply.design;
+      return { pending: replay(p, steps, now), rest: more ? { ...reply, rows } : null };
+    }
+  }
+  return { pending: p, rest: reply };
 }
 
 /** A short command that adds something, as rows. Null for any other command. */
