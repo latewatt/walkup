@@ -101,13 +101,14 @@ const NOBODY_RE = /^(?:he|she|they|it|i|we|you|but|and|the|rest|others?|no|not|y
 /** "Pooja has not paid", with no row for a Pooja: which pieces those are, counted from 1 */
 export function leftOut(pieces: readonly string[], names: readonly string[]): number[] {
   if (names.length === 0) return [];
-  return pieces.flatMap((p, i) => {
+  const nobodyKnown = (p: string): boolean => {
     const words = wordsOf(p);
     const first = words[0];
-    if (!first || words.length < 2 || words.length > 6 || !(PAID_RE.test(p) || NOT_PAID_RE.test(p)) || ALL_RE.test(p) || GROUP_RE.test(p)) return [];
-    if (NOBODY_RE.test(first) || PAID_RE.test(first) || NOT_PAID_RE.test(first) || NOT_A_NAME_RE.test(first) || /\d/.test(first)) return [];
-    return aboutEach(p, names).size > 0 || extractNumbersFromTranscript(p).size > 0 ? [] : [i + 1];
-  });
+    if (!first || words.length < 2 || words.length > 6 || !(PAID_RE.test(p) || NOT_PAID_RE.test(p)) || ALL_RE.test(p) || GROUP_RE.test(p)) return false;
+    if (NOBODY_RE.test(first) || PAID_RE.test(first) || NOT_PAID_RE.test(first) || NOT_A_NAME_RE.test(first) || /\d/.test(first)) return false;
+    return aboutEach(p, names).size === 0 && extractNumbersFromTranscript(p).size === 0;
+  };
+  return pieces.flatMap((p, i) => (p.split(/[,;]/).some(nobodyKnown) ? [i + 1] : []));
 }
 
 const saidTimes = (n: number, text: string): number => {
@@ -285,6 +286,11 @@ export function squareWithWords(rows: TellRow[], doc: AppDoc, text: string): voi
   const loans = partsOf(doc).filter((p) => p.spec.balance && p.spec.balance.side !== "i_owe");
   if (advance && loans.length === 1) {
     const { id, spec } = loans[0]!;
+    // What she earns is not what she owes
+    for (const r of rows.filter((x) => x.part === PEOPLE_PART)) {
+      const wages = Object.entries(r.values).filter(([k, v]) => k !== advance && typeof v === "number").map(([, v]) => v);
+      for (const o of rows) if (o.part === id && o.direction === "gave" && o.values[spec.balance!.person] === r.values.name && wages.includes(o.values[spec.balance!.amount]!) && o.values[spec.balance!.amount] !== r.values[advance]) drop.add(o);
+    }
     for (const r of rows.filter((x) => x.part === PEOPLE_PART && typeof x.values[advance] === "number")) {
       if (rows.some((o) => o.part === id && o.values[spec.balance!.person] === r.values.name && !drop.has(o))) continue;
       rows.push({ part: id, mode: "add", values: { [spec.balance!.person]: r.values.name!, [spec.balance!.amount]: r.values[advance]! }, direction: "gave" });

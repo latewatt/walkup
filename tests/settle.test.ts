@@ -66,6 +66,7 @@ describe("rows agree with what was said about each person", () => {
     const pieces = ["कमेटी का हिसाब रखना है।", "हर महीने 2000।", "सुनीता ने दे दिए,", "पूजा ने नहीं दिए।"];
     expect(leftOut(pieces, ["सुनीता"])).toEqual([4]);
     expect(leftOut(pieces, ["सुनीता", "पूजा"])).toEqual([]);
+    expect(leftOut(["सुनीता ने दे दिए, पूजा ने नहीं दिए।"], ["सुनीता"])).toEqual([1]);
     expect(leftOut(["Joseph paid.", "He still owes.", "Not paid yet.", "The rest is pending.", "Everyone has paid."], ["Joseph"])).toEqual([]);
   });
   it("ready is not paid", () => {
@@ -87,6 +88,13 @@ describe("price times how many", () => {
     expect(flat.totals[0]!.plus).toEqual(["price"]);
     for (const t of ["2 blouses, 400 each", "2 लीटर, 60 रुपये लीटर", "ಪ್ರತಿ ಲೀಟರ್ 60"]) expect(withoutUnsaidProduct(order, t)).toBe(order);
   });
+});
+
+it("wages are not a debt, the advance is", () => {
+  const doc = { v: 2, name: "x", lang: "en-IN", icon: "home", parts: [{ id: "p1", spec: balance }], people: { label: "Maids", facts: [{ id: "salary", label: "Salary", type: "money" }, { id: "advance", label: "Advance", type: "money" }] } } as unknown as AppDoc;
+  const rows = [{ part: "people", mode: "add", values: { name: "Kamala", salary: 6000, advance: 1500 } }, { ...row("Kamala", 6000, "gave"), part: "p1" }, { ...row("Kamala", 1500, "gave"), part: "p1" }] as TellRow[];
+  squareWithWords(rows, doc, "My maid Kamala gets 6000 a month, she took 1500 advance.");
+  expect(rows.filter((r) => r.part === "p1").map((r) => r.values.amount)).toEqual([1500]);
 });
 
 describe("amounts without a place", () => {
