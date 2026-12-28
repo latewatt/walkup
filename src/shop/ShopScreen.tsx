@@ -195,6 +195,10 @@ export function ShopScreen({ appId, publicOrigin, onNavigate }: ShopScreenProps)
     const p = details.pending;
     return (
       <>
+        <button type="button" class="sh-back" onClick={closeDetails} data-testid="shop-back">
+          <UiIcon name="back" size={20} />
+          {words.back}
+        </button>
         {p ? (
           <AppDocView
             doc={p.baseDoc}
@@ -205,10 +209,6 @@ export function ShopScreen({ appId, publicOrigin, onNavigate }: ShopScreenProps)
         ) : (
           <AppPage appId={s.app.id} publicOrigin={publicOrigin} onGoHome={() => onNavigate("/")} />
         )}
-        <button type="button" class="sh-back" onClick={closeDetails} data-testid="shop-back">
-          <UiIcon name="back" size={20} />
-          {words.back}
-        </button>
       </>
     );
   }
@@ -287,7 +287,13 @@ export function ShopScreen({ appId, publicOrigin, onNavigate }: ShopScreenProps)
           <button type="button" class="sh-side sh-side--r" onClick={() => void showExample()} data-testid="shop-example">{words.example}</button>
         </>
       )}
-      {open && !s.busy && (
+      {s.byTap && (
+        <>
+          <button type="button" class="sh-side sh-side--l sh-side--big" onClick={openDetails} data-testid="shop-no">{words.no}</button>
+          <button type="button" class="sh-side sh-side--r sh-side--big sh-side--yes" onClick={() => void talk.yes()} data-testid="shop-yes">{words.yes}</button>
+        </>
+      )}
+      {open && !s.busy && !s.byTap && (
         <button type="button" class="sh-side sh-side--l" onClick={() => onNavigate("/")} data-testid="shop-new">{words.newOne}</button>
       )}
       {example && <div class="sh-tag">{words.example}</div>}
@@ -299,12 +305,12 @@ export function ShopScreen({ appId, publicOrigin, onNavigate }: ShopScreenProps)
             const text = typing.trim();
             if (!text) return;
             setTyping(null);
-            void talk.typed(text).then((ok) => ok && window.setTimeout(openDetails, 1500));
+            void talk.typed(text);
           }}
         >
           <textarea autofocus value={typing} onInput={(e) => setTyping(e.currentTarget.value)} aria-label={words.type} maxLength={2000} />
           <div>
-            <button type="button" onClick={() => setTyping(null)}>{words.stop}</button>
+            <button type="button" onClick={() => setTyping(null)}>{words.back}</button>
             <button type="submit" disabled={!typing.trim()}>{words.done}</button>
           </div>
         </form>

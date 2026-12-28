@@ -31,6 +31,8 @@ export interface ShopWords {
   type: string;
   done: string;
   example: string;
+  yes: string;
+  no: string;
 }
 
 function makeWords(
@@ -65,6 +67,8 @@ function makeWords(
 
 export const SHOP_WORDS: Record<UiLang, ShopWords> = {
   en: makeWords("en", {
+    yes: "Yes",
+    no: "No",
     missed: "Part of what you said was not heard",
     nothingToUndo: "There is nothing to undo",
     back: "Back",
@@ -84,6 +88,8 @@ export const SHOP_WORDS: Record<UiLang, ShopWords> = {
     newOne: "New",
   }),
   hi: makeWords("hi", {
+    yes: "हाँ",
+    no: "नहीं",
     missed: "आपकी बात का एक हिस्सा सुनाई नहीं दिया",
     nothingToUndo: "वापस लेने को कुछ नहीं है",
     back: "वापस",
@@ -103,6 +109,8 @@ export const SHOP_WORDS: Record<UiLang, ShopWords> = {
     newOne: "नया",
   }),
   kn: makeWords("kn", {
+    yes: "ಹೌದು",
+    no: "ಇಲ್ಲ",
     missed: "ನೀವು ಹೇಳಿದ ಒಂದು ಭಾಗ ಕೇಳಿಸಲಿಲ್ಲ",
     nothingToUndo: "ಹಿಂತೆಗೆಯಲು ಏನೂ ಇಲ್ಲ",
     back: "ಹಿಂದೆ",
@@ -122,6 +130,8 @@ export const SHOP_WORDS: Record<UiLang, ShopWords> = {
     newOne: "ಹೊಸದು",
   }),
   ta: makeWords("ta", {
+    yes: "ஆமாம்",
+    no: "இல்லை",
     missed: "நீங்கள் சொன்னதில் ஒரு பகுதி கேட்கவில்லை",
     nothingToUndo: "திரும்பப் பெற எதுவும் இல்லை",
     back: "பின்",
@@ -141,6 +151,8 @@ export const SHOP_WORDS: Record<UiLang, ShopWords> = {
     newOne: "புதிது",
   }),
   te: makeWords("te", {
+    yes: "అవును",
+    no: "కాదు",
     missed: "మీరు చెప్పినదాంట్లో కొంత వినపడలేదు",
     nothingToUndo: "వెనక్కి తీసుకోవడానికి ఏమీ లేదు",
     back: "వెనక్కి",
@@ -160,6 +172,8 @@ export const SHOP_WORDS: Record<UiLang, ShopWords> = {
     newOne: "కొత్తది",
   }),
   bn: makeWords("bn", {
+    yes: "হ্যাঁ",
+    no: "না",
     missed: "আপনার কথার একটা অংশ শোনা যায়নি",
     nothingToUndo: "ফেরানোর কিছু নেই",
     back: "ফিরে যান",
@@ -179,6 +193,8 @@ export const SHOP_WORDS: Record<UiLang, ShopWords> = {
     newOne: "নতুন",
   }),
   mr: makeWords("mr", {
+    yes: "हो",
+    no: "नाही",
     missed: "तुमच्या बोलण्याचा एक भाग ऐकू आला नाही",
     nothingToUndo: "परत घेण्यासारखे काही नाही",
     back: "मागे",
@@ -198,6 +214,8 @@ export const SHOP_WORDS: Record<UiLang, ShopWords> = {
     newOne: "नवीन",
   }),
   gu: makeWords("gu", {
+    yes: "હા",
+    no: "ના",
     missed: "તમારી વાતનો એક ભાગ સંભળાયો નહીં",
     nothingToUndo: "પાછું લેવા જેવું કંઈ નથી",
     back: "પાછા",
@@ -217,6 +235,8 @@ export const SHOP_WORDS: Record<UiLang, ShopWords> = {
     newOne: "નવું",
   }),
   ml: makeWords("ml", {
+    yes: "അതെ",
+    no: "അല്ല",
     missed: "നിങ്ങൾ പറഞ്ഞതിൽ ഒരു ഭാഗം കേട്ടില്ല",
     nothingToUndo: "തിരിച്ചെടുക്കാൻ ഒന്നുമില്ല",
     back: "തിരികെ",
@@ -236,6 +256,8 @@ export const SHOP_WORDS: Record<UiLang, ShopWords> = {
     newOne: "പുതിയത്",
   }),
   pa: makeWords("pa", {
+    yes: "ਹਾਂ",
+    no: "ਨਹੀਂ",
     missed: "ਤੁਹਾਡੀ ਗੱਲ ਦਾ ਇੱਕ ਹਿੱਸਾ ਸੁਣਿਆ ਨਹੀਂ ਗਿਆ",
     nothingToUndo: "ਵਾਪਸ ਲੈਣ ਲਈ ਕੁਝ ਨਹੀਂ",
     back: "ਵਾਪਸ",
@@ -255,6 +277,8 @@ export const SHOP_WORDS: Record<UiLang, ShopWords> = {
     newOne: "ਨਵਾਂ",
   }),
   od: makeWords("od", {
+    yes: "ହଁ",
+    no: "ନା",
     missed: "ଆପଣଙ୍କ କଥାର କିଛି ଅଂଶ ଶୁଣାଗଲା ନାହିଁ",
     nothingToUndo: "ଫେରାଇବାକୁ କିଛି ନାହିଁ",
     back: "ପଛକୁ",

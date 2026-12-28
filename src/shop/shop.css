@@ -99,7 +99,7 @@
   max-height: 88px;
   display: flex;
   flex-direction: column;
-  justify-content: flex-end;
+  justify-content: center;
   overflow: hidden;
   text-align: center;
   font-size: 21px;
@@ -150,6 +150,8 @@
 .sh-side:active { transform: scale(0.97); }
 .sh-side--l { left: 14px; }
 .sh-side--r { right: 14px; }
+.sh-side--big { min-width: 92px; min-height: 60px; font-size: 24px; font-weight: 700; }
+.sh-side--yes { background: var(--green); }
 .sh-tag { position: absolute; z-index: 5; right: 14px; bottom: calc(46px + env(safe-area-inset-bottom)); font-size: 14px; font-weight: 600; color: var(--white); background: var(--ink); padding: 3px 8px; }
 
 .sh-answer { position: absolute; inset: 0; bottom: 200px; z-index: 1; display: flex; flex-direction: column; justify-content: center; gap: 8px; padding: 24px 20px; background: var(--yellow); animation: sh-rise 0.3s var(--out); }
@@ -158,13 +160,14 @@
 .sh-answer strong.sh-long { font-size: 42px; }
 
 .sh-type { position: absolute; inset: 0; z-index: 6; display: flex; flex-direction: column; gap: 14px; padding: 24px 20px; background: var(--yellow); }
-.sh-type textarea { flex: 1; width: 100%; border: 4px solid var(--ink); border-radius: 0; background: var(--white); color: var(--ink); font: 500 20px/1.4 var(--shop-font); padding: 14px; resize: none; user-select: text; -webkit-user-select: text; caret-color: var(--red); }
+.sh-type textarea { flex: 1; width: 100%; border: 4px solid var(--ink); border-radius: 0; background: var(--white); color: var(--ink); font: 500 20px/1.4 var(--shop-font); padding: 14px; resize: none; user-select: text; -webkit-user-select: text; caret-color: var(--red); outline: 0; }
 .sh-type div { display: flex; gap: 12px; }
 .sh-type button { flex: 1; min-height: 60px; background: var(--ink); color: var(--white); font-size: 22px; font-weight: 700; }
 .sh-type button:last-child { background: var(--green); }
 .sh-type button:disabled { opacity: 0.45; }
 
-.sh-back { position: fixed; z-index: 60; left: 12px; bottom: calc(100px + env(safe-area-inset-bottom)); display: flex; align-items: center; gap: 6px; min-height: 48px; padding: 6px 16px; border: 0; background: #1c0f08; color: #fff; font: 600 17px/1.2 "Anek", system-ui, sans-serif; cursor: pointer; }
+/* On top of the older screens, which have their own look */
+.sh-back { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 48px; padding: 6px 16px; border: 0; background: #1c0f08; color: #fff; font: 600 17px/1.2 "Anek", system-ui, sans-serif; cursor: pointer; }
 
 @media (max-height: 660px) {
   .sh-line b { font-size: 46px; }

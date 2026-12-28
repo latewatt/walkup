@@ -41,6 +41,8 @@ export interface ShopState {
   data: DocData;
   saved: boolean;
   focus: string | null;
+  /** Typed, so they answer with a tap instead of their voice */
+  byTap: boolean;
   answer: { headline: string; label: string; detail?: string } | null;
 }
 
@@ -91,7 +93,7 @@ export class ShopTalk {
     lang: string,
     private readonly onState: (s: ShopState) => void,
   ) {
-    this.state = { phase: "closed", lang, lines: [], caption: null, listening: false, busy: false, app: null, data: {}, saved: true, focus: null, answer: null };
+    this.state = { phase: "closed", lang, lines: [], caption: null, listening: false, busy: false, app: null, data: {}, saved: true, focus: null, answer: null, byTap: false };
   }
 
   private set(patch: Partial<ShopState>): void {
@@ -149,7 +151,7 @@ export class ShopTalk {
 
   async openApp(id: string, doc: AppDoc): Promise<void> {
     this.pending = null;
-    this.set({ app: { id, doc }, lang: doc.lang, data: await loadDocDataFromStore(id, doc), phase: "open", saved: true, answer: null, focus: null });
+    this.set({ app: { id, doc }, lang: doc.lang, data: await loadDocDataFromStore(id, doc), phase: "open", saved: true, answer: null, focus: null, caption: null, byTap: false });
   }
 
   /** Gives what is waiting to the check list, where it is kept or changed by hand. */
@@ -182,7 +184,7 @@ export class ShopTalk {
     const run = this.run;
     const fresh = this.state.phase === "closed";
     this.finishNow = false;
-    this.set({ busy: true, answer: null, caption: null, ...(fresh ? { lines: [] } : {}) });
+    this.set({ busy: true, answer: null, byTap: false, caption: null, ...(fresh ? { lines: [] } : {}) });
     const opened = await this.io.ear.open(this.earCallbacks());
     if (run !== this.run) return;
     if (!opened.ok) {
@@ -350,14 +352,37 @@ export class ShopTalk {
     if (await this.openShop(run, heard)) await this.confirm(run, this.ticket);
   }
 
-  /** Typed instead of spoken. The rows are then checked by hand, so nothing is asked aloud. */
-  async typed(text: string): Promise<boolean> {
+  /** Typed instead of spoken: somewhere loud, or without a microphone */
+  async typed(text: string): Promise<void> {
     this.run += 1;
     this.made = null;
     this.set({ busy: true });
-    const ok = await this.openShop(this.run, { text, missed: false }).catch(() => false);
-    this.set({ busy: false });
-    return ok;
+    try {
+      if (await this.openShop(this.run, { text, missed: false })) this.askByTap();
+    } catch {
+      this.set({ phase: "closed", caption: { text: this.words.busy, by: "app" } });
+    } finally {
+      this.set({ busy: false });
+    }
+  }
+
+  private askByTap(): void {
+    const p = this.pending;
+    if (!p) return;
+    const back = buildSayBack(p.doc, p.data, pendingReply(p), this.now());
+    this.set({ caption: { text: back.text, by: "app" }, byTap: true });
+  }
+
+  /** The tap that says yes */
+  async yes(): Promise<void> {
+    const p = this.pending;
+    if (!p || this.state.busy) return;
+    if (stillAsks(p)) {
+      this.pending = settleQuestion(p);
+      return this.askByTap();
+    }
+    this.set({ byTap: false });
+    await this.save(this.run);
   }
 
   private ticket: string | undefined;
@@ -428,8 +453,7 @@ export class ShopTalk {
     }
     if (a.kind === "yes") {
       // "Save the rest?" is the last question, anything else is asked before the last one
-      const last = pendingReply(p);
-      if (wasQuestion && (last.ask || last.rows.some((r) => r.unsure?.length || r.uncertain))) {
+      if (wasQuestion && stillAsks(p)) {
         this.pending = settleQuestion(p);
         return {};
       }
@@ -651,7 +675,6 @@ export class ShopTalk {
   async readOut(text: string): Promise<void> {
     if (this.state.busy) return;
     this.io.stopVoice();
-    this.set({ caption: { text, by: "app" } });
     await this.io.say(prepareTextForBulbul(text, this.state.lang, this.now()), this.state.lang, undefined);
   }
 }
@@ -665,6 +688,12 @@ export function mentions(text: string, names: readonly string[]): boolean {
 const short = (text: string) => {
   const w = text.split(/\s+/);
   return w.length > 8 ? `${w.slice(0, 8).join(" ")}…` : text;
+};
+
+/** Something other than "save the rest?" is still open */
+const stillAsks = (p: Pending): boolean => {
+  const all = pendingReply(p);
+  return Boolean(all.ask) || all.rows.some((r) => r.unsure?.length || r.uncertain);
 };
 
 /** "Rahul or Rohit?" answered with the name that was heard, not the one we know. */

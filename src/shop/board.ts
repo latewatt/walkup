@@ -1604,6 +1604,13 @@ function buildStripsForParts(
   return { hero, strips };
 }
 
+/** " / 108" after the total that counts towards a goal */
+function goalSuffix(spec: AppSpec, eff: Record<string, SettingValue>, t: ComputedTotal): string {
+  const target = spec.goal && t.id === spec.goal.of ? eff[spec.goal.target] : null;
+  if (typeof target !== "number" || target <= 0) return "";
+  return ` / ${t.unit === "money" ? formatMoney(target) : formatIndianNumber(target)}`;
+}
+
 export function buildShopBoard(
   doc: AppDoc,
   data: DocData,
@@ -1643,7 +1650,7 @@ export function buildShopBoard(
       .filter((t) => t.value !== null)
       .map((t) => ({
         label: cleanDisplayText(t.label),
-        value: formatComputedTotalValue(t, doc.lang),
+        value: `${formatComputedTotalValue(t, doc.lang)}${goalSuffix(spec, eff, t)}`,
       }));
     const otherParts = parts.filter((p) => p.id !== primaryInteractive.id);
     const other = buildStripsForParts(doc, otherParts, data, now);
