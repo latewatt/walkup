@@ -271,6 +271,14 @@ function answerPlain(spec: AppSpec, state: AppState, lookup: UseLookup, now: Dat
     const field = spec.fields.find((f) => f.id === lookup.ref);
     // What somebody took and what they gave back can't be added up
     if (!field || (field.type !== "number" && field.type !== "money") || spec.kind === "balance") return missing(spec, state);
+    // Paid and not paid yet stand in the same box. Together they are neither.
+    const paid = field.type === "money" && spec.totals.find((t) => t.where && t.plus.includes(field.id) && spec.fields.some((f) => f.id === t.where!.field && f.type === "yesno"))?.where?.field;
+    const paidBox = paid && spec.fields.find((f) => f.id === paid);
+    if (paidBox) {
+      const got = own.filter((r) => r.values[paid] === true).map((r) => Number(r.values[field.id] ?? 0)).filter(Number.isFinite);
+      const paise = got.reduce((sum, v) => sum + toPaise(v), 0);
+      return { found: true, headline: formatMoneyPaise(paise), label: [lookup.name, paidBox.label].filter(Boolean).join(", "), value: fromPaise(paise), kind: "money" };
+    }
     const eff = effectiveSettings(spec, state);
     const amounts = own.map((r) => withComputed(spec, r.values, eff, { keepSaved: true })[field.id]).filter((v): v is number => typeof v === "number");
     if (amounts.length === 0) return missing(spec, state);

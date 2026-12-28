@@ -1291,6 +1291,8 @@ function applyRowToPartPure(
     if (
       f.type === "time" &&
       typedTimeCount === 1 &&
+      // With a day of its own it is an appointment. The hour it was written down is not the hour of it.
+      !spec.fields.some((x) => x.type === "date") &&
       (cur === undefined || cur === null || cur === "")
     ) {
       filled[f.id] = formatTimeHHMM(now);

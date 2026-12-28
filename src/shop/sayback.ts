@@ -33,7 +33,7 @@ import type { DocData } from "../lib/applyTell.js";
 import {
   findOpenYesNoTotal,
   findPaymentYesNoField,
-  findStatusYesNoField,
+  findDoneYesNoField,
   namesMatchExact,
   personFieldIdsForSpec,
   recordMatchesPerson,
@@ -1273,7 +1273,7 @@ function summarizeStatusListPart(
   copy: SayBackCopy,
 ): PartSayBackResult {
   const spec = part.spec;
-  const statusField = findStatusYesNoField(spec)!;
+  const statusField = findDoneYesNoField(spec)!;
   const openTotal = findOpenYesNoTotal(spec, statusField.id);
   const openVal = openTotal?.where ? openTotal.where.is : false;
   const personField = spec.fields.find((f) => f.type === "person");
@@ -2271,7 +2271,7 @@ export function buildSayBack(
         res = summarizeJobsPart(part, recs, touched, eff, now, copy);
       } else if (findPaymentYesNoField(part.spec)) {
         res = summarizePaymentListPart(part, recs, touched, eff, copy);
-      } else if (findStatusYesNoField(part.spec)) {
+      } else if (findDoneYesNoField(part.spec)) {
         res = summarizeStatusListPart(part, recs, touched, eff, copy);
       } else {
         res = summarizePlainListPart(part, recs, touched, eff, now, copy);

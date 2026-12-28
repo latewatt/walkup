@@ -239,6 +239,17 @@ export function findStatusYesNoField(
   return spec.fields.find((f) => f.type === "yesno") ?? null;
 }
 
+const DONE_WORD_RE = /done|complete|finish|fixed|ready|status|closed|return|clear|deliver|submit|sent|settled|हो गया|पूरा|पूर्ण|झाले|तैयार|முடிந்|முடிஞ்|ரெடி|పూర్తి|అయింది|ಮುಗಿ|ಆಯ್ತು|കഴിഞ്ഞു|തീർ|শেষ|হয়ে গে|પૂર્ણ|થઈ ગય|ਪੂਰਾ|ਹੋ ਗ|ସରିଲା|ହୋଇଗ/iu;
+/**
+ * The yes/no box that says whether something is finished. "Gave an advance" or "urgent" is a fact
+ * about a row: a row without it is not unfinished work.
+ */
+export function findDoneYesNoField(spec: AppSpec): AppSpec["fields"][number] | null {
+  const f = findStatusYesNoField(spec);
+  if (!f) return null;
+  return spec.totals.some((t) => t.where?.field === f.id) || DONE_WORD_RE.test(`${f.id} ${f.label}`) ? f : null;
+}
+
 /**
  * Finds the total that counts open items for a yes/no box (preferring `where.is === false`).
  */

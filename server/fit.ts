@@ -44,14 +44,14 @@ export const asksWhoIsFirst = (text: string): boolean => WHO_FIRST_RE.test(text)
 export function withADay(spec: AppSpec, text: string): AppSpec {
   if (spec.kind !== "list" || spec.fields.length > 6 || !asksWhoIsFirst(text) || spec.fields.some((f) => f.type === "date" || f.type === "time")) return spec;
   const box = (id: string, label: string, type: string) => ({ id, label, type, required: false });
-  const next = parseSpec({ ...spec, fields: [...spec.fields, box("on_day", at(DAY, spec.lang), "date"), box("at_time", at(TIME, spec.lang), "time")] });
+  const next = parseSpec({ ...spec, fields: [...spec.fields, box("due_date", at(DAY, spec.lang), "date"), box("due_time", at(TIME, spec.lang), "time")] });
   return next.ok ? next.value : spec;
 }
 
 /** An advance first and the rest later is one running account for each person. As paid or not paid, the rest would be lost. */
 export function withRunningMoney(spec: AppSpec, text: string): AppSpec {
   if (spec.kind !== "list" || !ADVANCE_RE.test(text) || !NOT_PAID_RE.test(text) || WAGE_RE.test(text)) return spec;
-  const who = spec.fields.find((f) => f.type === "person");
+  const who = spec.fields.find((f) => f.type === "person") ?? spec.fields.find((f) => f.type === "text");
   if (!who || !spec.fields.some((f) => f.type === "money")) return spec;
   const plain = plainMoney(spec.name, spec.lang, "running", sideSaid(text) === "me" ? "i_owe" : "they_owe");
   if (!plain) return spec;
@@ -60,7 +60,7 @@ export function withRunningMoney(spec: AppSpec, text: string): AppSpec {
     icon: spec.icon,
     fields: [
       ...plain.fields.map((f) => (f.type === "person" ? { ...f, label: who.label } : f)),
-      ...spec.fields.filter((f) => (f.type === "text" || f.type === "date") && !plain.fields.some((p) => p.id === f.id)).slice(0, 4),
+      ...spec.fields.filter((f) => f !== who && (f.type === "text" || f.type === "date") && !plain.fields.some((p) => p.id === f.id)).slice(0, 4),
     ],
   });
   return next.ok ? next.value : spec;

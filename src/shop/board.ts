@@ -1,3 +1,4 @@
+import { localDateKey } from "../logic/format";
 import { isPartsApp, PEOPLE_PART, partsOf, type AppDoc, type AppPart } from "../parts";
 import type { AppSpec } from "../spec";
 import {
@@ -31,7 +32,7 @@ import {
   buildPeopleDirectory,
   findOpenYesNoTotal,
   findPaymentYesNoField,
-  findStatusYesNoField,
+  findDoneYesNoField,
   namesMatchExact,
   recordMatchesPerson,
 } from "../lib/people";
@@ -294,6 +295,11 @@ function formatNumberTotalForStrip(
   };
 }
 
+const formatHour = (v: string): string => {
+  const [h, m] = v.split(":").map(Number);
+  return h === undefined || m === undefined || Number.isNaN(h + m) ? v : `${h % 12 || 12}:${String(m).padStart(2, "0")} ${h < 12 ? "AM" : "PM"}`;
+};
+
 function collectPartExtraDetails(
   spec: AppSpec,
   matching: readonly AppRecord[],
@@ -306,7 +312,20 @@ function collectPartExtraDetails(
     (a, b) => entryMoment(spec, b) - entryMoment(spec, a),
   );
 
+  // One row with its own day or hour: "30 Dec, 7:00 AM" is the first thing to know about it
+  if (matching.length === 1) {
+    const at = spec.fields
+      .filter((f) => (f.type === "date" || f.type === "time") && f.formula === undefined && !excludeIds.has(f.id))
+      .map((f) => ({ f, v: matching[0]!.values[f.id] }))
+      .filter(({ f, v }) => typeof v === "string" && v !== "" && (f.type === "time" || v > localDateKey(now)));
+    const said = at.map(({ f, v }) => (f.type === "time" ? formatHour(String(v)) : formatFieldCompact(spec, f, v, now))).filter(Boolean);
+    if (said.length > 0) details.push(said.join(" "));
+  }
+  const status = findDoneYesNoField(spec)?.id;
+
   for (const f of spec.fields) {
+    // "Gave an advance", ticked for them
+    if (f.type === "yesno" && f.id !== status && !excludeIds.has(f.id) && matching.some((r) => r.values[f.id] === true)) details.push(f.label);
     if (
       excludeIds.has(f.id) ||
       f.type === "person" ||
@@ -879,7 +898,7 @@ function buildPeopleBoard(
         continue;
       }
 
-      const statusField = findStatusYesNoField(spec);
+      const statusField = findDoneYesNoField(spec);
       if (statusField) {
         const openTotal = findOpenYesNoTotal(spec, statusField.id);
         const targetVal = openTotal?.where ? openTotal.where.is : false;
@@ -1771,7 +1790,7 @@ function buildPlainListPart(
   const w = BOARD_WORDING[ui];
   const strings = getStrings(spec.lang);
   const payment = findPaymentYesNoField(spec);
-  const statusField = findStatusYesNoField(spec);
+  const statusField = findDoneYesNoField(spec);
   const openTotal = statusField ? findOpenYesNoTotal(spec, statusField.id) : null;
 
   const sorted = [...recs].sort(

@@ -1,12 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { asksWhoIsFirst, fitToWords, splitPartPayment } from "../server/fit";
-import { cleanRows, saysADay } from "../server/settle";
+import { aboutSomebody, cleanRows, saysADay } from "../server/settle";
 import { plainList, plainMoney } from "../server/plain-list";
 import { parseTellReply } from "../src/lib/api";
 import { parseSpec, type AppSpec } from "../src/spec";
 import type { TellReply, TellRow } from "../src/tell-types";
 import { addStep, pendingReply, startPending, withoutOldRow } from "../src/shop/pending";
 import { buildSayBack } from "../src/shop/sayback";
+import { buildShopBoard } from "../src/shop/board";
+import { answerLookup } from "../src/logic/lookup";
 
 const spec = (x: object): AppSpec => {
   const r = parseSpec({ v: 1, lang: "en-IN", icon: "notebook", settings: [], action: { label: "Add" }, totals: [], name: "Book", kind: "list", ...x });
@@ -82,4 +84,39 @@ describe("before the yes", () => {
     const p = addStep(startPending("a", calls, {}), { ok: true, heard: "", rows: [], renames: [], did: [], design: { id: "b", spec: next } }, now);
     expect(buildSayBack(p.doc, p.data, pendingReply(p), now, { before: p.baseDoc }).text).toContain("New: Night rent");
   });
+});
+
+describe("what is on the board after a change", () => {
+  const list = (tick: string, label: string) =>
+    spec({ fields: [{ id: "person", label: "Name", type: "person" }, { id: "n", label: "Garlands", type: "number" }, { id: "due_date", label: "Date", type: "date" }, { id: "due_time", label: "Time", type: "time" }, { id: tick, label, type: "yesno" }], totals: [sum("all", "n")] });
+  const board = (s: AppSpec, values: TellRow["values"]) => {
+    const p = addStep(startPending("a", s, {}), { ok: true, heard: "", rows: [row(values)], renames: [], did: [] }, now);
+    return buildShopBoard(s, p.data, now).strips[0]!;
+  };
+  it("a box for the advance makes nobody late, and the count stays", () => {
+    const s = board(list("advance_paid", "Gave advance"), { person: "Ravi", n: 6, due_date: "2026-12-30", due_time: "06:00" });
+    expect([s.tone, s.icon]).toEqual(["plain", "person"]);
+    expect(s.amount).toContain("6");
+    expect(s.detail).toContain("6:00 AM");
+  });
+  it("work that isn't finished is still red", () => {
+    expect(board(list("is_done", "Done"), { person: "Ravi", n: 6 }).tone).toBe("due");
+  });
+  it("an hour nobody said is not made up next to a day", () => {
+    const p = addStep(startPending("a", list("x", "Urgent"), {}), { ok: true, heard: "", rows: [row({ person: "Ravi", due_date: "2026-12-30" })], renames: [], did: [] }, now);
+    expect(p.data.main!.records[0]!.values.due_time).toBeUndefined();
+  });
+});
+
+it("money received leaves out what is still to come", () => {
+  const fees = spec({ fields: [{ id: "person", label: "Name", type: "person" }, { id: "amount", label: "Fee", type: "money" }, { id: "paid", label: "Paid", type: "yesno" }], totals: [{ ...sum("left", "amount"), where: { field: "paid", is: false } }] });
+  const records = [[500, true], [300, false], [800, true]].map(([amount, paid], i) => ({ id: String(i), created: now.getTime(), values: { person: "Arun", amount: amount!, paid: paid! } }));
+  const got = answerLookup(fees, { records, settings: {} }, { what: "sum", ref: "amount" }, now);
+  expect([got.label, got.headline]).toEqual(["Paid", "₹1,300"]);
+});
+
+it("somebody who says Friday is nobody", () => {
+  const book = spec({ fields: [{ id: "review", label: "Review", type: "person" }, { id: "due", label: "Due", type: "date" }, { id: "minutes", label: "Minutes", type: "number" }, { id: "is_done", label: "Done", type: "yesno" }] });
+  const rows = aboutSomebody([row({ due: "2027-01-02", is_done: false }), row({ review: "भाई", due: "2026-12-30" }), row({ review: "Varun", minutes: 45 })], book);
+  expect(rows.map((r) => r.values)).toEqual([{ review: "Varun", minutes: 45 }]);
 });

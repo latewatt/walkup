@@ -27,7 +27,7 @@ import {
 } from "./tell-prompt.js";
 import { plainList, plainMoney } from "./plain-list.js";
 import { withoutRecords } from "./redact.js";
-import { GROUP_RE, isPayWord, isTopic, leftOut, NOT_PAID_RE as UNPAID_RE, PAID_RE, sideSaid, squareWithWords, WAGE_RE, saysADay, withoutUnsaidProduct, withRoomForWords, leftUnsaid, cleanRows, smallLeft } from "./settle.js";
+import { GROUP_RE, isPayWord, isTopic, leftOut, NOT_PAID_RE as UNPAID_RE, PAID_RE, sideSaid, squareWithWords, WAGE_RE, saysADay, withoutUnsaidProduct, withRoomForWords, leftUnsaid, aboutSomebody, cleanRows, smallLeft } from "./settle.js";
 import { earnsAndSpends, fitToWords, splitPartPayment } from "./fit.js";
 import { kindOf, type AskedPart } from "./kind.js";
 import { inferLangFromTranscript, isGenuineCannotRequest, textToReply, wholeSpokenNumbers } from "./understand.js";
@@ -2207,6 +2207,10 @@ const ONE_SUM_RE = /\bminus\b|\bprofit\b|\bnet\b|घटा|मुनाफ|ब�
  */
 export async function tellFirst(opts: Parameters<typeof designFirst>[0], simple: AppSpec | null): Promise<TellResult | null> {
   const res = await designFirst(opts, simple).catch(() => null);
+  if (res?.newDoc) {
+    res.rows = aboutSomebody(res.rows, res.newDoc);
+    splitPartPayment(res.rows, res.newDoc, opts.text);
+  }
   const { plan } = opts;
   const need = plan?.parts?.[0];
   if (!plan?.records || !need || (plan.parts?.length ?? 0) > 1 || isPage(opts.text) || extractNumbersFromTranscript(opts.text).size === 0) return res;
@@ -2367,7 +2371,7 @@ async function tellBest(opts: Parameters<typeof tell>[0]): Promise<TellResult> {
   const wish = said?.kind === "change" || (first.command?.action.do === "ask" && !asksSomething && WANTS_IT_RE.test(text) && !QUESTION_RE.test(text));
   if (doc && said && first.command?.action.do === "ask") {
     // Something that happened, taken for a question: "alert from the payment service, 25 minutes gone"
-    if (said.kind === "record" && !asksSomething) {
+    if ((said.kind === "record" || (saysADay(text) && !QUESTION_RE.test(text))) && !asksSomething) {
       const told = await tell({ ...opts, plan: { ...EMPTY_PLAN, records: true } }).catch(() => null);
       if (told && told.rows.length > 0) return { ...told, costInr: told.costInr + first.costInr, calls: told.calls + first.calls };
     }
@@ -2389,6 +2393,14 @@ async function tellBest(opts: Parameters<typeof tell>[0]): Promise<TellResult> {
   // A question that was written down as a note
   if (doc && said?.kind === "question" && said.asks.length > 0 && !first.command && !first.newDoc && extractNumbersFromTranscript(text).size === 0 && first.rows.every((r) => Object.values(r.values).every((v) => typeof v === "string"))) {
     return { rows: [], renames: [], did: [], command: { part: said.asks[0]!.part, action: { do: "ask", lookup: said.asks[0]!.lookup }, asks: said.asks }, costInr: first.costInr, calls: first.calls };
+  }
+  // Something to write down is no reason for one more box when there is a place for words already
+  if (doc && said?.kind === "record" && first.newDoc && !isPartsApp(first.newDoc) && !isPartsApp(doc) && first.rows.length > 0 && doc.fields.some((f) => f.type === "text")) {
+    const added = first.newDoc.fields.filter((f) => !doc.fields.some((o) => o.id === f.id));
+    if (added.length > 0 && added.every((f) => f.type === "text")) {
+      const told = await tell({ ...opts, plan: { ...EMPTY_PLAN, records: true } }).catch(() => null);
+      if (told && told.rows.length > 0 && missedNumbers(text, told.rows).length <= missedNumbers(text, first.rows).length) return { ...told, costInr: told.costInr + first.costInr, calls: told.calls + first.calls };
+    }
   }
   // "Murugan's door": what is written about one of them is no box for all of them
   if (doc && first.newDoc && isPartsApp(first.newDoc)) {

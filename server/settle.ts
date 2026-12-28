@@ -102,6 +102,9 @@ const onlyADay = (v: unknown): boolean => typeof v === "string" && /\p{L}/u.test
 /** Something with a day in it has happened or has to be done. It is no wish for the app alone. */
 export const saysADay = (text: string): boolean => A_DAY_RE.test(text);
 
+/** What you call anybody you talk to */
+const CALLED_RE = /^(?:bhai|bhaiya|yaar|boss|sir|madam|anna|akka|भाई|भैया|यार|सर|मैडम|भाऊ|दादा|தம்பி|அண்ணா|சார்|అన్నా|సార్|ಅಣ್ಣಾ|ಸಾರ್|ചേട്ടാ|സാർ|ভাই|দাদা|স্যার|ભાઈ|સાહેબ|ਭਾਈ|ਵੀਰੇ|ਸਰ|ଭାଇ|ସାର୍|client|customer|someone|somebody|कोई|कोणी|யாரோ|ఎవరో|ಯಾರೋ|ആരോ|কেউ|કોઈ|ਕੋਈ|କେହି)$/iu;
+
 /** The name of a box is not what goes in it, the same words don't go in two boxes, and one thing is one row */
 export function cleanRows(rows: readonly TellRow[], doc: AppDoc): TellRow[] {
   const specs = new Map(partsOf(doc).map((p) => [p.id, p.spec]));
@@ -121,6 +124,12 @@ export function cleanRows(rows: readonly TellRow[], doc: AppDoc): TellRow[] {
       else seen.add(plain(v));
     }
   }
+  // "Megha stopped by for 9 minutes" cut in two, the second time without Megha
+  rows = rows.filter((r) => {
+    const who = specs.get(r.part)?.fields.find((f) => f.type === "person")?.id;
+    if (!who || r.mode !== "add" || r.values[who] !== undefined || Object.keys(r.values).length < 2) return true;
+    return !rows.some((o) => o !== r && o.part === r.part && o.values[who] !== undefined && Object.entries(r.values).every(([k, v]) => o.values[k] === v || (typeof v === "string" && plain(o.values[k] ?? "").includes(plain(v)))));
+  });
   // "3 full cans at Ramesh's, took 2 empty ones" came back as a row with the name and one without
   return rows.filter((r) => {
     const spec = specs.get(r.part);
@@ -133,6 +142,18 @@ export function cleanRows(rows: readonly TellRow[], doc: AppDoc): TellRow[] {
     if (named.length !== 1 || !given.every(([k, v]) => named[0]!.values[k] === undefined || named[0]!.values[k] === v)) return true;
     Object.assign(named[0]!.values, r.values);
     return false;
+  });
+}
+
+/** "One client says tomorrow, somebody else says Friday" in the first story tells how it goes, not about anybody */
+export function aboutSomebody(rows: readonly TellRow[], doc: AppDoc): TellRow[] {
+  const specs = new Map(partsOf(doc).map((p) => [p.id, p.spec]));
+  return rows.filter((r) => {
+    const spec = specs.get(r.part);
+    if ((spec?.kind !== "list" && spec?.kind !== "jobs") || r.mode !== "add") return true;
+    const boxes = spec.fields.filter((f) => f.type === "person" || f.type === "text");
+    if (boxes.length === 0 || boxes.some((f) => r.values[f.id] && !CALLED_RE.test(String(r.values[f.id]).trim()))) return true;
+    return Object.entries(r.values).some(([k, v]) => typeof v === "number" || v === true || !["date", "yesno", "person", "text"].includes(spec.fields.find((f) => f.id === k)?.type ?? ""));
   });
 }
 
