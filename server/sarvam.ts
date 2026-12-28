@@ -195,6 +195,8 @@ export interface SpeakInput {
   languageCode: string;
   speaker?: string;
   speechSampleRate?: number;
+  /** A small file to send to somebody. Everything else is wav. */
+  mp3?: boolean;
   enablePreprocessing?: boolean;
   pace?: number;
 }
@@ -542,6 +544,7 @@ export function createSarvamClient(options: SarvamClientOptions = {}): SarvamCli
         speech_sample_rate: input.speechSampleRate ?? 16_000,
         enable_preprocessing: input.enablePreprocessing ?? true,
       };
+      if (input.mp3) bodyPayload.output_audio_codec = "mp3";
       if (input.speaker) {
         bodyPayload.speaker = input.speaker;
       }
@@ -577,7 +580,7 @@ export function createSarvamClient(options: SarvamClientOptions = {}): SarvamCli
 
       return {
         audio,
-        mime: "audio/wav",
+        mime: input.mp3 ? "audio/mpeg" : "audio/wav",
         requestId,
         charCount,
         costInr,

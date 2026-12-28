@@ -47,7 +47,7 @@ const NOW = new Date(2026, 11, 28, 10, 0, 0);
 // ==================== 1. SHOP WORDS ====================
 
 describe("src/shop/words.ts: getShopWords across all 11 languages", () => {
-  const STRING_KEYS: ReadonlyArray<Exclude<keyof ShopWords, "cannotUse">> = [
+  const STRING_KEYS: ReadonlyArray<Exclude<keyof ShopWords, "cannotUse" | "owesNothing" | "notWritten">> = [
     "talk",
     "tellMe",
     "anythingElse",

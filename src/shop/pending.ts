@@ -1,11 +1,14 @@
 import { applyTellPure, commitChangeToStore, type ApplyTellResult, type DocData, type TellCommitSnapshot } from "../lib/applyTell";
-import { namesMatchExact } from "../lib/people";
+import { findPaymentYesNoField, namesMatchExact, recordMatchesPerson } from "../lib/people";
 import { partitionTellForKeep, sanitizeTellReply, startTimersFromTellRows } from "../lib/timerTell";
 import { extractNumbersFromTranscript, normalizeIndicDigits } from "../../server/numbers";
 import { NOT_PAID_RE, PAID_RE } from "../../server/settle";
 import { loosePhoneticKey, matchKnownName } from "../logic/names";
-import { dueList, effectiveSettings, markDone } from "../logic/compute";
-import { PEOPLE_PART, partsOf, type AppDoc, type AppPart } from "../parts";
+import { computePersonBalances, dueList, effectiveSettings, markDone } from "../logic/compute";
+import { localDateKey } from "../logic/format";
+import { createRecordId } from "../renderer/store";
+import { owedBy } from "./asks";
+import { isPartsApp, PEOPLE_PART, partsOf, type AppDoc, type AppPart } from "../parts";
 import type { TellReply, TellRow } from "../tell-types";
 import type { UseAction } from "../use-types";
 
@@ -157,6 +160,38 @@ export function plainFix(p: Pending, said: string, justNamed: string | null, now
   if (named.length !== 1 || !paid || !(pays || not) || typeof row.values[paid] !== "boolean" || row.values[paid] === !not) return null;
   return change({ [paid]: !not }, paid);
 }
+/**
+ * "Selvi's rent is 7,000, not paid" is written twice: what she owes, and her monthly rent.
+ * When one of them is corrected the other goes with it, or two amounts stand next to each other.
+ */
+export function carryAmount(before: Pending, after: Pending, now: Date): Pending {
+  const facts = new Set((isPartsApp(after.doc) ? (after.doc.people?.facts ?? []) : []).filter((f) => f.type === "money").map((f) => f.id));
+  if (facts.size === 0) return after;
+  const amounts = (p: Pending, name: string): number[] =>
+    partsOf(p.doc).flatMap((part) => {
+      const key = personFieldOf(part);
+      const money = part.spec.fields.filter((f) => f.type === "money" && f.formula === undefined);
+      return (p.data[part.id]?.records ?? [])
+        .filter((r) => key !== undefined && namesMatchExact(String(r.values[key] ?? ""), name))
+        .flatMap((r) => money.map((f) => r.values[f.id]).filter((v): v is number => typeof v === "number"));
+    });
+  let moved = false;
+  const steps = after.steps.map((s) => ({
+    ...s,
+    rows: s.rows.map((r) => {
+      const name = r.part === PEOPLE_PART ? rowName(after.doc, r) : null;
+      if (!name) return r;
+      const [was, is] = [amounts(before, name), amounts(after, name)];
+      if (was.length !== 1 || is.length !== 1 || was[0] === is[0]) return r;
+      const same = Object.entries(r.values).filter(([k, v]) => facts.has(k) && v === was[0]);
+      if (same.length === 0) return r;
+      moved = true;
+      return { ...r, values: { ...r.values, ...Object.fromEntries(same.map(([k]) => [k, is[0]!])) } };
+    }),
+  }));
+  return moved ? replay(after, steps, now) : after;
+}
+
 /** "A quarter less than two hundred", "fifty more", "for each": sums and extras are read with care */
 const PART_RE = /\b(?:more|less|each|and|also|half|per|minus|plus|litres?|liters?|kg|chairs?|pieces?)\b|पौने|और|ज़्यादा|ज्यादा|कम|लीटर|किलो|कुर्सी|पीस|மேலும்|லிட்டர்|ಲೀಟರ್|ಮತ್ತು|మరియు|లీటర్/iu;
 
@@ -258,4 +293,31 @@ export function markPartDone(doc: AppDoc, data: DocData, partId: string, name: s
   const next = markDone(spec, state, target, now);
   if (next === state) return null;
   return { ...data, [partId]: { records: next.records, meta: { ...bucket.meta, ...(next.turn ? { turn: next.turn } : {}) } } };
+}
+
+/** The money somebody owed has come: their open rows are paid. Null when that can't be written down exactly. */
+export function markPaid(doc: AppDoc, data: DocData, name: string, now: Date): DocData | null {
+  if (!((owedBy(doc, data, name) ?? 0) > 0)) return null;
+  const next: DocData = { ...data };
+  for (const { id, spec } of partsOf(doc)) {
+    const bucket = data[id];
+    if (!bucket) continue;
+    const box = findPaymentYesNoField(spec);
+    if (box) {
+      next[id] = {
+        ...bucket,
+        records: bucket.records.map((r) =>
+          recordMatchesPerson(spec, r, name) && !r.values[box.yesNoField.id] ? { ...r, updated: now.getTime(), values: { ...r.values, [box.yesNoField.id]: true } } : r),
+      };
+    } else if (spec.balance && spec.balance.side !== "i_owe") {
+      const { person, amount } = spec.balance;
+      const owed = computePersonBalances(spec, bucket.records).find((b) => b.paise > 0 && namesMatchExact(b.name, name));
+      if (!owed) continue;
+      const dates = spec.fields.filter((f) => f.type === "date").map((f) => [f.id, localDateKey(now)]);
+      next[id] = { ...bucket, records: [{ id: createRecordId(), created: now.getTime(), direction: "got", values: { ...Object.fromEntries(dates), [person]: owed.name, [amount]: owed.paise / 100 } }, ...bucket.records] };
+    } else if (spec.kind === "jobs") {
+      next[id] = { ...bucket, records: bucket.records.map((r) => (!r.done && recordMatchesPerson(spec, r, name) ? { ...r, done: true, doneAt: now.getTime(), updated: now.getTime() } : r)) };
+    }
+  }
+  return owedBy(doc, next, name) === 0 ? next : null;
 }

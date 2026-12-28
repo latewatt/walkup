@@ -18,7 +18,8 @@ import { ShopBoard } from "./ShopBoard";
 import { Shutter } from "./Shutter";
 import { EXAMPLE_SAYBACK, exampleIo } from "./example";
 import { ShopTalk, type ShopIo, type ShopState } from "./talk";
-import { buzz, loadPrompts, playPrompt, playSound, playUrl, say, stopVoice } from "./voice";
+import { buzz, loadPrompts, makeClip, playClip, playPrompt, playSound, playUrl, say, stopVoice } from "./voice";
+import { QrScreen, SendButton, savedUpiId, UpiForm } from "./Helpers";
 import { getShopWords, startLang } from "./words";
 import "./shop.css";
 
@@ -81,13 +82,16 @@ export function ShopScreen({ appId, publicOrigin, onNavigate }: ShopScreenProps)
 
   if (!talkRef.current) {
     realIo.current = {
-        ear: new ShopEar(),
+      ear: new ShopEar(),
       hear: (p, signal) => hearAudioPiece(p.blob, p.mime, p.durationMs, signal),
       paint: paintText,
       make: (text, lang) => makeFromText(text, lang, null, undefined, { spoken: true }),
       tell: (o) => tellApp(o),
       prompt: playPrompt,
       say,
+      clip: makeClip,
+      playClip,
+      upiId: savedUpiId,
       stopVoice,
       sound: (kind) => {
         playSound(kind);
@@ -179,6 +183,8 @@ export function ShopScreen({ appId, publicOrigin, onNavigate }: ShopScreenProps)
     await talk.useIo(io);
     setExample(true);
     await talk.start();
+    // Saved, and then one more sentence: the reminder
+    if (talk.uses(io) && talk.state.saved) await talk.start();
     if (talk.uses(io)) await stopExample();
   }, [talk, stopExample]);
 
@@ -270,6 +276,7 @@ export function ShopScreen({ appId, publicOrigin, onNavigate }: ShopScreenProps)
             <span>{caption}</span>
           </div>
         )}
+        {s.share && <SendButton share={s.share} lang={s.lang} />}
         <button type="button" class="sh-mic" onClick={tap} aria-label={s.listening ? words.stop : words.talk} aria-pressed={s.listening} data-testid="shop-mic">
           <span ref={ring} class="sh-ring" />
           {s.phase === "making" && <span class="sh-spin" />}
@@ -293,8 +300,19 @@ export function ShopScreen({ appId, publicOrigin, onNavigate }: ShopScreenProps)
           <button type="button" class="sh-side sh-side--r sh-side--big sh-side--yes" onClick={() => void talk.yes()} data-testid="shop-yes">{words.yes}</button>
         </>
       )}
-      {open && !s.busy && !s.byTap && (
+      {open && !s.busy && !s.byTap && !s.share && (
         <button type="button" class="sh-side sh-side--l" onClick={() => onNavigate("/")} data-testid="shop-new">{words.newOne}</button>
+      )}
+      {s.qr && <QrScreen qr={s.qr} lang={s.lang} listening={s.listening} onPaid={() => void talk.paid()} onClose={() => talk.closeHelp()} />}
+      {s.upiFor !== null && (
+        <UpiForm
+          lang={s.lang}
+          onBack={() => talk.closeHelp()}
+          onDone={() => {
+            unlockAudioSession();
+            talk.showQr(s.upiFor!);
+          }}
+        />
       )}
       {example && <div class="sh-tag">{words.example}</div>}
       {typing !== null && (

@@ -1105,6 +1105,9 @@ export function daySummary(
   let totalPendingPaise = 0;
   let iOwePendingPaise = 0;
   const owedByPerson: Array<{ name: string; paise: number }> = [];
+  // "Nothing is pending" is only said where what is pending is written, and every amount is known
+  let tracksPending = false;
+  let unknownPending = false;
 
   for (const part of partsOf(doc)) {
     const spec = part.spec;
@@ -1143,6 +1146,7 @@ export function daySummary(
     // --- Payment yes/no list part ---
     const payment = findPaymentYesNoField(spec);
     if (payment) {
+      tracksPending = true;
       for (const r of todayRecs) {
         const vals = withComputed(spec, r.values, eff, { keepSaved: true });
         const amt = Number(vals[payment.moneyField.id] ?? 0);
@@ -1164,7 +1168,7 @@ export function daySummary(
             totalPendingPaise += p;
             const who = extractPersonName(spec, r);
             if (who) addPersonPaise(owedByPerson, who, p);
-          }
+          } else if (typeof vals[payment.moneyField.id] !== "number") unknownPending = true;
         }
       }
       continue;
@@ -1172,6 +1176,7 @@ export function daySummary(
 
     // --- Balance part ---
     if (spec.kind === "balance" && spec.balance) {
+      tracksPending = true;
       const side = spec.balance.side ?? "they_owe";
       for (const r of todayRecs) {
         const vals = withComputed(spec, r.values, eff, { keepSaved: true });
@@ -1227,6 +1232,7 @@ export function daySummary(
     // --- Jobs part ---
     const openJobMoneyId = findOpenJobMoneyField(spec);
     if (openJobMoneyId) {
+      tracksPending = true;
       for (const r of todayRecs) {
         newWrittenCount += 1;
         if (!r.done) {
@@ -1311,7 +1317,7 @@ export function daySummary(
     }
   } else if (iOwePendingPaise > 0) {
     sentences.push(copy.iOwePending(formatMoneyPaise(iOwePendingPaise)));
-  } else {
+  } else if (tracksPending && !unknownPending) {
     sentences.push(copy.nothingPending);
   }
 

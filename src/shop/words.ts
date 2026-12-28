@@ -33,6 +33,16 @@ export interface ShopWords {
   example: string;
   yes: string;
   no: string;
+  whom: string;
+  nobodyOwes: string;
+  owesNothing: (name: string) => string;
+  /** The app has no amount to go by. Never the same as owing nothing. */
+  notWritten: (name: string) => string;
+  sendIt: string;
+  upiAsk: string;
+  upiNote: string;
+  sayWhenPaid: string;
+  gotMoney: string;
 }
 
 function makeWords(
@@ -67,6 +77,15 @@ function makeWords(
 
 export const SHOP_WORDS: Record<UiLang, ShopWords> = {
   en: makeWords("en", {
+    whom: "Whom?",
+    nobodyOwes: "Nobody owes anything",
+    owesNothing: (n) => `${n} owes nothing`,
+    notWritten: (n) => `I don't have what ${n} owes written down`,
+    sendIt: "Send on WhatsApp",
+    upiAsk: "Type your UPI ID",
+    upiNote: "It stays on this phone. The money comes to this ID.",
+    sayWhenPaid: "Say yes when the money has come",
+    gotMoney: "Money has come",
     yes: "Yes",
     no: "No",
     missed: "Part of what you said was not heard",
@@ -88,6 +107,15 @@ export const SHOP_WORDS: Record<UiLang, ShopWords> = {
     newOne: "New",
   }),
   hi: makeWords("hi", {
+    whom: "किसको?",
+    nobodyOwes: "किसी का कुछ बाकी नहीं है",
+    owesNothing: (n) => `${n} का कुछ बाकी नहीं है`,
+    notWritten: (n) => `${n} के कितने बाकी हैं, यह लिखा नहीं है`,
+    sendIt: "WhatsApp पर भेजें",
+    upiAsk: "अपनी UPI ID लिखिए",
+    upiNote: "यह इसी फ़ोन में रहती है। पैसे इसी ID पर आएँगे।",
+    sayWhenPaid: "पैसे आ जाएँ तो हाँ बोलिए",
+    gotMoney: "पैसे आ गए",
     yes: "हाँ",
     no: "नहीं",
     missed: "आपकी बात का एक हिस्सा सुनाई नहीं दिया",
@@ -109,6 +137,15 @@ export const SHOP_WORDS: Record<UiLang, ShopWords> = {
     newOne: "नया",
   }),
   kn: makeWords("kn", {
+    whom: "ಯಾರಿಗೆ?",
+    nobodyOwes: "ಯಾರದ್ದೂ ಏನೂ ಬಾಕಿ ಇಲ್ಲ",
+    owesNothing: (n) => `${n} ಅವರದ್ದು ಏನೂ ಬಾಕಿ ಇಲ್ಲ`,
+    notWritten: (n) => `${n} ಅವರದ್ದು ಎಷ್ಟು ಬಾಕಿ ಎಂದು ಬರೆದಿಲ್ಲ`,
+    sendIt: "WhatsApp ನಲ್ಲಿ ಕಳುಹಿಸಿ",
+    upiAsk: "ನಿಮ್ಮ UPI ID ಬರೆಯಿರಿ",
+    upiNote: "ಇದು ಈ ಫೋನ್‌ನಲ್ಲೇ ಇರುತ್ತದೆ. ಹಣ ಈ ID ಗೆ ಬರುತ್ತದೆ.",
+    sayWhenPaid: "ಹಣ ಬಂದ ಮೇಲೆ ಹೌದು ಎನ್ನಿ",
+    gotMoney: "ಹಣ ಬಂತು",
     yes: "ಹೌದು",
     no: "ಇಲ್ಲ",
     missed: "ನೀವು ಹೇಳಿದ ಒಂದು ಭಾಗ ಕೇಳಿಸಲಿಲ್ಲ",
@@ -130,6 +167,15 @@ export const SHOP_WORDS: Record<UiLang, ShopWords> = {
     newOne: "ಹೊಸದು",
   }),
   ta: makeWords("ta", {
+    whom: "யாருக்கு?",
+    nobodyOwes: "யாரும் எதுவும் தர வேண்டியதில்லை",
+    owesNothing: (n) => `${n} எதுவும் தர வேண்டியதில்லை`,
+    notWritten: (n) => `${n} எவ்வளவு தரணும்னு எழுதப்படவில்லை`,
+    sendIt: "WhatsApp-ல் அனுப்பு",
+    upiAsk: "உங்கள் UPI ID எழுதுங்க",
+    upiNote: "இது இந்த போனிலேயே இருக்கும். பணம் இந்த ID-க்கு வரும்.",
+    sayWhenPaid: "பணம் வந்ததும் ஆமாம் சொல்லுங்க",
+    gotMoney: "பணம் வந்தாச்சு",
     yes: "ஆமாம்",
     no: "இல்லை",
     missed: "நீங்கள் சொன்னதில் ஒரு பகுதி கேட்கவில்லை",
@@ -151,6 +197,15 @@ export const SHOP_WORDS: Record<UiLang, ShopWords> = {
     newOne: "புதிது",
   }),
   te: makeWords("te", {
+    whom: "ఎవరికి?",
+    nobodyOwes: "ఎవరూ ఏమీ ఇవ్వాల్సింది లేదు",
+    owesNothing: (n) => `${n} ఏమీ ఇవ్వాల్సింది లేదు`,
+    notWritten: (n) => `${n} ఎంత ఇవ్వాలో రాసి లేదు`,
+    sendIt: "WhatsApp లో పంపండి",
+    upiAsk: "మీ UPI ID రాయండి",
+    upiNote: "ఇది ఈ ఫోన్‌లోనే ఉంటుంది. డబ్బు ఈ ID కి వస్తుంది.",
+    sayWhenPaid: "డబ్బు వచ్చాక అవును అనండి",
+    gotMoney: "డబ్బు వచ్చింది",
     yes: "అవును",
     no: "కాదు",
     missed: "మీరు చెప్పినదాంట్లో కొంత వినపడలేదు",
@@ -172,6 +227,15 @@ export const SHOP_WORDS: Record<UiLang, ShopWords> = {
     newOne: "కొత్తది",
   }),
   bn: makeWords("bn", {
+    whom: "কাকে?",
+    nobodyOwes: "কারও কিছু বাকি নেই",
+    owesNothing: (n) => `${n}-এর কিছু বাকি নেই`,
+    notWritten: (n) => `${n}-এর কত বাকি, তা লেখা নেই`,
+    sendIt: "WhatsApp-এ পাঠান",
+    upiAsk: "আপনার UPI ID লিখুন",
+    upiNote: "এটা এই ফোনেই থাকে। টাকা এই ID-তে আসবে।",
+    sayWhenPaid: "টাকা এলে হ্যাঁ বলুন",
+    gotMoney: "টাকা এসেছে",
     yes: "হ্যাঁ",
     no: "না",
     missed: "আপনার কথার একটা অংশ শোনা যায়নি",
@@ -193,6 +257,15 @@ export const SHOP_WORDS: Record<UiLang, ShopWords> = {
     newOne: "নতুন",
   }),
   mr: makeWords("mr", {
+    whom: "कोणाला?",
+    nobodyOwes: "कोणाचेही काही बाकी नाही",
+    owesNothing: (n) => `${n} यांचे काही बाकी नाही`,
+    notWritten: (n) => `${n} यांचे किती बाकी आहे ते लिहिलेले नाही`,
+    sendIt: "WhatsApp वर पाठवा",
+    upiAsk: "तुमचा UPI ID लिहा",
+    upiNote: "हा याच फोनमध्ये राहतो. पैसे याच ID वर येतील.",
+    sayWhenPaid: "पैसे आले की हो म्हणा",
+    gotMoney: "पैसे आले",
     yes: "हो",
     no: "नाही",
     missed: "तुमच्या बोलण्याचा एक भाग ऐकू आला नाही",
@@ -214,6 +287,15 @@ export const SHOP_WORDS: Record<UiLang, ShopWords> = {
     newOne: "नवीन",
   }),
   gu: makeWords("gu", {
+    whom: "કોને?",
+    nobodyOwes: "કોઈનું કંઈ બાકી નથી",
+    owesNothing: (n) => `${n} નું કંઈ બાકી નથી`,
+    notWritten: (n) => `${n} ના કેટલા બાકી છે તે લખેલું નથી`,
+    sendIt: "WhatsApp પર મોકલો",
+    upiAsk: "તમારું UPI ID લખો",
+    upiNote: "આ આ જ ફોનમાં રહે છે. પૈસા આ ID પર આવશે.",
+    sayWhenPaid: "પૈસા આવે એટલે હા બોલો",
+    gotMoney: "પૈસા આવી ગયા",
     yes: "હા",
     no: "ના",
     missed: "તમારી વાતનો એક ભાગ સંભળાયો નહીં",
@@ -235,6 +317,15 @@ export const SHOP_WORDS: Record<UiLang, ShopWords> = {
     newOne: "નવું",
   }),
   ml: makeWords("ml", {
+    whom: "ആർക്ക്?",
+    nobodyOwes: "ആരും ഒന്നും തരാനില്ല",
+    owesNothing: (n) => `${n} ഒന്നും തരാനില്ല`,
+    notWritten: (n) => `${n} എത്ര തരാനുണ്ടെന്ന് എഴുതിയിട്ടില്ല`,
+    sendIt: "WhatsApp-ൽ അയയ്ക്കുക",
+    upiAsk: "നിങ്ങളുടെ UPI ID എഴുതുക",
+    upiNote: "ഇത് ഈ ഫോണിൽ മാത്രം. പണം ഈ ID-യിലേക്ക് വരും.",
+    sayWhenPaid: "പണം വന്നാൽ അതെ എന്ന് പറയൂ",
+    gotMoney: "പണം വന്നു",
     yes: "അതെ",
     no: "അല്ല",
     missed: "നിങ്ങൾ പറഞ്ഞതിൽ ഒരു ഭാഗം കേട്ടില്ല",
@@ -256,6 +347,15 @@ export const SHOP_WORDS: Record<UiLang, ShopWords> = {
     newOne: "പുതിയത്",
   }),
   pa: makeWords("pa", {
+    whom: "ਕਿਸ ਨੂੰ?",
+    nobodyOwes: "ਕਿਸੇ ਦਾ ਕੁਝ ਬਾਕੀ ਨਹੀਂ",
+    owesNothing: (n) => `${n} ਦਾ ਕੁਝ ਬਾਕੀ ਨਹੀਂ`,
+    notWritten: (n) => `${n} ਦੇ ਕਿੰਨੇ ਬਾਕੀ ਹਨ, ਇਹ ਲਿਖਿਆ ਨਹੀਂ ਹੈ`,
+    sendIt: "WhatsApp ਤੇ ਭੇਜੋ",
+    upiAsk: "ਆਪਣੀ UPI ID ਲਿਖੋ",
+    upiNote: "ਇਹ ਇਸੇ ਫ਼ੋਨ ਵਿੱਚ ਰਹਿੰਦੀ ਹੈ। ਪੈਸੇ ਇਸੇ ID ਤੇ ਆਉਣਗੇ।",
+    sayWhenPaid: "ਪੈਸੇ ਆ ਜਾਣ ਤਾਂ ਹਾਂ ਬੋਲੋ",
+    gotMoney: "ਪੈਸੇ ਆ ਗਏ",
     yes: "ਹਾਂ",
     no: "ਨਹੀਂ",
     missed: "ਤੁਹਾਡੀ ਗੱਲ ਦਾ ਇੱਕ ਹਿੱਸਾ ਸੁਣਿਆ ਨਹੀਂ ਗਿਆ",
@@ -277,6 +377,15 @@ export const SHOP_WORDS: Record<UiLang, ShopWords> = {
     newOne: "ਨਵਾਂ",
   }),
   od: makeWords("od", {
+    whom: "କାହାକୁ?",
+    nobodyOwes: "କାହାର କିଛି ବାକି ନାହିଁ",
+    owesNothing: (n) => `${n}ଙ୍କର କିଛି ବାକି ନାହିଁ`,
+    notWritten: (n) => `${n}ଙ୍କର କେତେ ବାକି ଅଛି, ତାହା ଲେଖା ନାହିଁ`,
+    sendIt: "WhatsApp ରେ ପଠାନ୍ତୁ",
+    upiAsk: "ଆପଣଙ୍କ UPI ID ଲେଖନ୍ତୁ",
+    upiNote: "ଏହା ଏହି ଫୋନରେ ହିଁ ରହେ। ଟଙ୍କା ଏହି ID କୁ ଆସିବ।",
+    sayWhenPaid: "ଟଙ୍କା ଆସିଲେ ହଁ କୁହନ୍ତୁ",
+    gotMoney: "ଟଙ୍କା ଆସିଗଲା",
     yes: "ହଁ",
     no: "ନା",
     missed: "ଆପଣଙ୍କ କଥାର କିଛି ଅଂଶ ଶୁଣାଗଲା ନାହିଁ",

@@ -12,8 +12,11 @@ import { formatClock } from "../logic/format";
 import { formatSpokenDuration } from "../renderer/strings";
 import type { TellReply } from "../tell-types";
 import { readSpokenAnswer } from "./answer";
+import { daySummary, owedBy, readAsk, reminderText, type ShopAsk } from "./asks";
+import { saysMoneyCame } from "./moneyCame";
+import { upiLink } from "./upi";
 import type { Ear, EarCallbacks } from "./ear";
-import { addStep, asCorrection, answerOpen, commandRows, markPartDone, pendingReply, plainFix, replay, rowName, savePending, startPending, type Pending } from "./pending";
+import { addStep, asCorrection, answerOpen, carryAmount, commandRows, markPaid, markPartDone, pendingReply, plainFix, replay, rowName, savePending, startPending, type Pending } from "./pending";
 import { Said, type HearFn } from "./said";
 import { buildSayBack } from "./sayback";
 import type { PromptName } from "./voice";
@@ -47,6 +50,12 @@ export interface ShopState {
   /** Typed, so they answer with a tap instead of their voice */
   byTap: boolean;
   answer: { headline: string; label: string; detail?: string } | null;
+  /** A polite message that is ready. Only their own tap sends it. */
+  share: { name: string; text: string; clip: Blob | null } | null;
+  /** The code on the screen for the person who is paying */
+  qr: { name: string; amount: number; link: string; id: string } | null;
+  /** Their own UPI ID is needed once, to show a code for this person */
+  upiFor: string | null;
 }
 
 export interface ShopIo {
@@ -57,6 +66,9 @@ export interface ShopIo {
   tell: (o: { appId: string; text: string; names: string[]; hasRecords: string[]; today: string }) => Promise<TellResult>;
   prompt: (name: PromptName, lang: string) => Promise<void>;
   say: (text: string, lang: string, ticket: string | undefined) => Promise<void>;
+  clip: (text: string, lang: string) => Promise<Blob | null>;
+  playClip: (clip: Blob) => Promise<void>;
+  upiId: () => string | null;
   stopVoice: () => void;
   sound: (kind: "shutter" | "saved") => void;
   onLevel: (level: number) => void;
@@ -96,7 +108,7 @@ export class ShopTalk {
     lang: string,
     private readonly onState: (s: ShopState) => void,
   ) {
-    this.state = { phase: "closed", lang, lines: [], caption: null, listening: false, busy: false, app: null, data: {}, saved: true, focus: null, answer: null, byTap: false };
+    this.state = { phase: "closed", lang, lines: [], caption: null, listening: false, busy: false, app: null, data: {}, saved: true, focus: null, answer: null, byTap: false, share: null, qr: null, upiFor: null };
   }
 
   private set(patch: Partial<ShopState>): void {
@@ -155,7 +167,7 @@ export class ShopTalk {
 
   async openApp(id: string, doc: AppDoc): Promise<void> {
     this.pending = null;
-    this.set({ app: { id, doc }, lang: doc.lang, data: await loadDocDataFromStore(id, doc), phase: "open", saved: true, answer: null, focus: null, caption: null, byTap: false });
+    this.set({ app: { id, doc }, lang: doc.lang, data: await loadDocDataFromStore(id, doc), phase: "open", saved: true, answer: null, focus: null, caption: null, byTap: false, share: null, qr: null, upiFor: null });
   }
 
   /** Gives what is waiting to the check list, where it is kept or changed by hand. */
@@ -188,7 +200,7 @@ export class ShopTalk {
     const run = this.run;
     const fresh = this.state.phase === "closed";
     this.finishNow = false;
-    this.set({ busy: true, answer: null, byTap: false, caption: null, ...(fresh ? { lines: [] } : {}) });
+    this.set({ busy: true, answer: null, byTap: false, caption: null, share: null, qr: null, upiFor: null, ...(fresh ? { lines: [] } : {}) });
     const opened = await this.io.ear.open(this.earCallbacks());
     if (run !== this.run) return;
     if (!opened.ok) {
@@ -523,7 +535,7 @@ export class ShopTalk {
     const quick = plainFix(p, rest, this.sayTo, this.now());
     if (quick) {
       this.set({ caption: { text: rest, by: "person" } });
-      this.pending = quick;
+      this.pending = carryAmount(p, quick, this.now());
       this.showPending();
       return {};
     }
@@ -568,8 +580,11 @@ export class ShopTalk {
     if (next && next !== p && !pendingReply(next).unused?.length && !next.steps.at(-1)?.ask && next.design === p.design && JSON.stringify(shape(next.data)) === JSON.stringify(shape(p.data))) {
       this.pending = { ...p, steps: [...p.steps, { ok: true, heard: rest, rows: [], renames: [], did: [], unused: [rest] }] };
     }
+    const carried = this.pending && carryAmount(p, this.pending, this.now());
+    const same = carried === this.pending;
+    this.pending = carried;
     this.showPending();
-    return { voice: res.voice };
+    return same ? { voice: res.voice } : {};
   }
 
   /** Puts a correction on top of what is waiting. If it answers what was asked, that isn't asked again. */
@@ -610,6 +625,11 @@ export class ShopTalk {
 
   /** The same button, later: adding, correcting, asking, undoing and changing. */
   private async inShop(run: number): Promise<void> {
+    if (this.payer && this.state.app) {
+      const name = this.payer;
+      this.payer = null;
+      return this.showCode(run, this.state.app, name);
+    }
     const heard = await this.hearOut(run, { askMore: false, paint: false, startWaitMs: START_WAIT_MS });
     if (this.gone(run)) return;
     if (!heard?.text) {
@@ -625,6 +645,11 @@ export class ShopTalk {
     const { app } = this.state;
     if (!app) return;
     const data = await loadDocDataFromStore(app.id, app.doc);
+    const ask = heard.missed ? null : readAsk(heard.text, this.names(app.doc, data));
+    if (ask) {
+      this.set({ caption: { text: heard.text, by: "person" } });
+      return this.help(run, app, data, ask, heard.text);
+    }
     const res = await this.tell(app.id, app.doc, data, heard.text);
     if (this.gone(run)) return;
     if (!res.ok) {
@@ -662,6 +687,97 @@ export class ShopTalk {
       return this.speak(back.text, back.spoken, res.voice);
     }
     await this.confirm(run, res.voice);
+  }
+
+  /** A reminder, a code to pay with, or the day in a few sentences. All worked out on the phone. */
+  private async help(run: number, app: { id: string; doc: AppDoc }, data: DocData, ask: ShopAsk, said: string): Promise<void> {
+    const { doc } = app;
+    if (ask.do === "day") {
+      const day = daySummary(doc, data, this.now());
+      return this.speak(day.text, day.spoken);
+    }
+    const names = this.names(doc, data);
+    const owing = names.filter((n) => (owedBy(doc, data, n) ?? 0) > 0);
+    // Two people sound alike: which of them, and what was it for?
+    const what = ask.do === "which" ? (readAsk(said, ask.names.slice(0, 1))?.do === "qr" ? "qr" : "remind") : ask.do;
+    let name = ask.do === "which" ? null : (ask.name ?? (owing.length === 1 ? owing[0]! : null));
+    if (!name) {
+      const choice = ask.do === "which" ? ask.names : owing;
+      if (choice.length === 0) {
+        const unknown = names.find((n) => owedBy(doc, data, n) === null);
+        return this.speakPlain(unknown ? this.words.notWritten(unknown) : this.words.nobodyOwes);
+      }
+      await this.speakPlain(`${this.words.whom} ${choice.slice(0, 4).join(", ")}?`);
+      if (this.gone(run)) return;
+      const heard = await this.hearOut(run, { askMore: false, paint: false, startWaitMs: ANSWER_WAIT_MS });
+      if (this.gone(run)) return;
+      const meant = heard?.text ? choice.filter((n) => mentions(heard.text, [n])) : [];
+      if (meant.length !== 1) return this.speakPlain(heard?.text ? this.words.cannotUse(short(heard.text)) : this.words.didNotHear);
+      name = meant[0]!;
+    }
+    const amount = owedBy(doc, data, name);
+    if (amount === null) return this.speakPlain(this.words.notWritten(name));
+    if (amount <= 0) return this.speakPlain(this.words.owesNothing(name));
+    if (what === "qr") return this.showCode(run, app, name);
+    const message = reminderText({ name, amount, lang: doc.lang });
+    this.set({ caption: { text: message.text, by: "app" }, listening: false, focus: name });
+    const clip = await this.io.clip(message.spoken, doc.lang);
+    if (this.gone(run)) return;
+    // They hear it before they send it
+    this.set({ share: { name, text: message.text, clip } });
+    if (clip) await this.io.playClip(clip);
+  }
+  private speakPlain(text: string): Promise<void> {
+    return this.speak(text, prepareTextForBulbul(text, this.state.lang, this.now()));
+  }
+
+  private payer: string | null = null;
+  /** The UPI ID has been written down, so the code can be shown now */
+  showQr(name: string): void {
+    this.payer = name;
+    void this.converse();
+  }
+
+  private async showCode(run: number, app: { id: string; doc: AppDoc }, name: string): Promise<void> {
+    const amount = owedBy(app.doc, this.state.data, name);
+    if (!amount || amount <= 0) return this.speakPlain(this.words.owesNothing(name));
+    const id = this.io.upiId();
+    if (!id) {
+      this.set({ upiFor: name });
+      return this.speakPlain(this.words.upiAsk);
+    }
+    this.set({ qr: { name, amount, id, link: upiLink({ id, name: id, amount: amount <= 100_000 ? amount : null }) } });
+    await this.speakPlain(this.words.sayWhenPaid);
+    const until = Date.now() + 90_000;
+    while (!this.gone(run) && Date.now() < until) {
+      const heard = await this.hearOut(run, { askMore: false, paint: false, startWaitMs: 30_000 });
+      if (this.gone(run)) return;
+      if (!heard?.text || heard.missed) continue;
+      if (saysMoneyCame(heard.text, this.state.lang)) return this.paid();
+      if (readSpokenAnswer(heard.text, this.state.lang, "confirm").kind === "no") break;
+    }
+    // The code stays. Whoever holds the phone can still tap.
+  }
+
+  /** The money is there. Only their yes gets here. */
+  async paid(): Promise<void> {
+    const { app, qr } = this.state;
+    if (!app || !qr) return;
+    this.run += 1;
+    const run = this.run;
+    this.io.stopVoice();
+    this.io.ear.close();
+    this.set({ qr: null, listening: false, busy: false, focus: qr.name });
+    // Worked out on what is on the phone now, so a payment written down meanwhile isn't written twice
+    const data = await loadDocDataFromStore(app.id, app.doc);
+    if (owedBy(app.doc, data, qr.name) !== qr.amount || !markPaid(app.doc, data, qr.name, this.now())) return this.speakPlain(this.words.notSaved);
+    const { snapshot, result } = await commitChangeToStore(app.id, app.doc, (d) => ({ doc: app.doc, data: markPaid(app.doc, d, qr.name, this.now()) ?? d, migrationUnused: [] }));
+    this.saved(snapshot, result.doc, result.data);
+    if (!this.gone(run)) await this.prompt("saved", this.words.saved);
+  }
+  closeHelp(): void {
+    this.leave();
+    this.set({ share: null, qr: null, upiFor: null, caption: null, focus: null });
   }
 
   private async saveDone(run: number, app: { id: string; doc: AppDoc }, part: string, name: string | undefined): Promise<void> {

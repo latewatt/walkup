@@ -715,6 +715,7 @@ export function createServerApp(options: ServerOptions = {}): Hono {
         text,
         languageCode: lang,
         speaker,
+        ...(body.format === "mp3" && !cacheable ? { mp3: true } : {}),
       });
       actualCostInr = tts.costInr;
       if (cacheable) {

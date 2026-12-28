@@ -206,6 +206,12 @@ function makeShop(opts: {
       activeVoiceResolver = null;
       r?.();
     },
+    clip: async (t) => {
+      said.push(`<${t}>`);
+      return new Blob(["mp3"]);
+    },
+    playClip: async () => void said.push("<played>"),
+    upiId: () => null,
     sound() {},
     onLevel() {},
     onAppId() {},

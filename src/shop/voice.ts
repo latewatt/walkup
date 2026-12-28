@@ -100,6 +100,27 @@ export async function say(text: string, lang: string, ticket: string | undefined
   if (by === "local") await localSpeechOver();
 }
 
+/** One sentence as a sound file, to be heard here first and then sent by the person. Null when it can't be made. */
+export async function makeClip(text: string, lang: string): Promise<Blob | null> {
+  try {
+    const ticket = await fetchVoiceTicket(lang);
+    if (!ticket) return null;
+    const res = await fetch("/api/say", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ text, lang, ticket, format: "mp3" }),
+      signal: AbortSignal.timeout(9000),
+    });
+    return res.ok ? await res.blob() : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function playClip(clip: Blob): Promise<void> {
+  if (!isVoiceSwitchedOff()) await playBuffer(await clip.arrayBuffer());
+}
+
 async function localSpeechOver(): Promise<void> {
   const synth = typeof window !== "undefined" ? window.speechSynthesis : undefined;
   if (!synth) return;

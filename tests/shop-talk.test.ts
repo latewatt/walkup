@@ -54,6 +54,8 @@ class Person implements Ear {
 
 const told = (r: Partial<TellReply>): TellResult => ({ ok: true, heard: "", rows: [], renames: [], did: [], ...r }) as TellResult;
 let n = 0;
+/** What this phone has kept */
+const upi: { id: string | null } = { id: null };
 
 function shop(lines: Array<string | null>, tells: TellResult[] = [], first: TellReply = reply as unknown as TellReply) {
   const id = `test${(n += 1)}`;
@@ -72,6 +74,12 @@ function shop(lines: Array<string | null>, tells: TellResult[] = [], first: Tell
     prompt: async (name) => void said.push(`[${name}]`),
     say: async (t) => void said.push(t),
     stopVoice() {},
+    clip: async (t) => {
+      said.push(`<${t}>`);
+      return new Blob(["mp3"]);
+    },
+    playClip: async () => void said.push("<played>"),
+    upiId: () => upi.id,
     sound() {},
     onLevel() {},
     onAppId() {},
@@ -105,6 +113,66 @@ beforeEach(() => {
     get length() {
       return kept.size;
     },
+  });
+});
+
+describe("asking for the money", () => {
+  const open = async (lines: Array<string | null>) => {
+    const s = shop(["Rahul ने दे दिया, Vishal का बाकी", "बस", "हाँ", ...lines]);
+    await finish(s.talk.start());
+    s.said.length = 0;
+    return s;
+  };
+
+  it("makes a polite message, plays it, and sends nothing by itself", async () => {
+    const s = await open(["Vishal को याद दिलाओ"]);
+    await finish(s.talk.start());
+    expect(s.asked).toEqual([]);
+    expect(s.said).toEqual([expect.stringMatching(/^<.*Vishal.*9500 रुपये.*>$/), "<played>"]);
+    expect(s.talk.state.share).toMatchObject({ name: "Vishal", text: expect.stringContaining("₹9,500") });
+    expect(await rent(s.id)).toEqual([["Rahul", 8000, true], ["Vishal", 9500, false]]);
+  });
+
+  it("does not remind somebody who has paid", async () => {
+    const s = await open(["Rahul को याद दिलाओ"]);
+    await finish(s.talk.start());
+    expect(s.talk.state.share).toBeNull();
+    expect(s.said).toHaveLength(1);
+    expect(s.said[0]).toContain("Rahul");
+  });
+
+  it("asks for the UPI ID once, shows the exact amount, and saves only on yes", async () => {
+    upi.id = null;
+    const s = await open(["Vishal का QR दिखाओ", "अभी नहीं आए", null]);
+    await finish(s.talk.start());
+    expect(s.talk.state.upiFor).toBe("Vishal");
+    expect(s.talk.state.qr).toBeNull();
+    upi.id = "someone@bank";
+    s.talk.showQr("Vishal");
+    await vi.advanceTimersByTimeAsync(130_000);
+    expect(s.talk.state.upiFor).toBeNull();
+    expect(s.talk.state.qr).toMatchObject({ name: "Vishal", amount: 9500 });
+    expect(s.talk.state.qr!.link).toMatch(/pa=someone(@|%40)bank/);
+    expect(s.talk.state.qr!.link).toContain("am=9500");
+    expect(await rent(s.id)).toEqual([["Rahul", 8000, true], ["Vishal", 9500, false]]);
+    await finish(s.talk.paid());
+    expect(await rent(s.id)).toEqual([["Rahul", 8000, true], ["Vishal", 9500, true]]);
+    expect(s.talk.state.qr).toBeNull();
+    expect(s.said.at(-1)).toBe("[saved]");
+  });
+
+  it("a spoken yes under the code saves too", async () => {
+    upi.id = "someone@bank";
+    const s = await open(["QR दिखाओ", "हाँ"]);
+    await finish(s.talk.start());
+    expect(await rent(s.id)).toEqual([["Rahul", 8000, true], ["Vishal", 9500, true]]);
+  });
+
+  it("tells the day without asking the server", async () => {
+    const s = await open(["आज का हिसाब बताओ"]);
+    await finish(s.talk.start());
+    expect(s.asked).toEqual([]);
+    expect(s.said).toHaveLength(1);
   });
 });
 

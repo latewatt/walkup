@@ -167,6 +167,28 @@
 .sh-type button:last-child { background: var(--green); }
 .sh-type button:disabled { opacity: 0.45; }
 
+.sh-send { pointer-events: auto; width: 100%; min-height: 66px; display: flex; align-items: center; justify-content: center; gap: 12px; background: var(--green); color: var(--white); font-size: 24px; font-weight: 700; line-height: 1.15; padding: 8px 14px; margin-bottom: 6px; animation: sh-rise 0.3s var(--out); transition: transform 0.16s var(--out); }
+.sh-send:active { transform: scale(0.98); }
+.sh-send svg { flex: none; }
+
+.sh-qr { position: absolute; inset: 0; z-index: 7; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 16px 20px calc(18px + env(safe-area-inset-bottom)); background: var(--yellow); color: var(--ink); text-align: center; animation: sh-rise 0.3s var(--out); }
+.sh-qr p { margin: 0; font-size: 34px; line-height: 1.25; font-weight: 700; overflow-wrap: anywhere; }
+.sh-qr p.sh-long { font-size: 26px; }
+.sh-qr strong { font-size: clamp(52px, 17cqw, 76px); line-height: 1; font-weight: 800; font-variant-numeric: tabular-nums; }
+.sh-qr-code { flex: 1 1 0; min-height: 0; width: 100%; max-height: 420px; margin: 8px 0 2px; }
+.sh-qr small { font-size: 16px; font-weight: 600; overflow-wrap: anywhere; }
+.sh-qr-say { font-size: 19px; font-weight: 600; line-height: 1.25; padding: 4px 12px; }
+.sh-qr-say[data-listening="yes"] { background: var(--red); color: var(--white); }
+.sh-qr-row { width: 100%; display: flex; gap: 12px; margin-top: 8px; }
+.sh-qr-row button { min-height: 60px; padding: 6px 16px; background: var(--ink); color: var(--white); font-size: 20px; font-weight: 700; line-height: 1.15; }
+.sh-qr-row .sh-qr-yes { flex: 1; display: flex; align-items: center; justify-content: center; gap: 8px; background: var(--green); font-size: 24px; }
+
+.sh-qr-yes svg { flex: none; stroke-width: 3.6; }
+
+.sh-upi label { font-size: 34px; line-height: 1.2; font-weight: 800; }
+.sh-upi input { width: 100%; min-height: 66px; border: 4px solid var(--ink); border-radius: 0; background: var(--white); color: var(--ink); font: 600 24px/1.2 var(--shop-font); padding: 8px 14px; outline: 0; caret-color: var(--red); user-select: text; -webkit-user-select: text; }
+.sh-upi p { margin: 0; font-size: 19px; line-height: 1.35; font-weight: 500; }
+
 /* On top of the older screens, which have their own look */
 .sh-back { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 48px; padding: 6px 16px; border: 0; background: #1c0f08; color: #fff; font: 600 17px/1.2 "Anek", system-ui, sans-serif; cursor: pointer; }
 

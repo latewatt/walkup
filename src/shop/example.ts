@@ -29,6 +29,7 @@ const HUMAN: Utterance[] = [
   },
   { url: "/demo/shop/bas.mp3", durationMs: 700, parts: ["बस"] },
   { url: "/demo/shop/haan.mp3", durationMs: 700, parts: ["हाँ"] },
+  { url: "/demo/shop/remind.mp3", durationMs: 950, parts: ["Vishal को याद दिलाओ"] },
 ];
 
 /** The recorded person has another voice than the app */
@@ -59,6 +60,10 @@ export const EXAMPLE_NOW = new Date(2026, 11, 28, 18);
 export const EXAMPLE_SAYBACK =
   "Rahul ने दे दिया। Vishal के साढ़े नौ हज़ार बाकी हैं। Rahul, नल leak कर रहा है। Neha 5 जनवरी से, 11000 रुपये। ठीक है?";
 const EXAMPLE_SAYBACK_URL = "/demo/shop/back.mp3";
+
+/** The message the example makes for Vishal, in the app's own voice */
+export const EXAMPLE_REMINDER = "नमस्ते Vishal जी, 9500 रुपये अभी बाकी हैं। जब सुविधा हो भेज दीजिएगा, धन्यवाद।";
+const EXAMPLE_REMINDER_URL = "/demo/shop/message.mp3";
 
 /** Plays a recorded person into the same conversation a real one has. Nothing is sent anywhere. */
 class RecordedEar implements Ear {
@@ -156,6 +161,12 @@ export async function exampleIo(real: ShopIo, playUrl: (url: string, signal?: Ab
     paint: async (text) => PAINTED[parts.filter((x) => text.includes(x)).length - 1] ?? [],
     make: async () => made,
     tell: async () => ({ ok: false, code: "NETWORK_ERROR" }) as never,
+    clip: async (text) => {
+      if (text !== EXAMPLE_REMINDER) return null;
+      const res = await fetch(EXAMPLE_REMINDER_URL).catch(() => null);
+      return res?.ok ? await res.blob() : null;
+    },
+    upiId: () => null,
     say: async (text) => {
       const began = Date.now();
       if (text === sayBack && (await playUrl(EXAMPLE_SAYBACK_URL)) && Date.now() - began > 800) return;

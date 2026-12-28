@@ -9,7 +9,7 @@ import { dirname } from "node:path";
 import { createSarvamClient, loadWalkupEnv, ttsCostInr } from "../server/sarvam";
 import { speakerForLang } from "../server/sign";
 import { prepareTextForBulbul } from "../src/renderer/voiceFormat";
-import { EXAMPLE_PERSON, EXAMPLE_SAYBACK } from "../src/shop/example";
+import { EXAMPLE_PERSON, EXAMPLE_REMINDER, EXAMPLE_SAYBACK } from "../src/shop/example";
 import { SHOP_WORDS } from "../src/shop/words";
 
 interface Clip {
@@ -27,6 +27,7 @@ const clips: Clip[] = Object.entries(SHOP_WORDS).flatMap(([ui, w]) => {
 });
 clips.push(
   { file: "public/demo/shop/back.mp3", text: EXAMPLE_SAYBACK, lang: "hi-IN", speaker: speakerForLang("hi-IN") },
+  { file: "public/demo/shop/message.mp3", text: EXAMPLE_REMINDER, lang: "hi-IN", speaker: speakerForLang("hi-IN") },
   ...EXAMPLE_PERSON.map((c) => ({ ...c, lang: "hi-IN" })),
 );
 

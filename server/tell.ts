@@ -1995,6 +1995,17 @@ export async function readRows(
   const full = (r: TellRow) => facts.every((f) => r.values[f.id] !== undefined);
   const everyone = rows.filter((r) => r.part === PEOPLE_PART);
   const answered = facts.length > 0 && everyone.length > 0 && (about.length > 0 ? about.every(full) : everyone.every(full) && rows.every((r) => !r.unsure));
+  // "What is the rent?" when everybody named already has an amount
+  const parts = partsOf(opts.doc);
+  const moneyIn = (part: string) => (part === PEOPLE_PART ? facts : (parts.find((x) => x.id === part)?.spec.fields ?? [])).filter((f) => f.type === "money");
+  const asksMoney = [...facts.filter((f) => f.type === "money"), ...parts.flatMap((x) => moneyIn(x.id))].some((f) => f.label.trim().length > 2 && read.ask.toLowerCase().includes(f.label.trim().toLowerCase()));
+  const whose = (r: TellRow) => {
+    const key = r.part === PEOPLE_PART ? "name" : parts.find((x) => x.id === r.part)?.spec.fields.find((f) => f.type === "person")?.id;
+    const v = key ? r.values[key] : undefined;
+    return typeof v === "string" && v.trim() ? v.trim() : null;
+  };
+  const priced = new Set(rows.filter((r) => moneyIn(r.part).some((f) => typeof r.values[f.id] === "number")).map((r) => whose(r)));
+  const allPriced = rows.length > 0 && rows.every((r) => !r.unsure && !r.uncertain && whose(r) !== null && priced.has(whose(r)));
   const unused = [...cannot]
     // "One thousand," with "no sorry" right behind it
     .filter((n) => !(TAKEN_BACK_RE.test(pieces[n] ?? "") && missedNumbers(pieces[n - 1] ?? "", []).length > 0))
@@ -2002,7 +2013,7 @@ export async function readRows(
     .flatMap((n) => pieces[n - 1] ?? [])
     // Its number did reach a row
     .filter((p) => (says(p) || read.cannot.some((n) => pieces[n - 1] === p && saysMore(p, rows)) || unheard.has(pieces.indexOf(p) + 1)) && !FILLER_RE.test(p) && !(pieces[0] === p && WISH_RE.test(p) && extractNumbersFromTranscript(p).size === 0) && !(page && isHeadOrTotal(p, pieces.indexOf(p) < 2, rows, namesIn())));
-  return { rows, ask: answered ? "" : read.ask, unused };
+  return { rows, ask: answered || (asksMoney && allPriced) ? "" : read.ask, unused };
 }
 
 export interface TellResult extends Omit<TellReply, "ok" | "heard" | "design" | "command"> {
