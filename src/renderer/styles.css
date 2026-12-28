@@ -1946,8 +1946,9 @@ body {
 
 .wu-voice-pill {
   display: inline-flex;
-  align-items: center;
-  gap: 10px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
   max-width: 100%;
   padding: 10px 16px;
   border-radius: 999px;
@@ -1958,10 +1959,34 @@ body {
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.2);
 }
 
+.wu-voice-pill--words {
+  width: 100%;
+  border-radius: 18px;
+}
+
+.wu-voice-pill-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 100%;
+}
+
 .wu-voice-pill-text {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.wu-voice-pill-live {
+  width: 100%;
+  max-height: 88px;
+  overflow-y: auto;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: rgba(255, 255, 255, 0.92);
+  overflow-wrap: anywhere;
+  pointer-events: auto;
 }
 
 .wu-voice-dot {

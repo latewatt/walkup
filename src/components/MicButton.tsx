@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "preact/hooks";
+import { useEffect } from "preact/hooks";
 import type { JSX } from "preact";
 
 export type MicVisualState =
@@ -19,8 +19,9 @@ export interface MicButtonProps {
   onUnlockAudio: () => void;
 }
 
-const HOLD_THRESHOLD_MS = 450;
-
+/**
+ * Tap to start recording, tap again to finish.
+ */
 export function MicButton({
   state,
   level,
@@ -32,66 +33,10 @@ export function MicButton({
   onStopRecording,
   onUnlockAudio,
 }: MicButtonProps) {
-  const pressDownAtRef = useRef<number | null>(null);
-  const listeningStartedAtRef = useRef<number | null>(null);
-  const startedInThisPressRef = useRef(false);
-  const activePointerIdRef = useRef<number | null>(null);
-  const spaceHeldRef = useRef(false);
-  const spaceDownAtRef = useRef<number | null>(null);
-
   const isListening = state === "listening";
   const isBusy = state === "asking_permission" || state === "thinking";
-  const isListeningRef = useRef(isListening);
-  isListeningRef.current = isListening;
-  const onStopRef = useRef(onStopRecording);
-  onStopRef.current = onStopRecording;
 
-  useEffect(() => {
-    if (isListening) {
-      listeningStartedAtRef.current = Date.now();
-    } else {
-      listeningStartedAtRef.current = null;
-    }
-  }, [isListening]);
-
-  // Global pointerup/pointercancel listener guarantees slide-off hold releases ALWAYS stop
-  // even if pointer capture was dropped during async mic startup.
-  useEffect(() => {
-    const finishActivePointer = (ev: PointerEvent) => {
-      if (
-        activePointerIdRef.current === null ||
-        ev.pointerId !== activePointerIdRef.current
-      ) {
-        return;
-      }
-      activePointerIdRef.current = null;
-      const downAt = pressDownAtRef.current;
-      pressDownAtRef.current = null;
-      const wasStarted = startedInThisPressRef.current;
-      startedInThisPressRef.current = false;
-
-      if (
-        ev.type === "pointerup" &&
-        wasStarted &&
-        downAt !== null &&
-        listeningStartedAtRef.current !== null &&
-        Date.now() - downAt >= HOLD_THRESHOLD_MS &&
-        Date.now() - listeningStartedAtRef.current >= HOLD_THRESHOLD_MS &&
-        isListeningRef.current
-      ) {
-        onStopRef.current();
-      }
-    };
-
-    window.addEventListener("pointerup", finishActivePointer, true);
-    window.addEventListener("pointercancel", finishActivePointer, true);
-    return () => {
-      window.removeEventListener("pointerup", finishActivePointer, true);
-      window.removeEventListener("pointercancel", finishActivePointer, true);
-    };
-  }, []);
-
-  // Space bar support: tap to toggle or hold >= 450ms to release-to-stop
+  // Space bar support: press once to start, press again to finish
   useEffect(() => {
     if (!spacebarEnabled || disabled) return;
 
@@ -112,42 +57,16 @@ export function MicButton({
       ev.preventDefault();
       onUnlockAudio();
       if (isBusy) return;
-      spaceHeldRef.current = true;
-      spaceDownAtRef.current = Date.now();
       if (isListening) {
         onStopRecording();
       } else {
-        startedInThisPressRef.current = true;
         onStartRecording();
       }
     };
 
-    const onKeyUp = (ev: KeyboardEvent) => {
-      if (ev.code !== "Space" || !spaceHeldRef.current) return;
-      ev.preventDefault();
-      spaceHeldRef.current = false;
-      const downAt = spaceDownAtRef.current;
-      spaceDownAtRef.current = null;
-      if (
-        startedInThisPressRef.current &&
-        downAt !== null &&
-        listeningStartedAtRef.current !== null &&
-        Date.now() - downAt >= HOLD_THRESHOLD_MS &&
-        Date.now() - listeningStartedAtRef.current >= HOLD_THRESHOLD_MS &&
-        isListening
-      ) {
-        startedInThisPressRef.current = false;
-        onStopRecording();
-      } else {
-        startedInThisPressRef.current = false;
-      }
-    };
-
     window.addEventListener("keydown", onKeyDown);
-    window.addEventListener("keyup", onKeyUp);
     return () => {
       window.removeEventListener("keydown", onKeyDown);
-      window.removeEventListener("keyup", onKeyUp);
     };
   }, [
     spacebarEnabled,
@@ -159,81 +78,18 @@ export function MicButton({
     onUnlockAudio,
   ]);
 
-  const handlePointerDown = (ev: JSX.TargetedPointerEvent<HTMLButtonElement>) => {
+  const handlePointerDown = (
+    ev: JSX.TargetedPointerEvent<HTMLButtonElement>,
+  ) => {
     if (disabled || isBusy) return;
     if (ev.button !== 0 && ev.pointerType === "mouse") return;
     ev.preventDefault();
-
-    // Ignore any second finger while a first pointer is actively held on the button
-    if (
-      activePointerIdRef.current !== null &&
-      ev.pointerId !== activePointerIdRef.current
-    ) {
-      return;
-    }
-
     onUnlockAudio();
-
-    try {
-      ev.currentTarget.setPointerCapture(ev.pointerId);
-    } catch {
-      // Ignore synthetic events without active pointerId
-    }
-    activePointerIdRef.current = ev.pointerId;
-    pressDownAtRef.current = Date.now();
-
     if (isListening) {
-      // Tap while listening stops recording
-      startedInThisPressRef.current = false;
       onStopRecording();
     } else {
-      startedInThisPressRef.current = true;
       onStartRecording();
     }
-  };
-
-  const handlePointerUp = (ev: JSX.TargetedPointerEvent<HTMLButtonElement>) => {
-    if (activePointerIdRef.current === null || ev.pointerId !== activePointerIdRef.current) {
-      return;
-    }
-    try {
-      if (ev.currentTarget.hasPointerCapture?.(ev.pointerId)) {
-        ev.currentTarget.releasePointerCapture(ev.pointerId);
-      }
-    } catch {
-      // Ignore
-    }
-    activePointerIdRef.current = null;
-    const downAt = pressDownAtRef.current;
-    pressDownAtRef.current = null;
-
-    if (
-      startedInThisPressRef.current &&
-      downAt !== null &&
-      listeningStartedAtRef.current !== null &&
-      Date.now() - downAt >= HOLD_THRESHOLD_MS &&
-      Date.now() - listeningStartedAtRef.current >= HOLD_THRESHOLD_MS &&
-      isListening
-    ) {
-      // Hold-to-talk release stops recording
-      startedInThisPressRef.current = false;
-      onStopRecording();
-    } else {
-      // Quick tap (<450ms) stays in listening mode until the user taps again
-      startedInThisPressRef.current = false;
-    }
-  };
-
-  const handlePointerCancel = (ev: JSX.TargetedPointerEvent<HTMLButtonElement>) => {
-    if (
-      activePointerIdRef.current !== null &&
-      ev.pointerId !== activePointerIdRef.current
-    ) {
-      return;
-    }
-    activePointerIdRef.current = null;
-    pressDownAtRef.current = null;
-    startedInThisPressRef.current = false;
   };
 
   const handleClick = (ev: JSX.TargetedMouseEvent<HTMLButtonElement>) => {
@@ -276,8 +132,6 @@ export function MicButton({
         data-testid="mic-button"
         data-state={state}
         onPointerDown={handlePointerDown}
-        onPointerUp={handlePointerUp}
-        onPointerCancel={handlePointerCancel}
         onClick={handleClick}
         onContextMenu={(e) => e.preventDefault()}
       >

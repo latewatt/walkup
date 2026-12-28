@@ -25,7 +25,10 @@ import {
   type LookupAnswer,
 } from "../logic";
 import {
+  hearAudioPiece,
   useAppWithAudio,
+  useAppWithText,
+  type UseResult,
 } from "../lib/api";
 import {
   playAnswerAudio,
@@ -37,6 +40,7 @@ import {
   VoiceRecorder,
   type RecordedClip,
 } from "../lib/audio";
+import { LongSpeechSession } from "../lib/longSpeech";
 import type { UseLookup } from "../use-types";
 import {
   formatClock,
@@ -114,6 +118,7 @@ export interface AppViewProps {
   spec: AppSpec;
   appId: string;
   onAppChanged?: (next: AppChangedPayload) => void;
+  onLongSpeech?: (text: string, missedPiece: boolean) => void;
   demoBridgeRef?: { current: AppViewDemoBridge | null };
 }
 
@@ -182,7 +187,7 @@ function collectAppNames(
   return out;
 }
 
-export function AppView({ spec: propSpec, appId: propAppId, onAppChanged, demoBridgeRef }: AppViewProps) {
+export function AppView({ spec: propSpec, appId: propAppId, onAppChanged, onLongSpeech, demoBridgeRef }: AppViewProps) {
   const [records, setRecords] = useState<AppRecord[]>([]);
   const [meta, setMeta] = useState<AppMeta>({});
   const [recentId, setRecentId] = useState<string | null>(null);
@@ -201,6 +206,7 @@ export function AppView({ spec: propSpec, appId: propAppId, onAppChanged, demoBr
   const [demoSpokenLine, setDemoSpokenLine] = useState<string | null>(null);
 
   const recorderRef = useRef<VoiceRecorder | null>(null);
+  const longSpeechRef = useRef<LongSpeechSession | null>(null);
   const lastUndoRef = useRef<UndoActionRecord | null>(null);
   const answerSeqRef = useRef(0);
   const answerReplayRef = useRef<(() => void) | null>(null);
@@ -276,6 +282,8 @@ export function AppView({ spec: propSpec, appId: propAppId, onAppChanged, demoBr
       if (toastTimerRef.current !== null) {
         window.clearTimeout(toastTimerRef.current);
       }
+      longSpeechRef.current?.cancel();
+      longSpeechRef.current = null;
       recorderRef.current?.cancel();
       stopSpokenAudio();
     };
@@ -1221,6 +1229,37 @@ export function AppView({ spec: propSpec, appId: propAppId, onAppChanged, demoBr
     ],
   );
 
+  const handleUseResult = useCallback(
+    async (res: UseResult) => {
+      setMicState("idle");
+      setHeardText("");
+
+      if (!res.ok) {
+        if (
+          res.code === "RATE_LIMIT" ||
+          res.code === "STORE_UNAVAILABLE" ||
+          res.code === "UPLOAD_TIMEOUT"
+        ) {
+          showToast(strings.voiceBusy);
+        } else if (
+          res.code === "VISITOR_CAP" ||
+          res.code === "GLOBAL_CAP" ||
+          res.code === "STORAGE_FULL"
+        ) {
+          showToast(strings.voiceLimitReached);
+        } else if (res.code === "NETWORK_ERROR") {
+          showToast(strings.voiceOffline);
+        } else {
+          showToast(strings.didNotCatch);
+        }
+        return;
+      }
+
+      await handleVoiceAction(res.action, res.say, res.transcript, res.answerTicket);
+    },
+    [handleVoiceAction, showToast, strings],
+  );
+
   const submitVoiceClip = useCallback(
     async (clip: RecordedClip) => {
       setMicLevel(0);
@@ -1263,54 +1302,131 @@ export function AppView({ spec: propSpec, appId: propAppId, onAppChanged, demoBr
         },
       });
 
-      setMicState("idle");
-      setHeardText("");
+      await handleUseResult(res);
+    },
+    [appId, spec, handleUseResult, showToast, strings],
+  );
 
-      if (!res.ok) {
-        if (
-          res.code === "RATE_LIMIT" ||
-          res.code === "STORE_UNAVAILABLE" ||
-          res.code === "UPLOAD_TIMEOUT"
-        ) {
-          showToast(strings.voiceBusy);
-        } else if (
-          res.code === "VISITOR_CAP" ||
-          res.code === "GLOBAL_CAP" ||
-          res.code === "STORAGE_FULL"
-        ) {
-          showToast(strings.voiceLimitReached);
-        } else if (res.code === "NETWORK_ERROR") {
-          showToast(strings.voiceOffline);
-        } else {
-          showToast(strings.didNotCatch);
-        }
+  const finishVoiceRecording = useCallback(
+    async (clip: RecordedClip | null, session: LongSpeechSession | null) => {
+      setMicLevel(0);
+      setMicCountdown(null);
+
+      if (!clip) {
+        session?.cancel();
+        setMicState("idle");
+        setHeardText("");
         return;
       }
 
-      await handleVoiceAction(res.action, res.say, res.transcript, res.answerTicket);
+      if (!clip.hadCuts) {
+        session?.cancel();
+        await submitVoiceClip(clip);
+        return;
+      }
+
+      setMicState("thinking");
+      const summary = session
+        ? await session.finish()
+        : { text: "", lang: null, missedPiece: false, pieceCount: 0 };
+      const joinedText = summary.text.trim();
+
+      if (!joinedText) {
+        setMicState("idle");
+        setHeardText("");
+        showToast(summary.missedPiece ? strings.didNotCatch : strings.voiceTooShort);
+        return;
+      }
+
+      if (onLongSpeech) {
+        setMicState("idle");
+        setHeardText("");
+        onLongSpeech(joinedText, summary.missedPiece);
+        return;
+      }
+
+      setHeardText(joinedText);
+      if (summary.missedPiece) {
+        showToast(strings.missedPart);
+      }
+
+      const names = collectAppNames(
+        spec,
+        recordsRef.current,
+        effSettingsRef.current,
+      );
+      const curPending = pendingVoiceRef.current?.entries[0];
+      const pendingPayload: PendingEntryPayload | null = curPending
+        ? {
+            values: curPending.values,
+            ...(curPending.direction ? { direction: curPending.direction } : {}),
+            ...(curPending.item ? { item: curPending.item } : {}),
+            ...(curPending.times !== undefined ? { times: curPending.times } : {}),
+          }
+        : null;
+
+      const res = await useAppWithText({
+        text: joinedText,
+        lang: summary.lang,
+        appId,
+        names,
+        pending: pendingPayload,
+        today: localDateKey(new Date()),
+        callbacks: {
+          onHeard: (t) => setHeardText(t),
+        },
+      });
+
+      await handleUseResult(res);
     },
-    [appId, spec, handleVoiceAction, showToast, strings],
+    [
+      appId,
+      spec,
+      onLongSpeech,
+      submitVoiceClip,
+      handleUseResult,
+      showToast,
+      strings,
+    ],
   );
 
   const startVoiceRecording = useCallback(async () => {
     stopSpokenAudio();
+    longSpeechRef.current?.cancel();
+    longSpeechRef.current = null;
     setMicState("asking_permission");
     setMicLevel(0);
     setMicCountdown(null);
+    setHeardText("");
 
     if (!recorderRef.current) {
       recorderRef.current = new VoiceRecorder();
     }
 
+    const session = new LongSpeechSession({
+      hearPiece: (piece, signal) =>
+        hearAudioPiece(piece.blob, piece.mime, piece.durationMs, signal),
+      onWords: (text) => setHeardText(text),
+    });
+    longSpeechRef.current = session;
+
     const started = await recorderRef.current.start({
       onLevel: (lvl) => setMicLevel(lvl),
       onCountdown: (sec) => setMicCountdown(sec),
+      onPiece: (piece) => {
+        session.addPiece(piece);
+      },
       onAutoStop: (clip) => {
-        void submitVoiceClip(clip);
+        if (longSpeechRef.current === session) {
+          longSpeechRef.current = null;
+        }
+        void finishVoiceRecording(clip, session);
       },
     });
 
     if (!started.ok) {
+      session.cancel();
+      if (longSpeechRef.current === session) longSpeechRef.current = null;
       setMicState("idle");
       if (started.error === "permission_denied") {
         showToast(strings.micBlocked);
@@ -1323,21 +1439,20 @@ export function AppView({ spec: propSpec, appId: propAppId, onAppChanged, demoBr
     }
 
     setMicState("listening");
-  }, [submitVoiceClip, showToast, strings]);
+  }, [finishVoiceRecording, showToast, strings]);
 
   const stopVoiceRecording = useCallback(async () => {
     const rec = recorderRef.current;
+    const session = longSpeechRef.current;
+    longSpeechRef.current = null;
     if (!rec || !rec.isRecording) {
+      session?.cancel();
       setMicState("idle");
       return;
     }
     const clip = await rec.stop();
-    if (!clip) {
-      setMicState("idle");
-      return;
-    }
-    await submitVoiceClip(clip);
-  }, [submitVoiceClip]);
+    await finishVoiceRecording(clip, session);
+  }, [finishVoiceRecording]);
 
   const hasSamples = useMemo(() => records.some((r) => r.sample), [records]);
 

@@ -433,20 +433,31 @@ export function VoiceStatusPill({
   workingLabel: string;
   heardText?: string;
 }) {
+  const hasWords = Boolean(heardText && heardText.trim());
   return (
     <div class="wu-voice-pill-wrap" role="status" aria-live="polite">
-      <div class="wu-voice-pill">
-        <span
-          class={`wu-voice-dot ${state === "listening" ? "wu-voice-dot--live" : ""}`}
-          aria-hidden="true"
-        />
-        <span class="wu-voice-pill-text">
-          {state === "listening"
-            ? listeningLabel
-            : heardText
-              ? `“${heardText}”`
-              : workingLabel}
-        </span>
+      <div
+        class={`wu-voice-pill ${hasWords ? "wu-voice-pill--words" : ""}`}
+        data-testid="voice-status-pill"
+      >
+        <div class="wu-voice-pill-head">
+          <span
+            class={`wu-voice-dot ${state === "listening" ? "wu-voice-dot--live" : ""}`}
+            aria-hidden="true"
+          />
+          <span class="wu-voice-pill-text">
+            {state === "listening"
+              ? listeningLabel
+              : hasWords
+                ? `“${heardText}”`
+                : workingLabel}
+          </span>
+        </div>
+        {state === "listening" && hasWords && (
+          <div class="wu-voice-pill-live" data-testid="app-live-words">
+            {heardText}
+          </div>
+        )}
       </div>
     </div>
   );

@@ -22,10 +22,12 @@ import type {
   UseSayToken,
 } from "../src/use-types.js";
 import {
+  estimateAudioMakeWorstCaseInr,
   istDayKey,
-  WORST_CASE_AUDIO_MAKE_INR,
+  WORST_CASE_TEXT_MAKE_INR,
   type SpendingLimiter,
 } from "./limits.js";
+import { probeAudioDurationSeconds } from "./audio-duration.js";
 import {
   BodyReadGate,
   BodyTimeoutError,
@@ -49,6 +51,8 @@ export const MAX_PENDING_BYTES = 4096;
 export const MAX_USE_AUDIO_BYTES = 2 * 1024 * 1024; // 2 MB
 export const MAX_USE_AUDIO_SECONDS = 30;
 export const MAX_USE_MULTIPART_BYTES = 2 * 1024 * 1024 + 256 * 1024;
+export const MAX_USE_JSON_BYTES = 64 * 1024;
+export const MAX_USE_TEXT_CHARS = 4000;
 
 const ALLOWED_AUDIO_MIMES = new Set([
   "audio/webm",
@@ -96,20 +100,11 @@ function normalizeMime(raw: string): string {
   return raw.split(";")[0]?.trim().toLowerCase() ?? "";
 }
 
-/**
- * Validates the `names` JSON field: array of at most 40 strings, each <= 30 chars.
- */
-export function validateNamesInput(
-  raw: string | null | undefined,
+function validateNamesArray(
+  parsed: unknown,
 ): { ok: true; names: string[] } | { ok: false } {
-  if (raw === null || raw === undefined || raw.trim() === "") {
+  if (parsed === null || parsed === undefined) {
     return { ok: true, names: [] };
-  }
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    return { ok: false };
   }
   if (!Array.isArray(parsed) || parsed.length > MAX_USE_NAMES) {
     return { ok: false };
@@ -128,6 +123,24 @@ export function validateNamesInput(
     }
   }
   return { ok: true, names: out };
+}
+
+/**
+ * Validates the `names` JSON field: array of at most 40 strings, each <= 30 chars.
+ */
+export function validateNamesInput(
+  raw: string | null | undefined,
+): { ok: true; names: string[] } | { ok: false } {
+  if (raw === null || raw === undefined || raw.trim() === "") {
+    return { ok: true, names: [] };
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return { ok: false };
+  }
+  return validateNamesArray(parsed);
 }
 
 function getTypedFieldMap(
@@ -322,25 +335,14 @@ function coerceFieldValue(
   return { ok: true, value: trimmed };
 }
 
-/**
- * Validates optional `pending` JSON against the loaded app design.
- */
-export function validatePendingInput(
-  raw: string | null | undefined,
+function validatePendingObject(
+  parsed: unknown,
   spec: AppSpec,
 ): { ok: true; pending: PendingEntryPayload | null } | { ok: false } {
-  if (raw === null || raw === undefined || raw.trim() === "") {
+  if (parsed === null || parsed === undefined) {
     return { ok: true, pending: null };
   }
-  if (raw.length > MAX_PENDING_BYTES) return { ok: false };
-
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    return { ok: false };
-  }
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+  if (typeof parsed !== "object" || Array.isArray(parsed)) {
     return { ok: false };
   }
   const obj = parsed as Record<string, unknown>;
@@ -403,6 +405,27 @@ export function validatePendingInput(
   }
 
   return { ok: true, pending: out };
+}
+
+/**
+ * Validates optional `pending` JSON against the loaded app design.
+ */
+export function validatePendingInput(
+  raw: string | null | undefined,
+  spec: AppSpec,
+): { ok: true; pending: PendingEntryPayload | null } | { ok: false } {
+  if (raw === null || raw === undefined || raw.trim() === "") {
+    return { ok: true, pending: null };
+  }
+  if (raw.length > MAX_PENDING_BYTES) return { ok: false };
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return { ok: false };
+  }
+  return validatePendingObject(parsed, spec);
 }
 
 function extractJsonObject(raw: string): unknown {
@@ -1490,6 +1513,39 @@ export async function textToUseAction(opts: {
   };
 }
 
+function buildSignedReadback(
+  spec: AppSpec,
+  action: UseAction,
+  pending: PendingEntryPayload | null,
+  signingKey?: string,
+): UseSayToken | undefined {
+  const speakLang = spec.lang;
+  if (!isBulbulLang(speakLang)) return undefined;
+  let readback: string | null = null;
+  if (action.do === "add" && spec.kind !== "counter") {
+    readback = buildReadbackText(spec, action.entries);
+  } else if (action.do === "fix" && pending) {
+    const merged: UseEntry = {
+      values: { ...pending.values, ...action.values },
+      direction: action.direction ?? pending.direction,
+      item: action.item ?? pending.item,
+      times: action.times ?? pending.times,
+      uncertain: action.uncertain,
+    };
+    readback = buildReadbackText(spec, [merged]);
+  }
+  if (!readback || readback.length > MAX_SAY_CHARS) return undefined;
+  return {
+    text: readback,
+    lang: speakLang,
+    // Read-back clips repeat what someone said and must never be cached to disk or store
+    token: signSayToken(readback, speakLang, {
+      key: signingKey,
+      cacheable: false,
+    }),
+  };
+}
+
 export interface AudioToUseActionResult {
   transcript: string;
   lang: string | null;
@@ -1575,34 +1631,12 @@ export async function audioToUseAction(opts: {
     };
   }
 
-  let say: UseSayToken | undefined;
-  const speakLang = opts.spec.lang;
-  if (isBulbulLang(speakLang)) {
-    let readback: string | null = null;
-    if (chatRes.action.do === "add" && opts.spec.kind !== "counter") {
-      readback = buildReadbackText(opts.spec, chatRes.action.entries);
-    } else if (chatRes.action.do === "fix" && opts.pending) {
-      const merged: UseEntry = {
-        values: { ...opts.pending.values, ...chatRes.action.values },
-        direction: chatRes.action.direction ?? opts.pending.direction,
-        item: chatRes.action.item ?? opts.pending.item,
-        times: chatRes.action.times ?? opts.pending.times,
-        uncertain: chatRes.action.uncertain,
-      };
-      readback = buildReadbackText(opts.spec, [merged]);
-    }
-    if (readback && readback.length <= MAX_SAY_CHARS) {
-      say = {
-        text: readback,
-        lang: speakLang,
-        // Read-back clips repeat what someone said and must never be cached to disk or store
-        token: signSayToken(readback, speakLang, {
-          key: opts.signingKey,
-          cacheable: false,
-        }),
-      };
-    }
-  }
+  const say = buildSignedReadback(
+    opts.spec,
+    chatRes.action,
+    opts.pending,
+    opts.signingKey,
+  );
 
   return {
     transcript,
@@ -1630,13 +1664,20 @@ export interface UseRouteDeps {
     costInr: number,
     durationMs: number,
     outcome: string,
-    meta?: { audioBytes?: number; namesCount?: number; hasPending?: boolean; app?: string },
+    meta?: {
+      audioBytes?: number;
+      audioSec?: number | null;
+      namesCount?: number;
+      hasPending?: boolean;
+      app?: string;
+    },
   ) => void;
 }
 
 /**
  * Hono handler for `POST /api/use`.
- * Accepts ONLY multipart/form-data: `audio`, `appId`, optional `names`, optional `pending`, optional `today`, optional `durationSec`.
+ * Accepts multipart/form-data (`audio` or `text`) or application/json (`text`), plus `appId`,
+ * optional `names`, optional `pending`, optional `today`, optional `lang`.
  * Never accepts an AppSpec from the client; never logs or stores audio, transcripts, names, or records.
  */
 export function createUseHandler(deps: UseRouteDeps) {
@@ -1651,7 +1692,10 @@ export function createUseHandler(deps: UseRouteDeps) {
     const rawContentType = c.req.header("content-type") ?? "";
     const contentType = normalizeMime(rawContentType);
 
-    if (contentType !== "multipart/form-data") {
+    if (
+      contentType !== "multipart/form-data" &&
+      contentType !== "application/json"
+    ) {
       deps.logUse(0, performance.now() - start, "UNSUPPORTED_MEDIA_TYPE");
       return c.json({ code: "UNSUPPORTED_MEDIA_TYPE" }, 415);
     }
@@ -1669,13 +1713,14 @@ export function createUseHandler(deps: UseRouteDeps) {
       );
     }
 
+    const maxBytes =
+      contentType === "multipart/form-data"
+        ? MAX_USE_MULTIPART_BYTES
+        : MAX_USE_JSON_BYTES;
+
     let rawBody: Uint8Array;
     try {
-      rawBody = await deps.bodyGate.readLimited(
-        c.req.raw,
-        visitorId,
-        MAX_USE_MULTIPART_BYTES,
-      );
+      rawBody = await deps.bodyGate.readLimited(c.req.raw, visitorId, maxBytes);
     } catch (err) {
       if (err instanceof BodyTooLargeError) {
         deps.logUse(0, performance.now() - start, "BODY_TOO_LARGE");
@@ -1693,159 +1738,287 @@ export function createUseHandler(deps: UseRouteDeps) {
       return c.json({ code: "BAD_REQUEST" }, 400);
     }
 
-    let form: FormData;
-    try {
-      const synthetic = new Request("http://localhost/api/use", {
-        method: "POST",
-        headers: { "content-type": rawContentType },
-        body: new Uint8Array(rawBody),
-      });
-      form = await synthetic.formData();
-    } catch {
-      deps.logUse(0, performance.now() - start, "INVALID_MULTIPART");
-      return c.json({ code: "INVALID_MULTIPART" }, 400);
-    }
+    let mode: "audio" | "text" = "audio";
+    let appId = "";
+    let spec: AppSpec | null = null;
+    let audioBytes: Uint8Array | null = null;
+    let audioMime = "";
+    let audioFilename: string | undefined;
+    let probedAudioSec: number | null = null;
+    let billableAudioSec = MAX_USE_AUDIO_SECONDS;
+    let inputText = "";
+    let inputLang: string | null = null;
+    let names: string[] = [];
+    let pending: PendingEntryPayload | null = null;
+    let today = istDayKey();
 
-    // Never accept a design from the page
-    if (form.has("spec") || form.has("app")) {
-      deps.logUse(0, performance.now() - start, "DESIGN_NOT_ALLOWED");
-      return c.json({ code: "DESIGN_NOT_ALLOWED" }, 400);
-    }
-
-    const appIdRaw = form.get("appId");
-    const appId = typeof appIdRaw === "string" ? appIdRaw.trim() : "";
-    if (!appId || !isValidAppId(appId)) {
-      deps.logUse(0, performance.now() - start, "INVALID_ID");
-      return c.json({ code: "INVALID_ID" }, 400);
-    }
-
-    let spec: AppSpec | null;
-    try {
-      spec = await deps.lookupApp(appId);
-    } catch (err) {
-      if (err instanceof StorageUnavailableError) {
-        deps.logUse(0, performance.now() - start, "STORE_UNAVAILABLE");
-        return c.json({ code: "STORE_UNAVAILABLE" }, 503);
-      }
-      deps.logUse(0, performance.now() - start, "SERVER_ERROR");
-      return c.json({ code: "SERVER_ERROR" }, 500);
-    }
-    if (!spec) {
-      deps.logUse(0, performance.now() - start, "NOT_FOUND");
-      return c.json({ code: "NOT_FOUND" }, 404);
-    }
-
-    const audioField = form.get("audio");
-    if (!(audioField instanceof Blob) || audioField.size === 0) {
-      deps.logUse(0, performance.now() - start, "MISSING_AUDIO");
-      return c.json({ code: "MISSING_AUDIO" }, 400);
-    }
-    if (audioField.size > MAX_USE_AUDIO_BYTES) {
-      deps.logUse(0, performance.now() - start, "AUDIO_TOO_LARGE", {
-        audioBytes: audioField.size,
-      });
-      return c.json({ code: "AUDIO_TOO_LARGE" }, 413);
-    }
-
-    const baseMime = normalizeMime(audioField.type);
-    if (!ALLOWED_AUDIO_MIMES.has(baseMime)) {
-      deps.logUse(0, performance.now() - start, "INVALID_AUDIO_TYPE", {
-        audioBytes: audioField.size,
-      });
-      return c.json({ code: "INVALID_AUDIO_TYPE" }, 400);
-    }
-
-    const audioBytes = new Uint8Array(await audioField.arrayBuffer());
-    const audioMime =
-      baseMime === "video/webm"
-        ? "audio/webm"
-        : baseMime === "video/mp4"
-          ? "audio/mp4"
-          : baseMime;
-    const audioFilename =
-      "name" in audioField && typeof audioField.name === "string" && audioField.name
-        ? audioField.name
-        : undefined;
-
-    const durField = form.get("durationSec");
-    if (typeof durField === "string" && durField.trim() !== "") {
-      const parsedDur = Number(durField);
-      if (
-        !Number.isFinite(parsedDur) ||
-        parsedDur <= 0 ||
-        parsedDur > MAX_USE_AUDIO_SECONDS + 1
-      ) {
-        deps.logUse(0, performance.now() - start, "AUDIO_TOO_LONG", {
-          audioBytes: audioBytes.byteLength,
+    if (contentType === "multipart/form-data") {
+      let form: FormData;
+      try {
+        const synthetic = new Request("http://localhost/api/use", {
+          method: "POST",
+          headers: { "content-type": rawContentType },
+          body: new Uint8Array(rawBody),
         });
-        return c.json({ code: "AUDIO_TOO_LONG" }, 400);
+        form = await synthetic.formData();
+      } catch {
+        deps.logUse(0, performance.now() - start, "INVALID_MULTIPART");
+        return c.json({ code: "INVALID_MULTIPART" }, 400);
       }
-    }
 
-    // Check WAV exact header duration when applicable
-    if (baseMime.includes("wav") && audioBytes.byteLength >= 44) {
-      const view = new DataView(
-        audioBytes.buffer,
-        audioBytes.byteOffset,
-        audioBytes.byteLength,
-      );
-      const riff =
-        String.fromCharCode(
-          audioBytes[0]!,
-          audioBytes[1]!,
-          audioBytes[2]!,
-          audioBytes[3]!,
-        ) === "RIFF";
-      if (riff) {
-        const byteRate = view.getUint32(28, true);
-        const dataSize = Math.max(0, audioBytes.byteLength - 44);
-        if (byteRate > 0 && dataSize / byteRate > MAX_USE_AUDIO_SECONDS + 0.5) {
+      // Never accept a design from the page
+      if (form.has("spec") || form.has("app")) {
+        deps.logUse(0, performance.now() - start, "DESIGN_NOT_ALLOWED");
+        return c.json({ code: "DESIGN_NOT_ALLOWED" }, 400);
+      }
+
+      const appIdRaw = form.get("appId");
+      appId = typeof appIdRaw === "string" ? appIdRaw.trim() : "";
+      if (!appId || !isValidAppId(appId)) {
+        deps.logUse(0, performance.now() - start, "INVALID_ID");
+        return c.json({ code: "INVALID_ID" }, 400);
+      }
+
+      try {
+        spec = await deps.lookupApp(appId);
+      } catch (err) {
+        if (err instanceof StorageUnavailableError) {
+          deps.logUse(0, performance.now() - start, "STORE_UNAVAILABLE");
+          return c.json({ code: "STORE_UNAVAILABLE" }, 503);
+        }
+        deps.logUse(0, performance.now() - start, "SERVER_ERROR");
+        return c.json({ code: "SERVER_ERROR" }, 500);
+      }
+      if (!spec) {
+        deps.logUse(0, performance.now() - start, "NOT_FOUND");
+        return c.json({ code: "NOT_FOUND" }, 404);
+      }
+
+      const audioField = form.get("audio");
+      const textField = form.get("text");
+
+      if (audioField instanceof Blob && audioField.size > 0) {
+        mode = "audio";
+        if (audioField.size > MAX_USE_AUDIO_BYTES) {
+          deps.logUse(0, performance.now() - start, "AUDIO_TOO_LARGE", {
+            audioBytes: audioField.size,
+          });
+          return c.json({ code: "AUDIO_TOO_LARGE" }, 413);
+        }
+
+        const baseMime = normalizeMime(audioField.type);
+        if (!ALLOWED_AUDIO_MIMES.has(baseMime)) {
+          deps.logUse(0, performance.now() - start, "INVALID_AUDIO_TYPE", {
+            audioBytes: audioField.size,
+          });
+          return c.json({ code: "INVALID_AUDIO_TYPE" }, 400);
+        }
+
+        audioBytes = new Uint8Array(await audioField.arrayBuffer());
+        audioMime =
+          baseMime === "video/webm"
+            ? "audio/webm"
+            : baseMime === "video/mp4"
+              ? "audio/mp4"
+              : baseMime;
+        audioFilename =
+          "name" in audioField &&
+          typeof audioField.name === "string" &&
+          audioField.name
+            ? audioField.name
+            : undefined;
+
+        const durField = form.get("durationSec");
+        if (typeof durField === "string" && durField.trim() !== "") {
+          const parsedDur = Number(durField);
+          if (
+            !Number.isFinite(parsedDur) ||
+            parsedDur <= 0 ||
+            parsedDur > MAX_USE_AUDIO_SECONDS + 1
+          ) {
+            deps.logUse(0, performance.now() - start, "AUDIO_TOO_LONG", {
+              audioBytes: audioBytes.byteLength,
+            });
+            return c.json({ code: "AUDIO_TOO_LONG" }, 400);
+          }
+        }
+
+        probedAudioSec = probeAudioDurationSeconds(audioBytes, audioMime);
+        if (
+          probedAudioSec !== null &&
+          probedAudioSec > MAX_USE_AUDIO_SECONDS + 0.5
+        ) {
           deps.logUse(0, performance.now() - start, "AUDIO_TOO_LONG", {
             audioBytes: audioBytes.byteLength,
+            audioSec: probedAudioSec,
           });
           return c.json({ code: "AUDIO_TOO_LONG" }, 400);
         }
+        billableAudioSec =
+          probedAudioSec !== null
+            ? Math.min(MAX_USE_AUDIO_SECONDS, probedAudioSec)
+            : MAX_USE_AUDIO_SECONDS;
+      } else if (typeof textField === "string") {
+        mode = "text";
+        inputText = textField.trim();
+        if (inputText.length === 0) {
+          deps.logUse(0, performance.now() - start, "EMPTY_INPUT");
+          return c.json({ code: "EMPTY_INPUT" }, 400);
+        }
+        if (inputText.length > MAX_USE_TEXT_CHARS) {
+          deps.logUse(0, performance.now() - start, "TEXT_TOO_LONG");
+          return c.json({ code: "TEXT_TOO_LONG" }, 400);
+        }
+        const langField = form.get("lang");
+        if (typeof langField === "string" && /^[a-z]{2,3}-IN$/.test(langField.trim())) {
+          inputLang = langField.trim();
+        }
+      } else {
+        deps.logUse(0, performance.now() - start, "MISSING_AUDIO");
+        return c.json({ code: "MISSING_AUDIO" }, 400);
+      }
+
+      const namesRaw = form.get("names");
+      if (namesRaw !== null && typeof namesRaw !== "string") {
+        deps.logUse(0, performance.now() - start, "INVALID_NAMES");
+        return c.json({ code: "INVALID_NAMES" }, 400);
+      }
+      const namesCheck = validateNamesInput(namesRaw);
+      if (!namesCheck.ok) {
+        deps.logUse(0, performance.now() - start, "INVALID_NAMES");
+        return c.json({ code: "INVALID_NAMES" }, 400);
+      }
+      names = namesCheck.names;
+
+      const pendingRaw = form.get("pending");
+      if (pendingRaw !== null && typeof pendingRaw !== "string") {
+        deps.logUse(0, performance.now() - start, "INVALID_PENDING");
+        return c.json({ code: "INVALID_PENDING" }, 400);
+      }
+      const pendingCheck = validatePendingInput(pendingRaw, spec);
+      if (!pendingCheck.ok) {
+        deps.logUse(0, performance.now() - start, "INVALID_PENDING");
+        return c.json({ code: "INVALID_PENDING" }, 400);
+      }
+      pending = pendingCheck.pending;
+
+      const todayRaw = form.get("today");
+      if (typeof todayRaw === "string" && parseLocalDateKey(todayRaw.trim())) {
+        today = todayRaw.trim();
+      }
+    } else {
+      mode = "text";
+      let body: Record<string, unknown>;
+      try {
+        const parsed = JSON.parse(new TextDecoder().decode(rawBody));
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+          throw new Error("Expected object");
+        }
+        body = parsed as Record<string, unknown>;
+      } catch {
+        deps.logUse(0, performance.now() - start, "INVALID_JSON");
+        return c.json({ code: "INVALID_JSON" }, 400);
+      }
+
+      // Never accept a design from the page
+      if ("spec" in body || "app" in body) {
+        deps.logUse(0, performance.now() - start, "DESIGN_NOT_ALLOWED");
+        return c.json({ code: "DESIGN_NOT_ALLOWED" }, 400);
+      }
+
+      appId = typeof body.appId === "string" ? body.appId.trim() : "";
+      if (!appId || !isValidAppId(appId)) {
+        deps.logUse(0, performance.now() - start, "INVALID_ID");
+        return c.json({ code: "INVALID_ID" }, 400);
+      }
+
+      try {
+        spec = await deps.lookupApp(appId);
+      } catch (err) {
+        if (err instanceof StorageUnavailableError) {
+          deps.logUse(0, performance.now() - start, "STORE_UNAVAILABLE");
+          return c.json({ code: "STORE_UNAVAILABLE" }, 503);
+        }
+        deps.logUse(0, performance.now() - start, "SERVER_ERROR");
+        return c.json({ code: "SERVER_ERROR" }, 500);
+      }
+      if (!spec) {
+        deps.logUse(0, performance.now() - start, "NOT_FOUND");
+        return c.json({ code: "NOT_FOUND" }, 404);
+      }
+
+      if (typeof body.text !== "string") {
+        deps.logUse(0, performance.now() - start, "INVALID_TEXT");
+        return c.json({ code: "INVALID_TEXT" }, 400);
+      }
+      inputText = body.text.trim();
+      if (inputText.length === 0) {
+        deps.logUse(0, performance.now() - start, "EMPTY_INPUT");
+        return c.json({ code: "EMPTY_INPUT" }, 400);
+      }
+      if (inputText.length > MAX_USE_TEXT_CHARS) {
+        deps.logUse(0, performance.now() - start, "TEXT_TOO_LONG");
+        return c.json({ code: "TEXT_TOO_LONG" }, 400);
+      }
+      if (
+        typeof body.lang === "string" &&
+        /^[a-z]{2,3}-IN$/.test(body.lang.trim())
+      ) {
+        inputLang = body.lang.trim();
+      }
+
+      const namesCheck =
+        typeof body.names === "string"
+          ? validateNamesInput(body.names)
+          : validateNamesArray(body.names);
+      if (!namesCheck.ok) {
+        deps.logUse(0, performance.now() - start, "INVALID_NAMES");
+        return c.json({ code: "INVALID_NAMES" }, 400);
+      }
+      names = namesCheck.names;
+
+      if (body.pending !== undefined && body.pending !== null) {
+        let pendingCheck:
+          | { ok: true; pending: PendingEntryPayload | null }
+          | { ok: false };
+        if (typeof body.pending === "string") {
+          pendingCheck = validatePendingInput(body.pending, spec);
+        } else {
+          const serialized = JSON.stringify(body.pending);
+          if (!serialized || serialized.length > MAX_PENDING_BYTES) {
+            pendingCheck = { ok: false };
+          } else {
+            pendingCheck = validatePendingObject(body.pending, spec);
+          }
+        }
+        if (!pendingCheck.ok) {
+          deps.logUse(0, performance.now() - start, "INVALID_PENDING");
+          return c.json({ code: "INVALID_PENDING" }, 400);
+        }
+        pending = pendingCheck.pending;
+      }
+
+      if (
+        typeof body.today === "string" &&
+        parseLocalDateKey(body.today.trim())
+      ) {
+        today = body.today.trim();
       }
     }
 
-    const namesRaw = form.get("names");
-    if (namesRaw !== null && typeof namesRaw !== "string") {
-      deps.logUse(0, performance.now() - start, "INVALID_NAMES");
-      return c.json({ code: "INVALID_NAMES" }, 400);
-    }
-    const namesCheck = validateNamesInput(namesRaw);
-    if (!namesCheck.ok) {
-      deps.logUse(0, performance.now() - start, "INVALID_NAMES");
-      return c.json({ code: "INVALID_NAMES" }, 400);
-    }
-
-    const pendingRaw = form.get("pending");
-    if (pendingRaw !== null && typeof pendingRaw !== "string") {
-      deps.logUse(0, performance.now() - start, "INVALID_PENDING");
-      return c.json({ code: "INVALID_PENDING" }, 400);
-    }
-    const pendingCheck = validatePendingInput(pendingRaw, spec);
-    if (!pendingCheck.ok) {
-      deps.logUse(0, performance.now() - start, "INVALID_PENDING");
-      return c.json({ code: "INVALID_PENDING" }, 400);
-    }
-
-    const todayRaw = form.get("today");
-    const today =
-      typeof todayRaw === "string" && parseLocalDateKey(todayRaw.trim())
-        ? todayRaw.trim()
-        : istDayKey();
+    const worstCaseInr =
+      mode === "audio"
+        ? estimateAudioMakeWorstCaseInr(billableAudioSec)
+        : WORST_CASE_TEXT_MAKE_INR;
 
     // Reserve worst-case cost only after the body has been read and validated
-    const reserved = await deps.limits.reserveSpend(
-      visitorId,
-      WORST_CASE_AUDIO_MAKE_INR,
-    );
+    const reserved = await deps.limits.reserveSpend(visitorId, worstCaseInr);
     if (!reserved.ok) {
       deps.logUse(0, performance.now() - start, reserved.code, {
-        audioBytes: audioBytes.byteLength,
-        namesCount: namesCheck.names.length,
-        hasPending: pendingCheck.pending !== null,
+        audioBytes: audioBytes ? audioBytes.byteLength : 0,
+        audioSec: probedAudioSec,
+        namesCount: names.length,
+        hasPending: pending !== null,
       });
       return c.json(
         { code: reserved.code },
@@ -1853,6 +2026,7 @@ export function createUseHandler(deps: UseRouteDeps) {
       );
     }
 
+    const resolvedSpec = spec;
     const encoder = new TextEncoder();
     const stream = new ReadableStream<Uint8Array>({
       async start(controller) {
@@ -1864,43 +2038,83 @@ export function createUseHandler(deps: UseRouteDeps) {
         let outcomeCode = "ERROR";
 
         try {
-          const result = await audioToUseAction({
-            audio: audioBytes,
-            mime: audioMime,
-            filename: audioFilename,
-            durationSec: MAX_USE_AUDIO_SECONDS, // caller's length cannot be trusted for billing caps
-            spec,
-            names: namesCheck.names,
-            pending: pendingCheck.pending,
-            today,
-            client: deps.sarvamClient,
-            signingKey: deps.signingKey,
-            onHeard: (transcript, lang) => {
-              emit({ type: "heard", transcript, lang });
-            },
-          });
+          if (mode === "audio" && audioBytes) {
+            const result = await audioToUseAction({
+              audio: audioBytes,
+              mime: audioMime,
+              filename: audioFilename,
+              durationSec: billableAudioSec,
+              spec: resolvedSpec,
+              names,
+              pending,
+              today,
+              client: deps.sarvamClient,
+              signingKey: deps.signingKey,
+              onHeard: (transcript, lang) => {
+                emit({ type: "heard", transcript, lang });
+              },
+            });
 
-          totalCostInr = result.costInr;
+            totalCostInr = result.costInr;
 
-          if (result.errorCode || !result.action) {
-            outcomeCode = result.errorCode ?? "MODEL_FAILED";
-            emit({ type: "error", code: outcomeCode });
-            return;
+            if (result.errorCode || !result.action) {
+              outcomeCode = result.errorCode ?? "MODEL_FAILED";
+              emit({ type: "error", code: outcomeCode });
+              return;
+            }
+
+            outcomeCode = `use_${result.action.do}`;
+            const answerTicket =
+              result.action.do === "ask" && isBulbulLang(resolvedSpec.lang)
+                ? signAnswerTicket(resolvedSpec.lang, visitorId, {
+                    key: deps.signingKey,
+                  })
+                : undefined;
+            emit({
+              type: "action",
+              action: result.action,
+              ...(result.say ? { say: result.say } : {}),
+              ...(answerTicket ? { answerTicket } : {}),
+            });
+          } else {
+            emit({ type: "heard", transcript: inputText, lang: inputLang });
+            const chatRes = await textToUseAction({
+              spec: resolvedSpec,
+              transcript: inputText,
+              lang: inputLang,
+              names,
+              pending,
+              today,
+              client: deps.sarvamClient,
+            });
+            totalCostInr = chatRes.costInr;
+
+            if (!chatRes.ok) {
+              outcomeCode = "MODEL_FAILED";
+              emit({ type: "error", code: "MODEL_FAILED" });
+              return;
+            }
+
+            const say = buildSignedReadback(
+              resolvedSpec,
+              chatRes.action,
+              pending,
+              deps.signingKey,
+            );
+            outcomeCode = `use_${chatRes.action.do}`;
+            const answerTicket =
+              chatRes.action.do === "ask" && isBulbulLang(resolvedSpec.lang)
+                ? signAnswerTicket(resolvedSpec.lang, visitorId, {
+                    key: deps.signingKey,
+                  })
+                : undefined;
+            emit({
+              type: "action",
+              action: chatRes.action,
+              ...(say ? { say } : {}),
+              ...(answerTicket ? { answerTicket } : {}),
+            });
           }
-
-          outcomeCode = `use_${result.action.do}`;
-          const answerTicket =
-            result.action.do === "ask" && isBulbulLang(spec.lang)
-              ? signAnswerTicket(spec.lang, visitorId, {
-                  key: deps.signingKey,
-                })
-              : undefined;
-          emit({
-            type: "action",
-            action: result.action,
-            ...(result.say ? { say: result.say } : {}),
-            ...(answerTicket ? { answerTicket } : {}),
-          });
         } catch {
           outcomeCode = "SERVER_ERROR";
           emit({ type: "error", code: "SERVER_ERROR" });
@@ -1912,10 +2126,11 @@ export function createUseHandler(deps: UseRouteDeps) {
               : Math.max(totalCostInr, reserved.reservation.reservedInr),
           );
           deps.logUse(totalCostInr, performance.now() - start, outcomeCode, {
-            audioBytes: audioBytes.byteLength,
-            namesCount: namesCheck.names.length,
-            hasPending: pendingCheck.pending !== null,
-            app: `${spec.kind}/${spec.lang}`,
+            audioBytes: audioBytes ? audioBytes.byteLength : 0,
+            audioSec: probedAudioSec,
+            namesCount: names.length,
+            hasPending: pending !== null,
+            app: `${resolvedSpec.kind}/${resolvedSpec.lang}`,
           });
           controller.close();
         }

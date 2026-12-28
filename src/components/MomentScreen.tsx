@@ -5,6 +5,7 @@ import { AppView, pickTheme, type AppViewDemoBridge } from "../renderer";
 import { AppIcon, UiIcon } from "../renderer/icons";
 import { deleteRecord, loadRecords, putRecord } from "../renderer/store";
 import {
+  hearAudioPiece,
   makeFromAudio,
   makeFromText,
   type MakeResult,
@@ -20,6 +21,7 @@ import {
   VoiceRecorder,
   type RecordedClip,
 } from "../lib/audio";
+import { LongSpeechSession } from "../lib/longSpeech";
 import {
   findDemoScript,
   runDemoScript,
@@ -70,6 +72,7 @@ interface ReadyAppState {
   spec: AppSpec;
   notice: string | null;
   noticeToken?: { token: string; lang: string };
+  missedPiece?: boolean;
   publicOrigin: string | null;
   settledFromDraft: boolean;
 }
@@ -90,6 +93,7 @@ export function MomentScreen({
   const [level, setLevel] = useState(0);
   const [countdown, setCountdown] = useState<number | null>(null);
   const [heardText, setHeardText] = useState<string>("");
+  const [liveWords, setLiveWords] = useState<string>("");
   const [statusMessage, setStatusMessage] = useState<string | null>(initialBanner);
   const [statusTone, setStatusTone] = useState<"info" | "warn">("info");
   const [statusToken, setStatusToken] = useState<{ token: string; lang: string } | null>(null);
@@ -108,6 +112,8 @@ export function MomentScreen({
   const [demoLang, setDemoLang] = useState<string>("en-IN");
 
   const recorderRef = useRef<VoiceRecorder | null>(null);
+  const longSpeechRef = useRef<LongSpeechSession | null>(null);
+  const liveWordsRef = useRef<HTMLDivElement | null>(null);
   const exampleTimerRef = useRef<number | null>(null);
   const demoAbortRef = useRef<AbortController | null>(null);
   const demoBridgeRef = useRef<AppViewDemoBridge | null>(null);
@@ -131,11 +137,21 @@ export function MomentScreen({
     return () => window.clearInterval(id);
   }, [phase, typingOpen]);
 
+  // Keep the latest arriving words visible inside the bounded transcript box
+  useEffect(() => {
+    const el = liveWordsRef.current;
+    if (el) {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, [liveWords]);
+
   // Cleanup recorder, demo script, and audio on unmount
   useEffect(() => {
     return () => {
       demoAbortRef.current?.abort();
       demoAbortRef.current = null;
+      longSpeechRef.current?.cancel();
+      longSpeechRef.current = null;
       recorderRef.current?.cancel();
       stopSpokenAudio();
       if (exampleTimerRef.current !== null) {
@@ -159,6 +175,7 @@ export function MomentScreen({
       notice: string | null,
       noticeToken?: { token: string; lang: string },
       originOverride?: string | null,
+      missedPiece = false,
     ) => {
       const settledFromDraft = hadDraftRef.current;
       hadDraftRef.current = false;
@@ -175,6 +192,7 @@ export function MomentScreen({
         spec,
         notice,
         noticeToken,
+        missedPiece,
         publicOrigin: originOverride ?? effectiveOriginRef.current,
         settledFromDraft,
       });
@@ -188,7 +206,12 @@ export function MomentScreen({
   );
 
   const handleMakeResult = useCallback(
-    (res: MakeResult, isFollowUp: boolean, fallbackTranscript: string) => {
+    (
+      res: MakeResult,
+      isFollowUp: boolean,
+      fallbackTranscript: string,
+      missedPiece = false,
+    ) => {
       if (!res.ok) {
         stopSpokenAudio();
         hadDraftRef.current = false;
@@ -291,6 +314,7 @@ export function MomentScreen({
           reply.notice,
           tokens.notice,
           res.publicOrigin,
+          missedPiece,
         );
       }
     },
@@ -353,29 +377,150 @@ export function MomentScreen({
     [copy.heardNothing, handleMakeResult, questionState],
   );
 
+  const finishRecording = useCallback(
+    async (clip: RecordedClip | null, session: LongSpeechSession | null) => {
+      setLevel(0);
+      setCountdown(null);
+      if (!clip) {
+        session?.cancel();
+        setLiveWords("");
+        setPhase(questionState ? "question" : "idle");
+        return;
+      }
+
+      if (!clip.hadCuts) {
+        session?.cancel();
+        setLiveWords("");
+        await submitClip(clip);
+        return;
+      }
+
+      setPhase("thinking");
+      const summary = session
+        ? await session.finish()
+        : { text: "", lang: null, missedPiece: false, pieceCount: 0 };
+      setLiveWords("");
+
+      const joinedText = summary.text.trim();
+      if (!joinedText) {
+        setPhase(questionState ? "question" : "idle");
+        setStatusMessage(
+          summary.missedPiece ? copy.errSttFailed : copy.heardNothing,
+        );
+        setStatusTone("warn");
+        setStatusToken(null);
+        setCannotOffer(null);
+        return;
+      }
+
+      const previous: PreviousPayload | null = questionState
+        ? {
+            question: questionState.question,
+            app: questionState.draftApp,
+            request: questionState.originalRequest,
+          }
+        : null;
+
+      if (!previous) {
+        lastTranscriptRef.current = joinedText;
+      }
+      if (summary.lang) {
+        setUiLang(summary.lang);
+      }
+
+      hadDraftRef.current = false;
+      setDraftPreviewApp(null);
+      setCannotOffer(null);
+      setHeardText(joinedText);
+      setStatusMessage(
+        summary.missedPiece
+          ? getMomentCopy(summary.lang ?? uiLang).missedPart
+          : null,
+      );
+      setStatusTone("warn");
+      setStatusToken(null);
+
+      const res = await makeFromText(
+        joinedText,
+        summary.lang ?? (previous ? previous.app.lang : null),
+        previous,
+        {
+          onHeard: (transcript, lang) => {
+            if (lang) setUiLang(lang);
+            if (transcript.trim()) setHeardText(transcript.trim());
+          },
+          onDraft: (app) => {
+            hadDraftRef.current = true;
+            setUiLang(app.lang);
+            setDraftPreviewApp(app);
+            setPhase("building");
+          },
+        },
+        { spoken: true },
+      );
+
+      handleMakeResult(
+        res,
+        Boolean(previous),
+        joinedText,
+        summary.missedPiece,
+      );
+    },
+    [
+      copy.errSttFailed,
+      copy.heardNothing,
+      handleMakeResult,
+      questionState,
+      submitClip,
+      uiLang,
+    ],
+  );
+
   const startRecording = useCallback(async () => {
     stopSpokenAudio();
+    longSpeechRef.current?.cancel();
+    longSpeechRef.current = null;
     setStatusMessage(null);
     setStatusToken(null);
     setCannotOffer(null);
     setCountdown(null);
+    setLiveWords("");
     setLevel(0);
     setPhase("asking_permission");
 
     const recorder = new VoiceRecorder();
     recorderRef.current = recorder;
 
+    const session = new LongSpeechSession({
+      hearPiece: (piece, signal) =>
+        hearAudioPiece(piece.blob, piece.mime, piece.durationMs, signal),
+      onWords: (text, lang) => {
+        if (lang) setUiLang(lang);
+        setLiveWords(text);
+      },
+    });
+    longSpeechRef.current = session;
+
     const started = await recorder.start({
       onLevel: (lvl) => setLevel(lvl),
       onCountdown: (sec) => setCountdown(sec),
+      onPiece: (piece) => {
+        session.addPiece(piece);
+      },
       onAutoStop: (clip) => {
-        setLevel(0);
-        setCountdown(null);
-        void submitClip(clip);
+        if (recorderRef.current === recorder) {
+          recorderRef.current = null;
+        }
+        if (longSpeechRef.current === session) {
+          longSpeechRef.current = null;
+        }
+        void finishRecording(clip, session);
       },
     });
 
     if (!started.ok) {
+      session.cancel();
+      if (longSpeechRef.current === session) longSpeechRef.current = null;
       recorderRef.current = null;
       setPhase(questionState ? "question" : "idle");
       if (started.error === "permission_denied") {
@@ -392,22 +537,26 @@ export function MomentScreen({
     }
 
     setPhase("listening");
-  }, [copy.errGeneric, copy.noMicrophone, copy.permissionDenied, questionState, submitClip]);
+  }, [
+    copy.errGeneric,
+    copy.noMicrophone,
+    copy.permissionDenied,
+    finishRecording,
+    questionState,
+  ]);
 
   const stopRecording = useCallback(async () => {
     const recorder = recorderRef.current;
+    const session = longSpeechRef.current;
     if (!recorder) return;
     recorderRef.current = null;
+    longSpeechRef.current = null;
     setLevel(0);
     setCountdown(null);
     setPhase("thinking");
     const clip = await recorder.stop();
-    if (!clip) {
-      setPhase(questionState ? "question" : "idle");
-      return;
-    }
-    await submitClip(clip);
-  }, [questionState, submitClip]);
+    await finishRecording(clip, session);
+  }, [finishRecording]);
 
   const sendTextRequest = useCallback(
     async (
@@ -669,6 +818,9 @@ export function MomentScreen({
 
   const resetToFirstScreen = useCallback(() => {
     stopDemo({ resetHome: true });
+    longSpeechRef.current?.cancel();
+    longSpeechRef.current = null;
+    setLiveWords("");
     recorderRef.current?.cancel();
     recorderRef.current = null;
   }, [stopDemo]);
@@ -777,15 +929,20 @@ export function MomentScreen({
           </button>
         </div>
 
-        {readyApp.notice && !noticeDismissed && (
+        {(readyApp.notice || readyApp.missedPiece) && !noticeDismissed && (
           <div
             class="wm-notice-banner"
             role="status"
             data-testid="app-notice-banner"
           >
-            <p class="wm-notice-text">{readyApp.notice}</p>
+            {readyApp.missedPiece && (
+              <p class="wm-notice-text">{appCopy.missedPart}</p>
+            )}
+            {readyApp.notice && (
+              <p class="wm-notice-text">{readyApp.notice}</p>
+            )}
             <div class="wm-notice-actions">
-              {readyApp.noticeToken && (
+              {readyApp.notice && readyApp.noticeToken && (
                 <button
                   type="button"
                   class="wm-chip-btn"
@@ -1090,6 +1247,17 @@ export function MomentScreen({
                 </button>
               )}
             </div>
+            {phase === "listening" && liveWords && (
+              <div
+                ref={liveWordsRef}
+                class="wm-live-words"
+                role="status"
+                aria-live="polite"
+                data-testid="live-words"
+              >
+                {liveWords}
+              </div>
+            )}
           </div>
         )}
       </div>

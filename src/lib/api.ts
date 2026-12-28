@@ -4,6 +4,7 @@ import type {
   UseAction,
   UseSayToken,
 } from "../use-types";
+import type { HearPieceResult } from "./longSpeech";
 
 export interface SayTokenInfo {
   token: string;
@@ -198,6 +199,7 @@ export async function makeFromText(
   lang: string | null,
   previous: PreviousPayload | null,
   callbacks?: MakeCallbacks,
+  opts?: { spoken?: boolean },
 ): Promise<MakeResult> {
   try {
     const res = await fetch("/api/make", {
@@ -207,11 +209,66 @@ export async function makeFromText(
         text,
         ...(lang ? { lang } : {}),
         ...(previous ? { previous } : {}),
+        ...(opts?.spoken ? { spoken: true } : {}),
       }),
     });
     return await consumeMakeResponse(res, callbacks);
   } catch {
     return { ok: false, code: "NETWORK_ERROR" };
+  }
+}
+
+export async function hearAudioPiece(
+  blob: Blob,
+  mime: string,
+  durationMs: number,
+  signal?: AbortSignal,
+): Promise<HearPieceResult> {
+  const form = new FormData();
+  const cleanBlob = blob.type ? blob : new Blob([blob], { type: mime });
+  form.append("audio", cleanBlob, `speech.${extensionForMime(mime)}`);
+  form.append("durationSec", String(Math.max(0.1, Math.round((durationMs / 1000) * 10) / 10)));
+
+  try {
+    const res = await fetch("/api/hear", {
+      method: "POST",
+      body: form,
+      signal,
+    });
+    if (!res.ok) {
+      let code = "SERVER_ERROR";
+      try {
+        const j = (await res.json()) as { code?: string };
+        if (typeof j.code === "string") code = j.code;
+      } catch {
+        // Ignore non-JSON body
+      }
+      const nonRetryable =
+        code === "VISITOR_CAP" ||
+        code === "GLOBAL_CAP" ||
+        code === "AUDIO_TOO_LONG" ||
+        code === "AUDIO_TOO_LARGE" ||
+        code === "INVALID_AUDIO_TYPE";
+      return { ok: false, code, retryable: !nonRetryable };
+    }
+    const data = (await res.json()) as {
+      ok?: boolean;
+      text?: unknown;
+      lang?: unknown;
+    };
+    if (data.ok !== true || typeof data.text !== "string") {
+      return { ok: false, code: "SERVER_ERROR", retryable: true };
+    }
+    return {
+      ok: true,
+      text: data.text,
+      lang: typeof data.lang === "string" ? data.lang : null,
+    };
+  } catch (err) {
+    if (err instanceof Error && err.name === "AbortError") {
+      return { ok: false, code: "ABORTED", retryable: false };
+    }
+    return { ok: false, code: "NETWORK_ERROR", retryable: true };
   }
 }
 
@@ -412,6 +469,34 @@ export async function useAppWithAudio(opts: {
     const res = await fetch("/api/use", {
       method: "POST",
       body: form,
+    });
+    return await consumeUseResponse(res, opts.callbacks);
+  } catch {
+    return { ok: false, code: "NETWORK_ERROR" };
+  }
+}
+
+export async function useAppWithText(opts: {
+  text: string;
+  lang?: string | null;
+  appId: string;
+  names: readonly string[];
+  pending: PendingEntryPayload | null;
+  today: string;
+  callbacks?: UseCallbacks;
+}): Promise<UseResult> {
+  try {
+    const res = await fetch("/api/use", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        text: opts.text,
+        appId: opts.appId,
+        today: opts.today,
+        ...(opts.lang ? { lang: opts.lang } : {}),
+        ...(opts.names.length > 0 ? { names: opts.names.slice(0, 40) } : {}),
+        ...(opts.pending ? { pending: opts.pending } : {}),
+      }),
     });
     return await consumeUseResponse(res, opts.callbacks);
   } catch {

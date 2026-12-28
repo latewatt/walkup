@@ -90,7 +90,7 @@ describe("Task 11 strings & i18n rules", () => {
 
   it("formats HEARD_NOTHING and HEARD_LITTLE messages properly", () => {
     expect(messageForErrorCode("HEARD_NOTHING", "en-IN")).toBe(
-      "I didn't hear anything. Hold the button while you speak.",
+      "I didn't hear anything. Tap to start, speak, then tap again to finish.",
     );
     expect(messageForErrorCode("HEARD_LITTLE", "en-IN", "milk")).toBe(
       "I only heard “milk”. Say a little more.",

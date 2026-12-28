@@ -1,4 +1,5 @@
 import { existsSync } from "node:fs";
+import { probeAudioDurationSeconds } from "./audio-duration.js";
 
 export const SARVAM_BASE_URL = "https://api.sarvam.ai";
 export const DEFAULT_TIMEOUT_MS = 20_000;
@@ -50,48 +51,18 @@ export function chatCostInr(
 }
 
 /**
- * Parses WAV RIFF header for exact duration, otherwise estimates conservatively
- * from byte size (capped at 30s, the STT sync limit).
+ * Parses true audio duration from container bytes (WAV, WebM, MP4/fMP4, Ogg),
+ * capped at 30 s. Falls back conservatively to 30 s when the container cannot be read.
  */
 export function estimateAudioDurationSeconds(
   audio: Uint8Array,
   mime: string,
 ): number {
-  if (audio.byteLength >= 44) {
-    const view = new DataView(audio.buffer, audio.byteOffset, audio.byteLength);
-    const riff =
-      String.fromCharCode(audio[0]!, audio[1]!, audio[2]!, audio[3]!) === "RIFF";
-    const wave =
-      String.fromCharCode(audio[8]!, audio[9]!, audio[10]!, audio[11]!) === "WAVE";
-    if (riff && wave) {
-      let byteRate = 0;
-      let dataSize = 0;
-      let offset = 12;
-      while (offset + 8 <= audio.byteLength) {
-        const chunkId = String.fromCharCode(
-          audio[offset]!,
-          audio[offset + 1]!,
-          audio[offset + 2]!,
-          audio[offset + 3]!,
-        );
-        const chunkSize = view.getUint32(offset + 4, true);
-        if (chunkId === "fmt " && offset + 8 + 12 <= audio.byteLength) {
-          byteRate = view.getUint32(offset + 8 + 8, true);
-        } else if (chunkId === "data") {
-          dataSize = chunkSize;
-          break;
-        }
-        offset += 8 + chunkSize + (chunkSize % 2);
-      }
-      if (byteRate > 0 && dataSize > 0) {
-        return Math.min(30, dataSize / byteRate);
-      }
-    }
+  const probed = probeAudioDurationSeconds(audio, mime);
+  if (probed !== null) {
+    return Math.min(30, probed);
   }
-
-  // Compressed formats (ogg/opus/webm/m4a/mp3): rough estimate ~6 KB/s, clamped [1, 30]
-  const bytesPerSec = mime.includes("wav") || mime.includes("pcm") ? 32_000 : 6_000;
-  return Math.max(1, Math.min(30, audio.byteLength / bytesPerSec));
+  return 30;
 }
 
 export function sanitizeSecret(text: string, secret?: string): string {
