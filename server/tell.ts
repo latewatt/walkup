@@ -25,9 +25,9 @@ import {
   PLAN_SYSTEM_PROMPT,
   ROWS_SYSTEM_PROMPT,
 } from "./tell-prompt.js";
-import { plainList } from "./plain-list.js";
+import { plainList, plainMoney } from "./plain-list.js";
 import { withoutRecords } from "./redact.js";
-import { GROUP_RE, isTopic, sideSaid, squareWithWords, withoutUnsaidProduct } from "./settle.js";
+import { GROUP_RE, isPayWord, isTopic, sideSaid, squareWithWords, WAGE_RE, withoutUnsaidProduct } from "./settle.js";
 import { inferLangFromTranscript, isGenuineCannotRequest, textToReply, wholeSpokenNumbers } from "./understand.js";
 import { asHeard, extractJsonObject, pickTimerPreset, resolveNameWithSafety, textToUseAction, validateUseAction, wasTextSaid } from "./use.js";
 
@@ -296,7 +296,6 @@ export interface BuiltDoc {
   failed: string[];
 }
 
-const WAGE_RE = /\b(?:salary|salaries|wages?|maid|pagar|tankhwah)\b|वेतन|तनख|पगार|मजदूरी|मज़दूरी|বেতন|મજૂરી|પગાર|ਤਨਖਾਹ|சம்பள|జీత|ಸಂಬಳ|ശമ്പള|ଦରମା/iu;
 /** "Who (Sharma), litres (Sharma), who (Verma), litres (Verma)": boxes for each person instead of a row for each */
 export function boxesForEachPerson(spec: AppSpec): boolean {
   if (spec.fields.filter((f) => f.type === "person").length < 2) return false;
@@ -339,6 +338,9 @@ export async function buildDoc(
     // What is left to follow is the advance. Without one it is a list of what was paid.
     else w.money = ADVANCE_RE.test(opts.text) ? "running" : "none";
   }
+
+  // "I lent Raju 3,000, he gave back 1,000" is kept as what is still owed, whatever the plan called it
+  if (!doc && plan.records && wanted.length === 1 && sideSaid(opts.text)) wanted[0]!.money = "running";
 
   const made = await Promise.all(
     wanted.map(async (w): Promise<AppPart | null> => {
@@ -401,7 +403,12 @@ export async function buildDoc(
       }
       if (res.ok && res.reply.app) {
         const got = res.reply.app;
-        const plain = unfit(got) ? plainList(w.name || got.name, doc?.lang ?? got.lang) : null;
+        const at = doc?.lang ?? got.lang;
+        const plain = unfit(got)
+          ? plainList(w.name || got.name, at)
+          : w.money !== "none" && plan.records && !isPage(opts.text) && !keepsMoneyAs(got, w.money)
+            ? plainMoney(w.name || got.name, at, w.money, (said ?? w.owes) === "me" ? "i_owe" : "they_owe")
+            : null;
         if (plain) res = { ...res, reply: { ...res.reply, app: plain } };
         else if (said && got.balance && got.balance.side !== side) res = { ...res, reply: { ...res.reply, app: { ...got, balance: { ...got.balance, side } } } };
       }
@@ -656,7 +663,7 @@ export function checkRows(
       if (!r) return false;
       const v = r.values[whoBox(r.part)];
       if (typeof v === "string" && !names.includes(v)) {
-        if (isTopic(v)) return false;
+        if (isTopic(v) || isPayWord(v)) return false;
         if (r.part === PEOPLE_PART && Object.values(r.values).filter((x) => x !== null && x !== "").length === 1 && wasSaid(v, about)) return false;
       }
       // "1500 each" is no flat
@@ -2187,6 +2194,7 @@ export async function tellFirst(
     const planned = () => tell({ ...base, doc: null, plan: { ...plan, command: "" } }).catch(() => null);
     // The simple design has no place for "still owes" when that is what they are talking about
     const need = plan.parts?.[0];
+    if (need && plan.records && sideSaid(opts.text)) need.money = "running";
     const otherSide = need?.money === "running" && simple.balance !== undefined && simple.balance.side !== ((sideSaid(opts.text) ?? need.owes) === "me" ? "i_owe" : "they_owe");
     const first = need && plan.records && (otherSide || boxesForEachPerson(simple) || !keepsMoneyAs(simple, need.money)) ? await planned() : null;
     if (first && first.rows.length > 0 && lost(first) === 0) return first;

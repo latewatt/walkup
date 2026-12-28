@@ -1151,6 +1151,8 @@ interface PartSayBackResult {
   openClauses: string[];
   mentionedPeople: string[];
   lastPerson: string | null;
+  /** Said only when there is room for it */
+  extra?: string;
 }
 
 function summarizePaymentListPart(
@@ -1296,8 +1298,9 @@ function summarizeStatusListPart(
       textField && typeof liveVals[textField.id] === "string"
         ? truncateWords(liveVals[textField.id] as string, 5)
         : truncateWords(textVal, 5);
-    const label =
-      person && desc ? `${person}, ${desc}` : person || desc || spec.name;
+    const moneyField = spec.fields.find((f) => f.type === "money");
+    const cost = moneyField ? Number(liveVals[moneyField.id] ?? 0) : 0;
+    const label = [person, desc, Number.isFinite(cost) && cost > 0 ? formatMoney(cost) : ""].filter(Boolean).join(", ") || spec.name;
 
     if (isOpen) {
       openDetails.push(label);
@@ -1314,16 +1317,14 @@ function summarizeStatusListPart(
   } else if (openDetails.length > 2) {
     const nStr = formatIndianNumber(openDetails.length, { maxDecimals: 0 });
     openClauses.push(`${spec.name}: ${copy.stillOpenMany(nStr)}`);
-  } else if (closedDetails.length > 0) {
-    if (closedDetails.length <= 3) {
-      mainSentences.push(copy.markedDone(copy.joinList(closedDetails)));
-    } else {
-      const nStr = formatIndianNumber(closedDetails.length, { maxDecimals: 0 });
-      mainSentences.push(copy.markedDone(nStr));
-    }
   }
+  const closed =
+    closedDetails.length === 0
+      ? undefined
+      : copy.markedDone(closedDetails.length <= 3 ? copy.joinList(closedDetails) : formatIndianNumber(closedDetails.length, { maxDecimals: 0 }));
+  if (closed && openDetails.length === 0) mainSentences.push(closed);
 
-  return { mainSentences, openClauses, mentionedPeople, lastPerson };
+  return { mainSentences, openClauses, mentionedPeople, lastPerson, ...(closed && openDetails.length > 0 ? { extra: closed } : {}) };
 }
 
 function summarizeBalancePart(
@@ -2164,6 +2165,7 @@ export function buildSayBack(
 
   const mainSentences: string[] = [];
   const openClauses: string[] = [];
+  const extras: string[] = [];
   const mentionedPeople: string[] = [];
   let lastPerson: string | null = null;
 
@@ -2255,6 +2257,7 @@ export function buildSayBack(
 
       mainSentences.push(...res.mainSentences);
       openClauses.push(...res.openClauses);
+      if (res.extra) extras.push(res.extra);
       for (const p of res.mentionedPeople) {
         pushUniqueName(mentionedPeople, p);
       }
@@ -2299,7 +2302,7 @@ export function buildSayBack(
     .map(cleanStatement)
     .filter(Boolean);
 
-  statements.push(...[...new Set(openClauses.map(cleanStatement))].filter(Boolean).slice(0, 2));
+  statements.push(...[...new Set([...openClauses, ...extras].map(cleanStatement))].filter(Boolean).slice(0, 2));
 
   const maxBeforeUnused = unusedSentence ? 3 : 4;
   const trimmedStatements = statements.slice(0, maxBeforeUnused);

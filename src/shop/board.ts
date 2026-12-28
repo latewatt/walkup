@@ -877,8 +877,11 @@ function buildPeopleBoard(
         const openTotal = findOpenYesNoTotal(spec, statusField.id);
         const targetVal = openTotal?.where ? openTotal.where.is : false;
         const textField = spec.fields.find((f) => f.type === "text");
+        const moneyField = spec.fields.find((f) => f.type === "money");
         for (const r of matching) {
           const vals = withComputed(spec, r.values, eff, { keepSaved: true });
+          const cost = moneyField ? Number(vals[moneyField.id] ?? 0) : 0;
+          if (Number.isFinite(cost) && cost > 0) partMoneyPaise += toPaise(cost);
           if (Boolean(vals[statusField.id]) === targetVal) {
             const desc =
               textField && typeof vals[textField.id] === "string"

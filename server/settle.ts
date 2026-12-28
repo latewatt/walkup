@@ -16,6 +16,7 @@ export const PAID_RE =
 /** "Has not paid", "still to give" */
 export const NOT_PAID_RE =
   /\b(?:not|no|never|hasn'?t|haven'?t|didn'?t|yet|unpaid|pending|due|owes?|left|remaining|nahi|nahin|baki|baaki)\b|नहीं|नही|नाही|बाकी|बाक़ी|नहि|বাকি|দেয়নি|না(?![\p{L}\p{M}])|બાકી|નથી|ਨਹੀਂ|ਬਾਕੀ|இல்ல|பாக்கி|கொடுக்கல|குடுக்கல|தரல|கட்டல|కాదు|లేదు|బాకీ|ఇవ్వలే|కట్టలే|ಇಲ್ಲ|ಬಾಕಿ|ಕೊಟ್ಟಿಲ್ಲ|ಕಟ್ಟಿಲ್ಲ|ഇല്ല|ബാക്കി|തന്നില്ല|ନାହିଁ|ବାକି/iu;
+export const WAGE_RE = /\b(?:salary|salaries|wages?|maid|pagar|tankhwah)\b|वेतन|तनख|पगार|मजदूरी|मज़दूरी|বেতন|મજૂરી|પગાર|ਤਨਖਾਹ|சம்பள|జీత|ಸಂಬಳ|ശമ്പള|ଦରମା/iu;
 const PER_ONE_RE =
   /\b(?:each|per|apiece|rate|a (?:piece|litre|liter|kg|kilo|plate|cup|metre|meter|day|hour))\b|हर एक|प्रति|एक का|एक की|रेट|भाव|के हिसाब|दर से|प्रत्येक|প্রতি|দরে|દરેક|ભાવ|ਹਰ ਇੱਕ|ਭਾਅ|ஒண்ணு|ஒன்று|தலா|ரேட்|வீதம்|ఒక్కో|రేటు|ಪ್ರತಿ|ಒಂದಕ್ಕೆ|ರೇಟ್|തോതിൽ|ഓരോ|ପ୍ରତି|(?:₹\s?\d+|रुप[\p{L}\p{M}]*|rupees|rs)\s+(?:लीटर|किलो|पीस|litre|liter|kg|piece)/iu;
 /**
@@ -41,6 +42,10 @@ export function withoutUnsaidProduct(spec: AppSpec, text: string): AppSpec {
   }
   return spec;
 }
+
+const ADVANCE_RE = /advance|deposit|अडवांस|एडवांस|ॲडव्हान्स|अग्रिम|डिपॉ|அட்வான்ஸ்|முன்பண|ಅಡ್ವಾನ್ಸ್|ಮುಂಗಡ|అడ్వాన్స్|അഡ്വാൻസ്|অগ্রিম|অ্যাডভান্স|એડવાન્સ|ਐਡਵਾਂਸ|ଆଡଭାନ୍ସ/iu;
+/** "Paid" and "has not paid" out of "Joseph paid" are nobody's name */
+export const isPayWord = (name: string): boolean => /^(?:(?:has|have|had|is|was|not|no|yes|still|yet|paid|pending|done|due|balance|unpaid)\s*)+$/iu.test(name.trim());
 
 /** The work is ready. That says nothing about the money. */
 const READY_RE = /\b(?:done|ready|finished|completed|ho gaya|ho gaye|taiyar)\b|हो गए|हो गया|हो गई|तैयार|झाले|झाला|হয়ে গে|તૈયાર|થઈ ગય|ਤਿਆਰ|ਹੋ ਗ|முடிஞ்ச|ரெடி|தயார்|అయిపో|రెడీ|సిద్ధ|ಆಗಿದೆ|ಆಯ್ತು|ರೆಡಿ|ಮುಗಿ|തയ്യാർ|കഴിഞ്ഞു|ହୋଇଗ|ପ୍ରସ୍ତୁତ/iu;
@@ -122,6 +127,7 @@ export function squareWithWords(rows: TellRow[], doc: AppDoc, text: string): voi
   const nobody = rows.filter((r) => r.part !== PEOPLE_PART && boxOf(r.part) !== undefined && nameOf(r) === undefined);
   for (const r of nobody) {
     const n = Object.values(r.values).filter((v): v is number => typeof v === "number");
+    if (n.length === 0 && Object.keys(r.values).length === 0) drop.add(r);
     if (n.length > 0 && n.every((v) => rows.some((o) => o.part === r.part && nameOf(o) !== undefined && Object.values(o.values).includes(v))) && Object.values(r.values).every((v) => typeof v === "number")) drop.add(r);
   }
 
@@ -168,6 +174,13 @@ export function squareWithWords(rows: TellRow[], doc: AppDoc, text: string): voi
       const gave = left.filter((r) => r.direction === "gave");
       const got = left.filter((r) => r.direction === "got");
       const n = gave[0]?.values[amount];
+      const more = got[0]?.values[amount];
+      // "1,500 rupees, gave 500 advance" with the two the wrong way round
+      if (gave.length === 1 && got.length === 1 && typeof n === "number" && typeof more === "number" && more > n && ADVANCE_RE.test(said) && saidTimes(n, said) > 0 && saidTimes(more, said) > 0) {
+        gave[0]!.values[amount] = more;
+        got[0]!.values[amount] = n;
+        continue;
+      }
       if (gave.length === 1 && got.length === 1 && typeof n === "number" && got[0]!.values[amount] === n) {
         // "Took goods for 500": nobody said it was paid
         if (!paidWord) {
@@ -198,6 +211,16 @@ export function squareWithWords(rows: TellRow[], doc: AppDoc, text: string): voi
       if (gave.length === 1 && got.length === 0 && typeof n === "number" && firstWord(said) === "paid" && extractNumbersFromTranscript(said).size === 0) {
         add.push([gave[0]!, { ...gave[0]!, values: { ...gave[0]!.values }, direction: "got" }]);
       }
+    }
+  }
+  // "She gets 6,000 a month and took 1,500 advance": the advance is still to be worked off
+  const advance = isPartsApp(doc) && WAGE_RE.test(text) ? doc.people?.facts.find((f) => f.type === "money" && ADVANCE_RE.test(`${f.id} ${f.label}`))?.id : undefined;
+  const loans = partsOf(doc).filter((p) => p.spec.balance && p.spec.balance.side !== "i_owe");
+  if (advance && loans.length === 1) {
+    const { id, spec } = loans[0]!;
+    for (const r of rows.filter((x) => x.part === PEOPLE_PART && typeof x.values[advance] === "number")) {
+      if (rows.some((o) => o.part === id && o.values[spec.balance!.person] === r.values.name && !drop.has(o))) continue;
+      rows.push({ part: id, mode: "add", values: { [spec.balance!.person]: r.values.name!, [spec.balance!.amount]: r.values[advance]! }, direction: "gave" });
     }
   }
   for (const [after, row] of add) rows.splice(rows.indexOf(after) + 1, 0, row);
