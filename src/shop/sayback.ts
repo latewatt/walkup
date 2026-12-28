@@ -13,6 +13,7 @@ import {
   computeAll,
   computeCounterSummary,
   computePersonBalances,
+  computeTotal,
   computeTotals,
   dueList,
   effectiveSettings,
@@ -20,6 +21,7 @@ import {
   formatMoney,
   formatMoneyPaise,
   groupRows,
+  isHoursField,
   missingSettings,
   parseLocalDateKey,
   startOfLocalDay,
@@ -39,6 +41,7 @@ import {
 import { buildTimerStateForRow } from "../lib/timerTell.js";
 import {
   formatInDays,
+  formatLocalizedElapsed,
   formatSpokenDate,
   formatSpokenDuration,
   formatTurnTodayToast,
@@ -71,6 +74,8 @@ interface SayBackCopy {
   paidNames: (names: string) => string;
   paidCount: (n: string) => string;
   owesAmount: (who: string, amount: string, plural: boolean) => string;
+  owesEachPerson: (items: ReadonlyArray<{ name: string; amount: string }>) => string;
+  owesSameEach: (who: string, amount: string) => string;
   owesUnpaid: (who: string, plural: boolean) => string;
   balanceGot: (person: string, amount: string, side: "they_owe" | "i_owe") => string;
   balanceGave: (person: string, amount: string, side: "they_owe" | "i_owe") => string;
@@ -134,6 +139,9 @@ const COPY: Record<UiLang, SayBackCopy> = {
     paidCount: (n) => `${n} people paid`,
     owesAmount: (who, amount, plural) =>
       plural ? `${who} owe ${amount}` : `${who} owes ${amount}`,
+    owesEachPerson: (items) =>
+      makeConjunctionJoin("and")(items.map((x) => `${x.name} owes ${x.amount}`)),
+    owesSameEach: (who, amount) => `${who} owe ${amount} each`,
     owesUnpaid: (who, plural) =>
       plural ? `${who} haven't paid yet` : `${who} hasn't paid yet`,
     balanceGot: (person, amount, side) =>
@@ -179,6 +187,9 @@ const COPY: Record<UiLang, SayBackCopy> = {
     paidNames: (names) => `${names} ने दे दिया`,
     paidCount: (n) => `${n} लोगों ने दे दिया`,
     owesAmount: (who, amount) => `${who} के ${amount} बाकी हैं`,
+    owesEachPerson: (items) =>
+      `${makeConjunctionJoin("और")(items.map((x) => `${x.name} के ${x.amount}`))} बाकी हैं`,
+    owesSameEach: (who, amount) => `${who}, हर एक के ${amount} बाकी हैं`,
     owesUnpaid: (who) => `${who} का बाकी है`,
     balanceGot: (person, amount, side) =>
       side === "i_owe"
@@ -225,6 +236,9 @@ const COPY: Record<UiLang, SayBackCopy> = {
     paidNames: (names) => `${names} ಕೊಟ್ಟಿದ್ದಾರೆ`,
     paidCount: (n) => `${n} ಜನ ಕೊಟ್ಟಿದ್ದಾರೆ`,
     owesAmount: (who, amount) => `${who} ${amount} ಬಾಕಿ ಇದೆ`,
+    owesEachPerson: (items) =>
+      `${makeConjunctionJoin("ಮತ್ತು")(items.map((x) => `${x.name} ${x.amount}`))} ಬಾಕಿ ಇದೆ`,
+    owesSameEach: (who, amount) => `${who}, ಪ್ರತಿಯೊಬ್ಬರದು ${amount} ಬಾಕಿ ಇದೆ`,
     owesUnpaid: (who) => `${who} ಬಾಕಿ ಇದೆ`,
     balanceGot: (person, amount, side) =>
       side === "i_owe"
@@ -271,6 +285,9 @@ const COPY: Record<UiLang, SayBackCopy> = {
     paidNames: (names) => `${names} கொடுத்தாச்சு`,
     paidCount: (n) => `${n} பேர் கொடுத்தாச்சு`,
     owesAmount: (who, amount) => `${who} ${amount} பாக்கி இருக்கு`,
+    owesEachPerson: (items) =>
+      `${makeConjunctionJoin("மற்றும்")(items.map((x) => `${x.name} ${x.amount}`))} பாக்கி இருக்கு`,
+    owesSameEach: (who, amount) => `${who}, ஆளுக்கு ${amount} பாக்கி இருக்கு`,
     owesUnpaid: (who) => `${who} பாக்கி இருக்கு`,
     balanceGot: (person, amount, side) =>
       side === "i_owe"
@@ -317,6 +334,9 @@ const COPY: Record<UiLang, SayBackCopy> = {
     paidNames: (names) => `${names} ఇచ్చేశారు`,
     paidCount: (n) => `${n} మంది ఇచ్చేశారు`,
     owesAmount: (who, amount) => `${who} ${amount} బాకీ ఉంది`,
+    owesEachPerson: (items) =>
+      `${makeConjunctionJoin("మరియు")(items.map((x) => `${x.name} ${x.amount}`))} బాకీ ఉంది`,
+    owesSameEach: (who, amount) => `${who}, ఒక్కొక్కరికి ${amount} బాకీ ఉంది`,
     owesUnpaid: (who) => `${who} బాకీ ఉంది`,
     balanceGot: (person, amount, side) =>
       side === "i_owe"
@@ -363,6 +383,9 @@ const COPY: Record<UiLang, SayBackCopy> = {
     paidNames: (names) => `${names} দিয়েছেন`,
     paidCount: (n) => `${n} জন দিয়েছেন`,
     owesAmount: (who, amount) => `${who}-এর ${amount} বাকি আছে`,
+    owesEachPerson: (items) =>
+      `${makeConjunctionJoin("আর")(items.map((x) => `${x.name}-এর ${x.amount}`))} বাকি আছে`,
+    owesSameEach: (who, amount) => `${who}, প্রত্যেকের ${amount} বাকি আছে`,
     owesUnpaid: (who) => `${who}-এর বাকি আছে`,
     balanceGot: (person, amount, side) =>
       side === "i_owe"
@@ -409,6 +432,9 @@ const COPY: Record<UiLang, SayBackCopy> = {
     paidNames: (names) => `${names} यांनी दिले`,
     paidCount: (n) => `${n} जणांनी दिले`,
     owesAmount: (who, amount) => `${who} यांचे ${amount} बाकी आहेत`,
+    owesEachPerson: (items) =>
+      `${makeConjunctionJoin("आणि")(items.map((x) => `${x.name} यांचे ${x.amount}`))} बाकी आहेत`,
+    owesSameEach: (who, amount) => `${who}, प्रत्येकाचे ${amount} बाकी आहेत`,
     owesUnpaid: (who) => `${who} यांचे बाकी आहे`,
     balanceGot: (person, amount, side) =>
       side === "i_owe"
@@ -455,6 +481,9 @@ const COPY: Record<UiLang, SayBackCopy> = {
     paidNames: (names) => `${attachGu(names, "એ")} આપી દીધા`,
     paidCount: (n) => `${n} લોકોએ આપી દીધા`,
     owesAmount: (who, amount) => `${attachGu(who, "ના")} ${amount} બાકી છે`,
+    owesEachPerson: (items) =>
+      `${makeConjunctionJoin("અને")(items.map((x) => `${attachGu(x.name, "ના")} ${x.amount}`))} બાકી છે`,
+    owesSameEach: (who, amount) => `${who}, દરેકના ${amount} બાકી છે`,
     owesUnpaid: (who) => `${attachGu(who, "નું")} બાકી છે`,
     balanceGot: (person, amount, side) =>
       side === "i_owe"
@@ -501,6 +530,9 @@ const COPY: Record<UiLang, SayBackCopy> = {
     paidNames: (names) => `${names} കൊടുത്തു`,
     paidCount: (n) => `${n} പേർ കൊടുത്തു`,
     owesAmount: (who, amount) => `${who} ${amount} ബാക്കിയുണ്ട്`,
+    owesEachPerson: (items) =>
+      `${items.map((x) => `${x.name} ${x.amount}`).join(", ")} ബാക്കിയുണ്ട്`,
+    owesSameEach: (who, amount) => `${who}, ഓരോരുത്തർക്കും ${amount} ബാക്കിയുണ്ട്`,
     owesUnpaid: (who) => `${who} ബാക്കിയുണ്ട്`,
     balanceGot: (person, amount, side) =>
       side === "i_owe"
@@ -547,6 +579,9 @@ const COPY: Record<UiLang, SayBackCopy> = {
     paidNames: (names) => `${names} ਨੇ ਦੇ ਦਿੱਤਾ`,
     paidCount: (n) => `${n} ਲੋਕਾਂ ਨੇ ਦੇ ਦਿੱਤਾ`,
     owesAmount: (who, amount) => `${who} ਦੇ ${amount} ਬਾਕੀ ਹਨ`,
+    owesEachPerson: (items) =>
+      `${makeConjunctionJoin("ਅਤੇ")(items.map((x) => `${x.name} ਦੇ ${x.amount}`))} ਬਾਕੀ ਹਨ`,
+    owesSameEach: (who, amount) => `${who}, ਹਰ ਇੱਕ ਦੇ ${amount} ਬਾਕੀ ਹਨ`,
     owesUnpaid: (who) => `${who} ਦਾ ਬਾਕੀ ਹੈ`,
     balanceGot: (person, amount, side) =>
       side === "i_owe"
@@ -593,6 +628,9 @@ const COPY: Record<UiLang, SayBackCopy> = {
     paidNames: (names) => `${names} ଦେଇସାରିଛନ୍ତି`,
     paidCount: (n) => `${n} ଜଣ ଦେଇସାରିଛନ୍ତି`,
     owesAmount: (who, amount) => `${attachOd(who, "ଙ୍କର")} ${amount} ବାକି ଅଛି`,
+    owesEachPerson: (items) =>
+      `${makeConjunctionJoin("ଓ")(items.map((x) => `${attachOd(x.name, "ଙ୍କର")} ${x.amount}`))} ବାକି ଅଛି`,
+    owesSameEach: (who, amount) => `${who}, ପ୍ରତ୍ୟେକଙ୍କର ${amount} ବାକି ଅଛି`,
     owesUnpaid: (who) => `${attachOd(who, "ଙ୍କର")} ବାକି ଅଛି`,
     balanceGot: (person, amount, side) =>
       side === "i_owe"
@@ -689,7 +727,7 @@ export function formatHindiColloquialMoney(amount: number): string | null {
 
 function expandHindiSpokenAmounts(text: string): string {
   return text.replace(
-    /([+-]?)₹\s*([\d,]+(?:\.\d{1,2})?)/g,
+    /([+-]?)₹\s*(\d+(?:,\d+)*(?:\.\d{1,2})?)/g,
     (match, sign: string, digits: string) => {
       if (sign === "-" || sign === "+") return match;
       const num = Number(digits.replace(/,/g, ""));
@@ -782,16 +820,188 @@ function pushUniqueName(list: string[], name: string): void {
   }
 }
 
+function unitFromLabel(label: string): string | null {
+  const m = /\(([^()]+)\)\s*$/.exec(label.trim());
+  if (!m) return null;
+  const unit = m[1]!.trim();
+  if (!unit || unit.length > 20) return null;
+  return unit;
+}
+
+function pickMainMoneyField(
+  spec: AppSpec,
+): AppSpec["fields"][number] | undefined {
+  if (spec.group?.sum) {
+    const gf = spec.fields.find(
+      (f) => f.id === spec.group!.sum && f.type === "money",
+    );
+    if (gf) return gf;
+  }
+  for (const t of spec.totals) {
+    if (t.op === "sum") {
+      for (const pid of t.plus) {
+        const tf = spec.fields.find((f) => f.id === pid && f.type === "money");
+        if (tf) return tf;
+      }
+    }
+  }
+  return spec.fields.find((f) => f.type === "money");
+}
+
+function pickMainNumberField(
+  spec: AppSpec,
+): AppSpec["fields"][number] | undefined {
+  if (spec.group?.sum) {
+    const gf = spec.fields.find(
+      (f) => f.id === spec.group!.sum && f.type === "number",
+    );
+    if (gf) return gf;
+  }
+  for (const t of spec.totals) {
+    if (t.op === "sum") {
+      for (const pid of t.plus) {
+        const tf = spec.fields.find((f) => f.id === pid && f.type === "number");
+        if (tf) return tf;
+      }
+    }
+  }
+  return spec.fields.find((f) => f.type === "number");
+}
+
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function formatOwingGroup(
+  owing: ReadonlyArray<{ name: string; paise: number }>,
+  copy: SayBackCopy,
+): string[] {
+  if (owing.length === 0) return [];
+  if (owing.length >= 4) {
+    const totalPaise = owing.reduce((s, p) => s + p.paise, 0);
+    const whoText = copy.andMore(
+      owing
+        .slice(0, 3)
+        .map((p) => p.name)
+        .join(", "),
+      owing.length - 3,
+    );
+    return totalPaise > 0
+      ? [copy.owesAmount(whoText, formatMoneyPaise(totalPaise), true)]
+      : [copy.owesUnpaid(whoText, true)];
+  }
+
+  const withAmt = owing.filter((p) => p.paise > 0);
+  const noAmt = owing.filter((p) => p.paise <= 0);
+  const out: string[] = [];
+
+  if (withAmt.length === 1) {
+    const only = withAmt[0]!;
+    out.push(copy.owesAmount(only.name, formatMoneyPaise(only.paise), false));
+  } else if (withAmt.length >= 2) {
+    const firstPaise = withAmt[0]!.paise;
+    const allSame = withAmt.every((p) => p.paise === firstPaise);
+    if (allSame) {
+      out.push(
+        copy.owesSameEach(
+          copy.joinList(withAmt.map((p) => p.name)),
+          formatMoneyPaise(firstPaise),
+        ),
+      );
+    } else {
+      out.push(
+        copy.owesEachPerson(
+          withAmt.map((p) => ({
+            name: p.name,
+            amount: formatMoneyPaise(p.paise),
+          })),
+        ),
+      );
+    }
+  }
+
+  if (noAmt.length === 1) {
+    out.push(copy.owesUnpaid(noAmt[0]!.name, false));
+  } else if (noAmt.length > 1) {
+    out.push(copy.owesUnpaid(copy.joinList(noAmt.map((p) => p.name)), true));
+  }
+
+  return out;
+}
+
+function statementAlreadyStates(
+  statements: readonly string[],
+  person: string | null,
+  otherPeople: readonly string[],
+  type: string,
+  formattedVal: string,
+): boolean {
+  const target = formattedVal.trim();
+  if (!target || type === "yesno") return false;
+
+  const escaped = escapeRegExp(target);
+  const valRe =
+    type === "money"
+      ? new RegExp(`${escaped}(?![\\d.,])`)
+      : type === "number"
+        ? new RegExp(`(?<![\\d.,₹])${escaped}(?![\\d.,])`)
+        : new RegExp(`(?<![\\p{L}\\p{N}])${escaped}(?![\\p{L}\\p{N}])`, "iu");
+
+  const makeNameRe = (name: string) =>
+    new RegExp(
+      `(?<![\\p{L}\\p{N}])${escapeRegExp(name.trim())}(?![\\p{L}\\p{N}])`,
+      "iu",
+    );
+
+  const personRe = person ? makeNameRe(person) : null;
+  const otherPeopleRes = otherPeople
+    .filter((o) => !person || !namesMatchExact(o, person))
+    .map(makeNameRe);
+  const amountRe = /₹\s*[\d,]+(?:\.\d+)?|\b\d[\d,]*(?:\.\d+)?\b/;
+
+  for (const stmt of statements) {
+    if (!personRe) {
+      if (valRe.test(stmt)) return true;
+      continue;
+    }
+    const pm = personRe.exec(stmt);
+    if (!pm) continue;
+
+    const hasOtherPersonInStmt = otherPeopleRes.some((re) => re.test(stmt));
+    if (!hasOtherPersonInStmt) {
+      // Single-person sentence (e.g. "Added ₹500 for Ramesh", "Vishal owes ₹9,500"):
+      // value may appear before or after the person's name.
+      if (valRe.test(stmt)) return true;
+      continue;
+    }
+
+    // Multi-person sentence (e.g. "Suresh owes ₹500 and Meena owes ₹350",
+    // "Riya and Kabir owe ₹1,500 each", "Ramesh 50, Anita 30"):
+    // value must appear after this person's name with no other amount in between.
+    const afterPerson = stmt.slice(pm.index + pm[0].length);
+    const vm = valRe.exec(afterPerson);
+    if (!vm) continue;
+    if (type === "money" || type === "number") {
+      const between = afterPerson.slice(0, vm.index);
+      if (amountRe.test(between)) continue;
+    }
+    return true;
+  }
+  return false;
+}
+
 function buildClarifyingQuestion(
   doc: AppDoc,
   reply: TellReply,
   now: Date,
   copy: SayBackCopy,
+  statements: readonly string[],
+  mentionedPeople: readonly string[],
 ): { question: string; person: string | null } | null {
   const partsById = new Map(partsOf(doc).map((p) => [p.id, p]));
   const plainPart = !isPartsApp(doc) ? partsOf(doc)[0] : undefined;
 
-  // 1. Check for uncertain person name or unsure box on any row (first one only)
+  // 1. Check for uncertain person name or unsure box on any row (first unstated one only)
   for (const row of reply.rows) {
     const part =
       row.part === PEOPLE_PART
@@ -813,45 +1023,72 @@ function buildClarifyingQuestion(
     }
 
     if (row.unsure && row.unsure.length > 0) {
-      const boxId = row.unsure[0]!;
-      let label = boxId;
-      let type = "text";
+      for (const boxId of row.unsure) {
+        let label = boxId;
+        let type = "text";
 
-      if (row.part === PEOPLE_PART && isPartsApp(doc) && doc.people) {
-        if (boxId === "name") {
-          label = doc.people.label;
-          type = "person";
-        } else {
-          const fact = doc.people.facts.find((f) => f.id === boxId);
-          if (fact) {
-            label = fact.label;
-            type = fact.type;
+        if (row.part === PEOPLE_PART && isPartsApp(doc) && doc.people) {
+          if (boxId === "name") {
+            label = doc.people.label;
+            type = "person";
+          } else {
+            const fact = doc.people.facts.find((f) => f.id === boxId);
+            if (fact) {
+              label = fact.label;
+              type = fact.type;
+            }
+          }
+        } else if (spec) {
+          const field = spec.fields.find((f) => f.id === boxId);
+          if (field) {
+            label = field.label;
+            type = field.type;
           }
         }
-      } else if (spec) {
-        const field = spec.fields.find((f) => f.id === boxId);
-        if (field) {
-          label = field.label;
-          type = field.type;
+
+        const rawVal = row.values[boxId];
+        const personForQ = type === "person" ? null : person;
+
+        if (hasFieldVal(rawVal)) {
+          const coercedVal =
+            (type === "money" || type === "number") &&
+            typeof rawVal === "string" &&
+            rawVal.trim() !== "" &&
+            Number.isFinite(Number(rawVal))
+              ? Number(rawVal)
+              : rawVal;
+          const formatted =
+            spec &&
+            type === "number" &&
+            typeof coercedVal === "number" &&
+            isHoursField(spec, boxId)
+              ? formatLocalizedElapsed(Math.round(coercedVal * 60), doc.lang)
+              : formatFieldValue(type, coercedVal, doc.lang, now);
+          if (
+            statementAlreadyStates(
+              statements,
+              personForQ,
+              mentionedPeople,
+              type,
+              formatted,
+            )
+          ) {
+            continue;
+          }
+          return {
+            question: cleanQuestion(
+              copy.confirmFieldValue(personForQ, label, formatted),
+            ),
+            person:
+              personForQ ??
+              (typeof rawVal === "string" ? rawVal.trim() : null),
+          };
         }
-      }
-
-      const rawVal = row.values[boxId];
-      const personForQ = type === "person" ? null : person;
-
-      if (hasFieldVal(rawVal)) {
-        const formatted = formatFieldValue(type, rawVal, doc.lang, now);
         return {
-          question: cleanQuestion(
-            copy.confirmFieldValue(personForQ, label, formatted),
-          ),
-          person: personForQ ?? (typeof rawVal === "string" ? rawVal.trim() : null),
+          question: cleanQuestion(copy.askMissingField(personForQ, label)),
+          person: personForQ,
         };
       }
-      return {
-        question: cleanQuestion(copy.askMissingField(personForQ, label)),
-        person: personForQ,
-      };
     }
   }
 
@@ -944,36 +1181,9 @@ function summarizePaymentListPart(
       lastPerson = paidPeople[paidPeople.length - 1] ?? lastPerson;
     }
 
-    // Owing sentence (group 1..3 by name; >3 name at most 3 + rest as a number)
-    if (owingPeople.length === 1) {
-      const only = owingPeople[0]!;
-      if (only.paise > 0) {
-        mainSentences.push(
-          copy.owesAmount(only.name, formatMoneyPaise(only.paise), false),
-        );
-      } else {
-        mainSentences.push(copy.owesUnpaid(only.name, false));
-      }
-      lastPerson = only.name;
-    } else if (owingPeople.length > 1) {
-      const totalPaise = owingPeople.reduce((s, p) => s + p.paise, 0);
-      const whoText =
-        owingPeople.length <= 3
-          ? copy.joinList(owingPeople.map((p) => p.name))
-          : copy.andMore(
-              owingPeople
-                .slice(0, 3)
-                .map((p) => p.name)
-                .join(", "),
-              owingPeople.length - 3,
-            );
-      if (totalPaise > 0) {
-        mainSentences.push(
-          copy.owesAmount(whoText, formatMoneyPaise(totalPaise), true),
-        );
-      } else {
-        mainSentences.push(copy.owesUnpaid(whoText, true));
-      }
+    // Owing sentence: 2-3 people get each person's own amount (or "each" if all equal); 4+ get count+total
+    if (owingPeople.length > 0) {
+      mainSentences.push(...formatOwingGroup(owingPeople, copy));
       lastPerson = owingPeople[owingPeople.length - 1]!.name;
     }
 
@@ -1118,12 +1328,20 @@ function summarizeBalancePart(
     else entry.gavePaise += paise;
   }
 
-  const balancePaiseFor = (name: string): number => {
-    let sum = 0;
+  const balanceInfoFor = (
+    name: string,
+  ): { paise: number; gavePaise: number; gotPaise: number } => {
+    let paise = 0;
+    let gavePaise = 0;
+    let gotPaise = 0;
     for (const b of allBalances) {
-      if (namesMatchExact(b.name, name)) sum += b.paise;
+      if (namesMatchExact(b.name, name)) {
+        paise += b.paise;
+        gavePaise += b.gavePaise;
+        gotPaise += b.gotPaise;
+      }
     }
-    return sum;
+    return { paise, gavePaise, gotPaise };
   };
 
   if (touchedOrder.length === 1) {
@@ -1141,13 +1359,17 @@ function summarizeBalancePart(
       );
     }
 
-    const net = balancePaiseFor(t.name);
-    if (net === 0) {
+    const info = balanceInfoFor(t.name);
+    if (info.paise > 0) {
+      mainSentences.push(copy.nowPending(formatMoneyPaise(info.paise), side));
+    } else if (info.paise === 0 && info.gavePaise > 0) {
       mainSentences.push(copy.nowSettled);
-    } else if (net > 0) {
-      mainSentences.push(copy.nowPending(formatMoneyPaise(net), side));
-    } else {
-      mainSentences.push(copy.nowOverpaid(formatMoneyPaise(net, { abs: true })));
+    } else if (info.paise < 0) {
+      mainSentences.push(
+        copy.nowOverpaid(formatMoneyPaise(info.paise, { abs: true })),
+      );
+    } else if (mainSentences.length === 0) {
+      mainSentences.push(copy.addedItem(t.name));
     }
     return { mainSentences, openClauses: [], mentionedPeople, lastPerson };
   }
@@ -1155,15 +1377,22 @@ function summarizeBalancePart(
   // Multiple people touched in balance
   const settled: string[] = [];
   const pending: Array<{ name: string; paise: number }> = [];
+  const unknown: string[] = [];
 
   for (const t of touchedOrder) {
     mentionedPeople.push(t.name);
     lastPerson = t.name;
-    const net = balancePaiseFor(t.name);
-    if (net <= 0) {
+    const info = balanceInfoFor(t.name);
+    if (info.paise > 0) {
+      pending.push({ name: t.name, paise: info.paise });
+    } else if (info.paise === 0 && info.gavePaise > 0) {
       settled.push(t.name);
+    } else if (info.paise < 0) {
+      mainSentences.push(
+        copy.balanceGot(t.name, formatMoneyPaise(t.gotPaise || -info.paise), side),
+      );
     } else {
-      pending.push({ name: t.name, paise: net });
+      unknown.push(t.name);
     }
   }
 
@@ -1176,24 +1405,16 @@ function summarizeBalancePart(
       );
     }
   }
-  if (pending.length === 1) {
-    const p = pending[0]!;
-    mainSentences.push(copy.owesAmount(p.name, formatMoneyPaise(p.paise), false));
-    lastPerson = p.name;
-  } else if (pending.length > 1) {
-    const totalPaise = pending.reduce((s, p) => s + p.paise, 0);
-    const who =
-      pending.length <= 3
-        ? copy.joinList(pending.map((p) => p.name))
-        : copy.andMore(
-            pending
-              .slice(0, 3)
-              .map((p) => p.name)
-              .join(", "),
-            pending.length - 3,
-          );
-    mainSentences.push(copy.owesAmount(who, formatMoneyPaise(totalPaise), true));
+  if (pending.length > 0) {
+    mainSentences.push(...formatOwingGroup(pending, copy));
     lastPerson = pending[pending.length - 1]!.name;
+  }
+  if (mainSentences.length === 0 && unknown.length > 0) {
+    const who =
+      unknown.length <= 3
+        ? copy.joinList(unknown)
+        : copy.andMore(unknown.slice(0, 3).join(", "), unknown.length - 3);
+    mainSentences.push(copy.addedItem(who));
   }
 
   return { mainSentences, openClauses: [], mentionedPeople, lastPerson };
@@ -1644,16 +1865,112 @@ function summarizePlainListPart(
 
   // General plain list: summarize touched rows using computed values from data
   const peopleTouched: string[] = [];
+  const touchedCountByPerson = new Map<string, number>();
   for (const row of touchedRows) {
     const p = findRowPersonName(spec, row);
     if (p) {
-      pushUniqueName(peopleTouched, p);
+      const existing = peopleTouched.find((name) => namesMatchExact(name, p));
+      const key = existing ?? p;
+      if (!existing) peopleTouched.push(p);
+      touchedCountByPerson.set(key, (touchedCountByPerson.get(key) ?? 0) + 1);
       pushUniqueName(mentionedPeople, p);
       lastPerson = p;
     }
   }
 
-  if (touchedRows.length === 1) {
+  const mainMoneyField = pickMainMoneyField(spec);
+  const mainNumberField = pickMainNumberField(spec);
+  const textField = spec.fields.find((f) => f.type === "text");
+
+  if (peopleTouched.length > 0 && peopleTouched.length <= 3) {
+    const entries: string[] = [];
+    for (const personName of peopleTouched) {
+      const count = touchedCountByPerson.get(personName) ?? 1;
+      const personRecs = recs
+        .filter((r) => recordMatchesPerson(spec, r, personName))
+        .slice(0, count);
+
+      let valueText = "";
+      if (personRecs.length > 0) {
+        if (mainMoneyField) {
+          const computedMoney = computeTotal(
+            spec,
+            {
+              label: mainMoneyField.label,
+              op: "sum",
+              plus: [mainMoneyField.id],
+              minus: [],
+              period: "all",
+            },
+            personRecs,
+            now,
+            { settings: eff },
+          );
+          if (computedMoney.paise !== 0) {
+            valueText = computedMoney.formatted;
+          }
+        }
+        if (!valueText && mainNumberField) {
+          const hasNum = personRecs.some((r) => {
+            const live = withComputed(spec, r.values, eff, { keepSaved: true });
+            const raw = live[mainNumberField.id];
+            return (
+              (typeof raw === "number" && Number.isFinite(raw)) ||
+              (typeof raw === "string" &&
+                raw.trim() !== "" &&
+                Number.isFinite(Number(raw)))
+            );
+          });
+          if (hasNum) {
+            const computedNum = computeTotal(
+              spec,
+              {
+                label: mainNumberField.label,
+                op: "sum",
+                plus: [mainNumberField.id],
+                minus: [],
+                period: "all",
+              },
+              personRecs,
+              now,
+              { settings: eff },
+            );
+            if (computedNum.value !== null && computedNum.value !== 0) {
+              if (isHoursField(spec, mainNumberField.id)) {
+                valueText = formatLocalizedElapsed(
+                  Math.round(computedNum.value * 60),
+                  spec.lang,
+                );
+              } else {
+                const unit = unitFromLabel(mainNumberField.label);
+                valueText = unit
+                  ? `${computedNum.formatted} ${unit}`
+                  : computedNum.formatted;
+              }
+            }
+          }
+        }
+        if (!valueText && textField) {
+          const live = withComputed(spec, personRecs[0]!.values, eff, {
+            keepSaved: true,
+          });
+          const raw = live[textField.id];
+          if (typeof raw === "string" && raw.trim()) {
+            valueText = truncateWords(raw, 4);
+          }
+        }
+      }
+
+      entries.push(valueText ? `${personName} ${valueText}` : personName);
+    }
+    mainSentences.push(copy.addedItem(entries.join(", ")));
+  } else if (peopleTouched.length > 3) {
+    const who = copy.andMore(
+      peopleTouched.slice(0, 3).join(", "),
+      peopleTouched.length - 3,
+    );
+    mainSentences.push(copy.addedItem(who));
+  } else if (touchedRows.length === 1) {
     const row = touchedRows[0]!;
     // Find latest matching record in data so computed fields are accurate
     const latestRec = recs[0];
@@ -1668,7 +1985,9 @@ function summarizePlainListPart(
       if (f.type === "money" && typeof val === "number") {
         bits.push(`${formatMoney(val)} ${f.label}`);
       } else if (f.type === "number" && typeof val === "number") {
-        bits.push(`${formatIndianNumber(val, { maxDecimals: 2 })} ${f.label}`);
+        const numText = formatIndianNumber(val, { maxDecimals: 2 });
+        const unit = unitFromLabel(f.label);
+        bits.push(unit ? `${numText} ${unit}` : `${numText} ${f.label}`);
       } else if (f.type === "person" || f.type === "text") {
         bits.push(truncateWords(String(val), 4));
       }
@@ -1678,15 +1997,6 @@ function summarizePlainListPart(
     if (bits.length > 0) {
       mainSentences.push(copy.addedItem(bits.join(", ")));
     }
-  } else if (peopleTouched.length > 0) {
-    const who =
-      peopleTouched.length <= 3
-        ? copy.joinList(peopleTouched)
-        : copy.andMore(
-            peopleTouched.slice(0, 3).join(", "),
-            peopleTouched.length - 3,
-          );
-    mainSentences.push(copy.addedItem(who));
   }
 
   // Add one key non-zero computed total from data when helpful
@@ -1802,10 +2112,6 @@ export function buildSayBack(
   const words = getShopWords(doc.lang);
   const parts = partsOf(doc);
 
-  const clarifying = buildClarifyingQuestion(doc, reply, now, copy);
-  const asks = clarifying !== null;
-  const closingQuestion = clarifying ? clarifying.question : opts.ask === false ? "" : cleanQuestion(words.ok);
-
   // Unused text is ALWAYS surfaced (shortened to at most 8 words) so nothing is dropped silently.
   const unusedText = (reply.unused ?? [])
     .map((u) => u.trim())
@@ -1818,7 +2124,7 @@ export function buildSayBack(
   const mainSentences: string[] = [];
   const openClauses: string[] = [];
   const mentionedPeople: string[] = [];
-  let lastPerson: string | null = clarifying?.person ?? null;
+  let lastPerson: string | null = null;
 
   // Group rows by part
   const rowsByPart = new Map<string, TellRow[]>();
@@ -1911,7 +2217,7 @@ export function buildSayBack(
       for (const p of res.mentionedPeople) {
         pushUniqueName(mentionedPeople, p);
       }
-      if (!clarifying?.person && res.lastPerson) {
+      if (res.lastPerson) {
         lastPerson = res.lastPerson;
       }
     }
@@ -1958,6 +2264,24 @@ export function buildSayBack(
   const trimmedStatements = statements.slice(0, maxBeforeUnused);
   if (unusedSentence) {
     trimmedStatements.push(unusedSentence);
+  }
+
+  const clarifying = buildClarifyingQuestion(
+    doc,
+    reply,
+    now,
+    copy,
+    trimmedStatements,
+    mentionedPeople,
+  );
+  const asks = clarifying !== null;
+  const closingQuestion = clarifying
+    ? clarifying.question
+    : opts.ask === false
+      ? ""
+      : cleanQuestion(words.ok);
+  if (clarifying?.person) {
+    lastPerson = clarifying.person;
   }
 
   const formatFull = (stmts: readonly string[]): string => {
