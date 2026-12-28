@@ -154,7 +154,7 @@ const LOOSE_RE = /^(?:ने|का|की|के|को|से|है|हैं
 function tidyDetail(detail: string, name: string): string {
   let d = detail.replace(/[.,।]+$/u, "").trim();
   if (d.toLocaleLowerCase().startsWith(`${name.toLocaleLowerCase()} `)) d = d.slice(name.length).trim();
-  while (LOOSE_RE.test(d)) d = d.replace(LOOSE_RE, "").trim();
+  while (LOOSE_RE.test(`${d} `)) d = `${d} `.replace(LOOSE_RE, "").trim();
   return d;
 }
 
