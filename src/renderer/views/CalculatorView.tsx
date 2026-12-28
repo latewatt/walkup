@@ -37,6 +37,7 @@ interface CalculatorViewProps {
   onSaveSetting: (settingId: string, value: SettingValue) => Promise<boolean>;
   onEditSetting: (setting: SpecSetting) => void;
   micSlot?: JSX.Element;
+  embedded?: boolean;
 }
 
 export function CalculatorView({
@@ -50,6 +51,7 @@ export function CalculatorView({
   onSaveSetting,
   onEditSetting,
   micSlot,
+  embedded = false,
 }: CalculatorViewProps) {
   const strings = getStrings(spec.lang);
   const rates = spec.calculator!.rates;
@@ -232,6 +234,7 @@ export function CalculatorView({
         records={records}
         effSettings={effSettings}
         now={now}
+        embedded={embedded}
         onSaveSetting={onSaveSetting}
         onEditSetting={onEditSetting}
       />

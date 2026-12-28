@@ -31,6 +31,7 @@ interface TimerViewProps {
   savedState?: TimerPersistedState;
   onPersistState: (next: TimerPersistedState) => void;
   micSlot?: JSX.Element;
+  embedded?: boolean;
 }
 
 function makeDefaultTimerState(spec: AppSpec, now = new Date()): TimerPersistedState {
@@ -78,6 +79,7 @@ export function TimerView({
   savedState,
   onPersistState,
   micSlot,
+  embedded = false,
 }: TimerViewProps) {
   const strings = getStrings(spec.lang);
   const timerSpec = spec.timer!;
@@ -415,15 +417,17 @@ export function TimerView({
   return (
     <>
       <header
-        class={`wu-hero ${finishedNow || ringFlash ? "wu-hero--finished" : ""}`}
+        class={`wu-hero ${embedded ? "wu-hero--embedded" : ""} ${finishedNow || ringFlash ? "wu-hero--finished" : ""}`}
       >
-        <div class="wu-topbar">
-          <span class="wu-app-icon">
-            <AppIcon name={spec.icon} size={24} />
-          </span>
-          <h1 class="wu-app-name">{spec.name}</h1>
-          <ChangeAppHeroButton lang={spec.lang} />
-        </div>
+        {!embedded && (
+          <div class="wu-topbar">
+            <span class="wu-app-icon">
+              <AppIcon name={spec.icon} size={24} />
+            </span>
+            <h1 class="wu-app-name">{spec.name}</h1>
+            <ChangeAppHeroButton lang={spec.lang} />
+          </div>
+        )}
 
         {(isRepeat || untilLabel) && (
           <div class="wu-hero-label" style={{ marginTop: "10px" }}>

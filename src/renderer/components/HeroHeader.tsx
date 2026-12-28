@@ -25,6 +25,7 @@ interface HeroHeaderProps {
   effSettings?: Record<string, SettingValue>;
   now?: Date;
   quietLine?: string | null;
+  embedded?: boolean;
   onSaveSetting?: (settingId: string, value: SettingValue) => Promise<boolean>;
   onEditSetting?: (setting: SpecSetting) => void;
   /** Optional custom hero body (e.g. Formula live answer or Turns today's person) */
@@ -38,6 +39,7 @@ export function HeroHeader({
   effSettings = {},
   now = new Date(),
   quietLine,
+  embedded = false,
   onSaveSetting,
   onEditSetting,
   customMain,
@@ -164,19 +166,50 @@ export function HeroHeader({
     );
   };
 
+  // No empty ₹0 screens: hide totals until the first record exists
+  // (keep setting-based `since`/`until` totals when non-null)
+  const primaryIsSettingBacked =
+    records.length === 0 &&
+    Boolean(
+      spec.totals[0] &&
+        (spec.totals[0].op === "since" || spec.totals[0].op === "until") &&
+        spec.totals[0].field &&
+        spec.settings.some((s) => s.id === spec.totals[0]!.field) &&
+        primary?.value !== null,
+    );
+  const showTotals =
+    records.length > 0 || Boolean(customMain) || primaryIsSettingBacked;
+
+  const hasSettingChips =
+    Boolean(onEditSetting) &&
+    spec.settings.some((s) => (effSettings[s.id] ?? null) !== null);
+  const hasVisibleBody =
+    Boolean(customMain) ||
+    (showTotals && (Boolean(primary) || Boolean(goalInfo) || secondary.length > 0)) ||
+    Boolean(missingSetting && onSaveSetting) ||
+    hasSettingChips ||
+    Boolean(quietLine);
+
+  if (embedded && !hasVisibleBody) {
+    return null;
+  }
+
   return (
-    <header class="wu-hero">
-      <div class="wu-topbar">
-        <span class="wu-app-icon">
-          <AppIcon name={spec.icon} size={24} />
-        </span>
-        <h1 class="wu-app-name">{spec.name}</h1>
-        <ChangeAppHeroButton lang={spec.lang} />
-      </div>
+    <header class={`wu-hero ${embedded ? "wu-hero--embedded" : ""}`}>
+      {!embedded && (
+        <div class="wu-topbar">
+          <span class="wu-app-icon">
+            <AppIcon name={spec.icon} size={24} />
+          </span>
+          <h1 class="wu-app-name">{spec.name}</h1>
+          <ChangeAppHeroButton lang={spec.lang} />
+        </div>
+      )}
 
       {customMain}
 
-      {primary &&
+      {showTotals &&
+        primary &&
         (primary.op === "balance" ? (
           renderPrimaryBalance(primary)
         ) : (
@@ -206,7 +239,7 @@ export function HeroHeader({
           </div>
         ))}
 
-      {goalInfo && goalInfo.ready && (
+      {showTotals && goalInfo && goalInfo.ready && (
         <div
           key={celebrateKey}
           class={`wu-goal-box ${goalInfo.reached ? "wu-goal-box--reached" : ""} ${
@@ -244,7 +277,7 @@ export function HeroHeader({
         </div>
       )}
 
-      {goalInfo && !goalInfo.ready && !missingSetting && (
+      {showTotals && goalInfo && !goalInfo.ready && !missingSetting && (
         <div class="wu-goal-box">
           <div class="wu-goal-top">
             <span>{goalInfo.targetLabel}</span>
@@ -261,7 +294,7 @@ export function HeroHeader({
         />
       )}
 
-      {secondary.length === 1 && secondary[0] && (
+      {showTotals && secondary.length === 1 && secondary[0] && (
         <div class="wu-hero-subline">
           <div class="wu-hero-subitem">
             <span class="wu-hero-sublabel">{secondary[0].label}</span>
@@ -283,7 +316,7 @@ export function HeroHeader({
         </div>
       )}
 
-      {secondary.length > 1 && (
+      {showTotals && secondary.length > 1 && (
         <div class="wu-hero-subrow">
           {secondary.map((item, idx) => {
             const tSpec = spec.totals[idx + 1];

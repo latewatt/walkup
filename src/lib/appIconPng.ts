@@ -1,3 +1,4 @@
+import { isPartsApp, type AppDoc } from "../parts";
 import type { AppSpec } from "../spec";
 import { pickTheme } from "../renderer/theme";
 
@@ -49,13 +50,17 @@ const ICON_SVG_PATHS: Record<AppSpec["icon"], string> = {
  * so iPhone Safari's Add to Home Screen gets a crisp per-app PNG icon.
  */
 export async function renderAppIconPngDataUrl(
-  spec: AppSpec,
+  spec: AppDoc,
   size = 180,
 ): Promise<string | null> {
   if (typeof document === "undefined" || typeof Image === "undefined") {
     return null;
   }
-  const theme = pickTheme(spec.icon, spec.name, spec.kind);
+  const theme = pickTheme(
+    spec.icon,
+    spec.name,
+    isPartsApp(spec) ? undefined : spec.kind,
+  );
   const paths = ICON_SVG_PATHS[spec.icon] ?? ICON_SVG_PATHS.notebook;
   const svg = [
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 180" width="${size}" height="${size}">`,
@@ -88,7 +93,7 @@ export async function renderAppIconPngDataUrl(
   }
 }
 
-export async function applyAppleTouchIconPng(spec: AppSpec): Promise<void> {
+export async function applyAppleTouchIconPng(spec: AppDoc): Promise<void> {
   if (typeof document === "undefined") return;
   const pngDataUrl = await renderAppIconPngDataUrl(spec, 180);
   if (!pngDataUrl) return;

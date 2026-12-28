@@ -26,6 +26,7 @@ import {
   isHoursField,
   withComputed,
 } from "../totals";
+import { EmptyTalkInvite } from "../components/EmptyTalkInvite";
 import { EntrySheet, type EntrySheetResult } from "../components/EntrySheet";
 import { HeroHeader } from "../components/HeroHeader";
 
@@ -40,6 +41,9 @@ interface ListViewProps {
   onSaveSetting: (settingId: string, value: SettingValue) => Promise<boolean>;
   onEditSetting: (setting: SpecSetting) => void;
   micSlot?: JSX.Element;
+  embedded?: boolean;
+  knownNames?: readonly string[];
+  onPersonClick?: (name: string) => void;
 }
 
 const PAGE_SIZE = 60;
@@ -88,6 +92,9 @@ export function ListView({
   onSaveSetting,
   onEditSetting,
   micSlot,
+  embedded = false,
+  knownNames,
+  onPersonClick,
 }: ListViewProps) {
   const strings = getStrings(spec.lang);
   const [sheetOpen, setSheetOpen] = useState(false);
@@ -143,23 +150,28 @@ export function ListView({
   }, [spec.group, spec.lang, groupSumIsHours, groupedSummary]);
 
   const knownPeople = useMemo(() => {
+    const seen = new Set<string>();
+    const list: string[] = [];
+    const addName = (raw: string) => {
+      const n = raw.trim();
+      if (n && !seen.has(n.toLocaleLowerCase())) {
+        seen.add(n.toLocaleLowerCase());
+        list.push(n);
+      }
+    };
+    if (knownNames) {
+      for (const n of knownNames) addName(n);
+    }
     const personIds = spec.fields
       .filter((f) => f.type === "person")
       .map((f) => f.id);
-    if (personIds.length === 0) return [];
-    const seen = new Set<string>();
-    const list: string[] = [];
     for (const r of records) {
       for (const pid of personIds) {
-        const name = String(r.values[pid] ?? "").trim();
-        if (name && !seen.has(name.toLocaleLowerCase())) {
-          seen.add(name.toLocaleLowerCase());
-          list.push(name);
-        }
+        addName(String(r.values[pid] ?? ""));
       }
     }
     return list;
-  }, [spec.fields, records]);
+  }, [spec.fields, records, knownNames]);
 
   const sortedRecords = useMemo(
     () =>
@@ -223,6 +235,7 @@ export function ListView({
         records={records}
         effSettings={effSettings}
         now={now}
+        embedded={embedded}
         onSaveSetting={onSaveSetting}
         onEditSetting={onEditSetting}
       />
@@ -247,7 +260,19 @@ export function ListView({
                 return (
                   <div key={row.key} class="wu-row wu-row--static">
                     <div class="wu-row-main">
-                      <div class="wu-row-title">{row.name}</div>
+                      <div class="wu-row-title">
+                        {onPersonClick ? (
+                          <button
+                            type="button"
+                            class="wu-person-link"
+                            onClick={() => onPersonClick(row.name)}
+                          >
+                            {row.name}
+                          </button>
+                        ) : (
+                          row.name
+                        )}
+                      </div>
                     </div>
                     <div class="wu-row-aside">
                       <span class="wu-row-amount">
@@ -272,12 +297,7 @@ export function ListView({
         )}
 
         {records.length === 0 ? (
-          <div class="wu-empty">
-            <span class="wu-empty-icon">
-              <AppIcon name={spec.icon} size={34} />
-            </span>
-            <p class="wu-empty-text">{strings.emptyList}</p>
-          </div>
+          <EmptyTalkInvite spec={spec} knownNames={knownPeople} />
         ) : (
           <>
             {grouped.map((group) => (
@@ -307,6 +327,112 @@ export function ListView({
                     const metaFields = restFields.filter(
                       (f) => f.id !== secondaryMoney?.id && f.type !== "photo",
                     );
+
+                    const personField = onPersonClick
+                      ? filledFields.find(
+                          (f) =>
+                            f.type === "person" &&
+                            typeof liveVals[f.id] === "string" &&
+                            String(liveVals[f.id]).trim().length > 0,
+                        )
+                      : undefined;
+                    const personVal = personField
+                      ? String(liveVals[personField.id]).trim()
+                      : null;
+
+                    if (onPersonClick && personVal) {
+                      const headlineIsPerson = headlineField?.id === personField?.id;
+                      const otherMeta = metaFields.filter(
+                        (mf) => mf.id !== personField?.id,
+                      );
+                      return (
+                        <div
+                          key={rec.id}
+                          class={`wu-row wu-row--split ${rec.id === recentId ? "wu-row--enter" : ""}`}
+                        >
+                          {photoField && typeof liveVals[photoField.id] === "string" && (
+                            <img
+                              src={liveVals[photoField.id] as string}
+                              alt=""
+                              class="wu-row-thumb"
+                            />
+                          )}
+                          <div class="wu-row-main">
+                            {headlineIsPerson ? (
+                              <button
+                                type="button"
+                                class="wu-person-link wu-person-link--title"
+                                onClick={() => onPersonClick(personVal)}
+                              >
+                                {personVal}
+                              </button>
+                            ) : (
+                              <>
+                                <button
+                                  type="button"
+                                  class="wu-row-hit-area"
+                                  onClick={() => openEdit(rec)}
+                                >
+                                  <div class="wu-row-title wu-num">{headlineText}</div>
+                                </button>
+                                <button
+                                  type="button"
+                                  class="wu-person-link"
+                                  onClick={() => onPersonClick(personVal)}
+                                >
+                                  {personVal}
+                                </button>
+                              </>
+                            )}
+                            {otherMeta.length > 0 && (
+                              <button
+                                type="button"
+                                class="wu-row-hit-area"
+                                onClick={() => openEdit(rec)}
+                              >
+                                <div class="wu-row-meta">
+                                  {otherMeta.map((mf) => (
+                                    <span key={mf.id} class="wu-row-meta-item wu-num">
+                                      {mf.type === "text" || mf.type === "person" || mf.type === "time"
+                                        ? formatFieldValue(mf, liveVals[mf.id], now, spec)
+                                        : `${mf.label}: ${formatFieldValue(mf, liveVals[mf.id], now, spec)}`}
+                                    </span>
+                                  ))}
+                                </div>
+                              </button>
+                            )}
+                          </div>
+                          {secondaryMoney ? (
+                            <button
+                              type="button"
+                              class="wu-row-aside wu-row-aside-btn"
+                              onClick={() => openEdit(rec)}
+                            >
+                              <span class="wu-row-amount">
+                                {formatFieldValue(
+                                  secondaryMoney,
+                                  liveVals[secondaryMoney.id],
+                                  now,
+                                  spec,
+                                )}
+                              </span>
+                              <span class="wu-badge wu-badge--neutral">
+                                {secondaryMoney.label}
+                              </span>
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              class="wu-row-edit-icon"
+                              onClick={() => openEdit(rec)}
+                              aria-label={strings.edit}
+                            >
+                              <UiIcon name="edit" size={18} />
+                            </button>
+                          )}
+                        </div>
+                      );
+                    }
 
                     return (
                       <button

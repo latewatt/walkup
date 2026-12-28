@@ -3,7 +3,7 @@ import { useMemo, useState } from "preact/hooks";
 import type { AppSpec } from "../../spec";
 import type { AppRecord, SettingValue, SpecSetting } from "../types";
 import { formatIndianNumber, formatShortDate } from "../format";
-import { AppIcon, UiIcon } from "../icons";
+import { UiIcon } from "../icons";
 import {
   formatEveryDays,
   formatInDays,
@@ -11,6 +11,7 @@ import {
   getStrings,
 } from "../strings";
 import { computeTotals, dueList, hasDueNowTotal, withComputed } from "../totals";
+import { EmptyTalkInvite } from "../components/EmptyTalkInvite";
 import { EntrySheet, type EntrySheetResult } from "../components/EntrySheet";
 import { HeroHeader } from "../components/HeroHeader";
 
@@ -26,6 +27,8 @@ interface CycleViewProps {
   onSaveSetting: (settingId: string, value: SettingValue) => Promise<boolean>;
   onEditSetting: (setting: SpecSetting) => void;
   micSlot?: JSX.Element;
+  embedded?: boolean;
+  knownNames?: readonly string[];
 }
 
 export function CycleView({
@@ -40,6 +43,8 @@ export function CycleView({
   onSaveSetting,
   onEditSetting,
   micSlot,
+  embedded = false,
+  knownNames,
 }: CycleViewProps) {
   const strings = getStrings(spec.lang);
   const cycleBlock = spec.cycle!;
@@ -134,18 +139,14 @@ export function CycleView({
         records={records}
         effSettings={effSettings}
         now={now}
+        embedded={embedded}
         onSaveSetting={onSaveSetting}
         onEditSetting={onEditSetting}
       />
 
       <main class="wu-body">
         {items.length === 0 ? (
-          <div class="wu-empty">
-            <span class="wu-empty-icon">
-              <AppIcon name={spec.icon} size={34} />
-            </span>
-            <p class="wu-empty-text">{strings.emptyCycle}</p>
-          </div>
+          <EmptyTalkInvite spec={spec} knownNames={knownNames ?? knownPeople} />
         ) : (
           <>
             {dueItems.length > 0 ? (

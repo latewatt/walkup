@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { JSX } from "preact";
+import { isPartsApp, type AppDoc } from "../parts";
 import type { AppSpec, Reply } from "../spec";
-import { AppView, pickTheme, type AppViewDemoBridge } from "../renderer";
+import type { TellReply } from "../tell-types";
+import { AppDocView, pickTheme, type AppViewDemoBridge } from "../renderer";
 import { AppIcon, UiIcon } from "../renderer/icons";
 import { deleteRecord, loadRecords, putRecord } from "../renderer/store";
 import {
@@ -67,11 +69,12 @@ interface QuestionState {
 
 interface ReadyAppState {
   id: string;
-  spec: AppSpec;
+  spec: AppDoc;
   notice: string | null;
   noticeToken?: { token: string; lang: string };
   publicOrigin: string | null;
   settledFromDraft: boolean;
+  initialTell?: TellReply | null;
 }
 
 interface CannotOfferState {
@@ -155,10 +158,11 @@ export function MomentScreen({
   const openBuiltApp = useCallback(
     (
       id: string,
-      spec: AppSpec,
+      spec: AppDoc,
       notice: string | null,
       noticeToken?: { token: string; lang: string },
       originOverride?: string | null,
+      initialTell?: TellReply | null,
     ) => {
       const settledFromDraft = hadDraftRef.current;
       hadDraftRef.current = false;
@@ -177,6 +181,7 @@ export function MomentScreen({
         noticeToken,
         publicOrigin: originOverride ?? effectiveOriginRef.current,
         settledFromDraft,
+        initialTell: initialTell ?? null,
       });
       setPhase("ready");
       void applyAppleTouchIconPng(spec);
@@ -206,9 +211,26 @@ export function MomentScreen({
         return;
       }
 
+      // Requirement 9: final line of /api/make may carry `tell: TellReply`.
+      // Open that app (`tell.design`) and its check list at once.
+      if (res.tell?.design) {
+        const design = res.tell.design;
+        saveCachedSpec(design.id, design.spec);
+        openBuiltApp(
+          design.id,
+          design.spec,
+          null,
+          undefined,
+          design.publicOrigin ?? res.publicOrigin,
+          res.tell,
+        );
+        return;
+      }
+
       const reply: Reply = res.reply;
-      const detectedLang = reply.app?.lang ?? res.sayTokens?.notice?.lang ?? uiLang;
-      if (reply.app?.lang) setUiLang(reply.app.lang);
+      const builtDoc: AppDoc | null = res.doc ?? reply.app ?? null;
+      const detectedLang = builtDoc?.lang ?? res.sayTokens?.notice?.lang ?? uiLang;
+      if (builtDoc?.lang) setUiLang(builtDoc.lang);
       else if (res.sayTokens?.notice?.lang) setUiLang(res.sayTokens.notice.lang);
 
       if (reply.outcome === "cannot") {
@@ -253,21 +275,21 @@ export function MomentScreen({
         return;
       }
 
-      if (reply.outcome === "app" && reply.app && res.id) {
-        saveCachedSpec(res.id, reply.app);
+      if (reply.outcome === "app" && builtDoc && res.id) {
+        saveCachedSpec(res.id, builtDoc);
         const tokens: SayTokens = res.sayTokens ?? {};
 
-        // Never more than one question: only ask on turn 1
-        if (!isFollowUp && reply.question) {
+        // Never more than one question: only ask on turn 1 (plain apps)
+        if (!isFollowUp && reply.question && !isPartsApp(builtDoc)) {
           hadDraftRef.current = false;
           setDraftPreviewApp(null);
           setCannotOffer(null);
           const qState: QuestionState = {
             question: reply.question,
-            draftApp: reply.app,
+            draftApp: builtDoc,
             draftId: res.id,
             originalRequest: lastTranscriptRef.current || fallbackTranscript,
-            lang: reply.app.lang,
+            lang: builtDoc.lang,
             sayToken: tokens.question,
             notice: reply.notice,
             noticeToken: tokens.notice,
@@ -287,10 +309,11 @@ export function MomentScreen({
 
         openBuiltApp(
           res.id,
-          reply.app,
+          builtDoc,
           reply.notice,
           tokens.notice,
           res.publicOrigin,
+          res.tell ?? null,
         );
       }
     },
@@ -731,7 +754,7 @@ export function MomentScreen({
     const theme = pickTheme(
       readyApp.spec.icon,
       readyApp.spec.name,
-      readyApp.spec.kind,
+      isPartsApp(readyApp.spec) ? undefined : readyApp.spec.kind,
     );
     const barStyle = {
       "--app-primary": theme.primary,
@@ -824,10 +847,25 @@ export function MomentScreen({
             }
           }}
         >
-          <AppView
-            spec={readyApp.spec}
+          <AppDocView
+            doc={readyApp.spec}
             appId={readyApp.id}
             demoBridgeRef={demoBridgeRef}
+            initialTell={readyApp.initialTell}
+            onAppChanged={(next) => {
+              setReadyApp((cur) =>
+                cur
+                  ? {
+                      ...cur,
+                      id: next.appId,
+                      spec: next.spec,
+                      publicOrigin: next.publicOrigin ?? cur.publicOrigin,
+                      initialTell: null,
+                    }
+                  : cur,
+              );
+              void applyAppleTouchIconPng(next.spec);
+            }}
           />
         </div>
 

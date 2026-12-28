@@ -24,6 +24,7 @@ interface TurnsViewProps {
   onEditSetting: (setting: SpecSetting) => void;
   micSlot?: JSX.Element;
   wideMicSlot?: JSX.Element;
+  embedded?: boolean;
 }
 
 interface UpcomingTurnRow {
@@ -44,6 +45,7 @@ export function TurnsView({
   onEditSetting,
   micSlot,
   wideMicSlot,
+  embedded = false,
 }: TurnsViewProps) {
   const strings = getStrings(spec.lang);
   const turnsBlock = spec.turns!;
@@ -150,6 +152,7 @@ export function TurnsView({
         records={records}
         effSettings={effSettings}
         now={now}
+        embedded={embedded}
         onSaveSetting={onSaveSetting}
         onEditSetting={onEditSetting}
         customMain={heroTurnBlock}

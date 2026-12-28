@@ -1,0 +1,504 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
+import { isPartsApp, partsOf, type AppDoc } from "../parts";
+import type { TellReply } from "../tell-types";
+import type { SettingValue } from "./types";
+import { getStrings } from "./strings";
+import { effectiveSettings } from "./totals";
+import { collectDocNames } from "../lib/people";
+import {
+  commitTellToStore,
+  loadDocDataFromStore,
+  migrateDocData,
+  undoTellFromStore,
+  type TellCommitSnapshot,
+} from "../lib/applyTell";
+import { hearAudio, tellApp } from "../lib/api";
+import {
+  shouldRejectSilentClip,
+  stopSpokenAudio,
+  unlockAudioSession,
+  VoiceRecorder,
+  type RecordedClip,
+} from "../lib/audio";
+import { AppView, type AppViewDemoBridge } from "./AppView";
+import {
+  PartsAppView,
+  type AppDocChangedPayload,
+  type PendingPartCommand,
+} from "./PartsAppView";
+import { AppMicButton, type AppMicState } from "./components/AppMicButton";
+import { CheckList } from "./components/CheckList";
+import { UndoToast } from "./components/UndoToast";
+import { VoiceStatusPill } from "./components/VoiceOverlays";
+
+export interface AppDocViewProps {
+  doc: AppDoc;
+  appId: string;
+  onAppChanged?: (next: AppDocChangedPayload) => void;
+  demoBridgeRef?: { current: AppViewDemoBridge | null };
+  /** When /api/make returns `tell: TellReply`, open the app and its CheckList at once. */
+  initialTell?: TellReply | null;
+  /** Optional thumbnail provider forwarded to CheckList (used later for photos). */
+  rowImage?: (index: number) => string | undefined;
+  initialTab?: string;
+  initialPerson?: string | null;
+}
+
+interface ToastState {
+  id: number;
+  message: string;
+  onUndo?: () => void;
+}
+
+/**
+ * Unified host for both plain (`v: 1`) and multi-part (`v: 2`) apps.
+ * Owns `/api/tell`, the reading pill, `CheckList`, design-change migration,
+ * and single-click Undo across plain <-> parts transitions.
+ */
+export function AppDocView({
+  doc: propDoc,
+  appId: propAppId,
+  onAppChanged,
+  demoBridgeRef,
+  initialTell = null,
+  rowImage,
+  initialTab,
+  initialPerson = null,
+}: AppDocViewProps) {
+  const [active, setActive] = useState<{ appId: string; doc: AppDoc }>({
+    appId: propAppId,
+    doc: propDoc,
+  });
+  const [dataVersion, setDataVersion] = useState(0);
+
+  // Voice & tell state
+  const [micState, setMicState] = useState<AppMicState>("idle");
+  const [micLevel, setMicLevel] = useState(0);
+  const [micCountdown, setMicCountdown] = useState<number | null>(null);
+  const [heardText, setHeardText] = useState("");
+  const [readingTell, setReadingTell] = useState(false);
+
+  const [pendingTell, setPendingTell] = useState<{
+    reply: TellReply;
+    extraUnused: string[];
+    knownNames: string[];
+    effSettingsByPart: Record<string, Record<string, SettingValue>>;
+  } | null>(() =>
+    initialTell
+      ? {
+          reply: initialTell,
+          extraUnused: [],
+          knownNames: [],
+          effSettingsByPart: {},
+        }
+      : null,
+  );
+  const [pendingCommand, setPendingCommand] =
+    useState<PendingPartCommand | null>(null);
+  const [toast, setToast] = useState<ToastState | null>(null);
+
+  const activeRef = useRef(active);
+  activeRef.current = active;
+  const recorderRef = useRef<VoiceRecorder | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+  const plainCommandHandleRef = useRef<
+    ((cmd: NonNullable<TellReply["command"]>, heard?: string) => Promise<void>) | null
+  >(null);
+
+  useEffect(() => {
+    setActive({ appId: propAppId, doc: propDoc });
+  }, [propAppId, propDoc]);
+
+  useEffect(() => {
+    if (initialTell) {
+      setPendingTell({
+        reply: initialTell,
+        extraUnused: [],
+        knownNames: [],
+        effSettingsByPart: {},
+      });
+    }
+  }, [initialTell]);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+      recorderRef.current?.cancel();
+      stopSpokenAudio();
+    };
+  }, []);
+
+  const strings = getStrings(active.doc.lang);
+
+  const showToast = useCallback((message: string, onUndo?: () => void) => {
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    const id = Date.now();
+    setToast({ id, message, onUndo });
+    toastTimerRef.current = window.setTimeout(() => {
+      setToast((cur) => (cur?.id === id ? null : cur));
+    }, 6500);
+  }, []);
+
+  const notifyDocChanged = useCallback(
+    (next: AppDocChangedPayload) => {
+      setActive({ appId: next.appId, doc: next.spec });
+      setDataVersion((v) => v + 1);
+      onAppChanged?.(next);
+    },
+    [onAppChanged],
+  );
+
+  // Run `/api/tell` showing heard words + "Reading what you said..." while in flight
+  const runTellText = useCallback(
+    async (text: string, missedPiece?: string | boolean) => {
+      const trimmed = text.trim();
+      if (!trimmed) return;
+      const cur = activeRef.current;
+      const curStrings = getStrings(cur.doc.lang);
+
+      setMicState("thinking");
+      setHeardText(trimmed);
+      setReadingTell(true);
+
+      const data = await loadDocDataFromStore(cur.appId, cur.doc);
+      const recordsByPart = Object.fromEntries(
+        Object.entries(data).map(([k, v]) => [k, v.records]),
+      );
+      const metaByPart = Object.fromEntries(
+        Object.entries(data).map(([k, v]) => [k, v.meta]),
+      );
+      const hasRecords = Object.entries(data)
+        .filter(([, bucket]) => bucket.records.length > 0)
+        .map(([id]) => id);
+      const names = collectDocNames(cur.doc, recordsByPart, metaByPart);
+
+      const res = await tellApp({
+        text: trimmed,
+        spec: cur.doc,
+        names,
+        hasRecords,
+      });
+
+      setMicState("idle");
+      setHeardText("");
+      setReadingTell(false);
+
+      if (!res.ok) {
+        if (res.code === "NETWORK_ERROR") showToast(curStrings.voiceOffline);
+        else if (
+          res.code === "RATE_LIMIT" ||
+          res.code === "STORE_UNAVAILABLE" ||
+          res.code === "UPLOAD_TIMEOUT"
+        ) {
+          showToast(curStrings.voiceBusy);
+        } else if (
+          res.code === "VISITOR_CAP" ||
+          res.code === "GLOBAL_CAP" ||
+          res.code === "STORAGE_FULL"
+        ) {
+          showToast(curStrings.voiceLimitReached);
+        } else {
+          showToast(curStrings.didNotCatch);
+        }
+        return;
+      }
+
+      // Direct command: switch to that part and handle like /api/use, with no check list
+      if (res.command) {
+        if (!isPartsApp(cur.doc)) {
+          if (plainCommandHandleRef.current) {
+            await plainCommandHandleRef.current(res.command, res.heard);
+          }
+        } else {
+          setPendingCommand({
+            id: Date.now(),
+            part: res.command.part,
+            command: res.command,
+            heard: res.heard,
+          });
+        }
+        return;
+      }
+
+      const extraUnused: string[] = [];
+      if (missedPiece === true) {
+        extraUnused.push(curStrings.missedPartNote);
+      } else if (typeof missedPiece === "string" && missedPiece.trim()) {
+        extraUnused.push(missedPiece.trim());
+      }
+
+      const targetDoc = res.design?.spec ?? cur.doc;
+      if (res.design) {
+        const preview = migrateDocData(cur.doc, res.design.spec, data);
+        extraUnused.push(...preview.unusedLines);
+      }
+
+      // If /api/tell returned nothing actionable and no question/unused, tell user gently
+      const nothingReturned =
+        !res.design &&
+        res.rows.length === 0 &&
+        res.renames.length === 0 &&
+        !res.ask &&
+        (res.unused?.length ?? 0) === 0 &&
+        extraUnused.length === 0;
+      if (nothingReturned) {
+        showToast(curStrings.didNotCatch);
+        return;
+      }
+
+      const effSettingsByPart: Record<string, Record<string, SettingValue>> = {};
+      for (const part of partsOf(targetDoc)) {
+        effSettingsByPart[part.id] = effectiveSettings(part.spec, {
+          settings: metaByPart[part.id]?.settings ?? {},
+        });
+      }
+
+      setPendingTell({
+        reply: res,
+        extraUnused,
+        knownNames: names,
+        effSettingsByPart,
+      });
+    },
+    [showToast],
+  );
+
+  // Parts-app single mic recording -> /api/hear -> /api/tell
+  const submitPartsClip = useCallback(
+    async (clip: RecordedClip) => {
+      setMicLevel(0);
+      setMicCountdown(null);
+      const cur = activeRef.current;
+      const curStrings = getStrings(cur.doc.lang);
+      if (shouldRejectSilentClip(clip)) {
+        setMicState("idle");
+        showToast(curStrings.voiceTooShort);
+        return;
+      }
+
+      setMicState("thinking");
+      setHeardText("");
+      setReadingTell(false);
+
+      const heard = await hearAudio({
+        blob: clip.blob,
+        mime: clip.mime,
+        durationSec: clip.durationSec,
+        lang: cur.doc.lang,
+      });
+
+      if (!heard.ok) {
+        setMicState("idle");
+        if (heard.code === "NETWORK_ERROR") showToast(curStrings.voiceOffline);
+        else if (
+          heard.code === "RATE_LIMIT" ||
+          heard.code === "STORE_UNAVAILABLE" ||
+          heard.code === "UPLOAD_TIMEOUT"
+        ) {
+          showToast(curStrings.voiceBusy);
+        } else if (
+          heard.code === "VISITOR_CAP" ||
+          heard.code === "GLOBAL_CAP" ||
+          heard.code === "STORAGE_FULL"
+        ) {
+          showToast(curStrings.voiceLimitReached);
+        } else {
+          showToast(curStrings.didNotCatch);
+        }
+        return;
+      }
+
+      await runTellText(heard.transcript);
+    },
+    [runTellText, showToast],
+  );
+
+  const startPartsRecording = useCallback(async () => {
+    stopSpokenAudio();
+    const curStrings = getStrings(activeRef.current.doc.lang);
+    setMicState("asking_permission");
+    setMicLevel(0);
+    setMicCountdown(null);
+
+    if (!recorderRef.current) {
+      recorderRef.current = new VoiceRecorder();
+    }
+    const started = await recorderRef.current.start({
+      onLevel: (lvl) => setMicLevel(lvl),
+      onCountdown: (sec) => setMicCountdown(sec),
+      onAutoStop: (clip) => {
+        void submitPartsClip(clip);
+      },
+    });
+    if (!started.ok) {
+      setMicState("idle");
+      if (started.error === "permission_denied") {
+        showToast(curStrings.micBlocked);
+      } else if (started.error === "no_microphone") {
+        showToast(curStrings.noMic);
+      } else {
+        showToast(curStrings.didNotCatch);
+      }
+      return;
+    }
+    setMicState("listening");
+  }, [submitPartsClip, showToast]);
+
+  const stopPartsRecording = useCallback(async () => {
+    const rec = recorderRef.current;
+    if (!rec || !rec.isRecording) {
+      setMicState("idle");
+      return;
+    }
+    const clip = await rec.stop();
+    if (!clip) {
+      setMicState("idle");
+      return;
+    }
+    await submitPartsClip(clip);
+  }, [submitPartsClip]);
+
+  const handleKeepTell = useCallback(
+    async (editedReply: TellReply) => {
+      const cur = activeRef.current;
+      const curStrings = getStrings(
+        (editedReply.design?.spec ?? cur.doc).lang,
+      );
+      try {
+        const { snapshot } = await commitTellToStore(
+          cur.appId,
+          cur.doc,
+          editedReply,
+        );
+        setPendingTell(null);
+        setDataVersion((v) => v + 1);
+
+        if (snapshot.newAppId !== snapshot.oldAppId) {
+          notifyDocChanged({
+            appId: snapshot.newAppId,
+            spec: snapshot.newDoc,
+            publicOrigin: snapshot.newPublicOrigin,
+          });
+        }
+
+        const runUndo = async (snap: TellCommitSnapshot) => {
+          setToast(null);
+          await undoTellFromStore(snap);
+          setDataVersion((v) => v + 1);
+          if (snap.newAppId !== snap.oldAppId) {
+            notifyDocChanged({
+              appId: snap.oldAppId,
+              spec: snap.oldDoc,
+              publicOrigin: null,
+            });
+          }
+          showToast(getStrings(snap.oldDoc.lang).tappedUndo);
+        };
+
+        showToast(curStrings.keptAll, () => {
+          void runUndo(snapshot);
+        });
+      } catch {
+        showToast(curStrings.saveFailed);
+      }
+    },
+    [notifyDocChanged, showToast],
+  );
+
+  const partsMicSlot = useMemo(
+    () => (
+      <AppMicButton
+        state={micState}
+        level={micLevel}
+        countdown={micCountdown}
+        label={strings.speak}
+        listeningLabel={strings.listening}
+        variant="compact"
+        onStart={() => void startPartsRecording()}
+        onStop={() => void stopPartsRecording()}
+        onUnlockAudio={unlockAudioSession}
+      />
+    ),
+    [
+      micState,
+      micLevel,
+      micCountdown,
+      strings.speak,
+      strings.listening,
+      startPartsRecording,
+      stopPartsRecording,
+    ],
+  );
+
+  return (
+    <>
+      {isPartsApp(active.doc) ? (
+        <PartsAppView
+          doc={active.doc}
+          appId={active.appId}
+          onAppChanged={notifyDocChanged}
+          externalMicSlot={partsMicSlot}
+          onExternalTell={(text, missed) => void runTellText(text, missed)}
+          externalDataVersion={dataVersion}
+          externalCommand={pendingCommand}
+          onExternalCommandHandled={(id) =>
+            setPendingCommand((cur) => (cur?.id === id ? null : cur))
+          }
+          initialTab={initialTab}
+          initialPerson={initialPerson}
+        />
+      ) : (
+        <AppView
+          spec={active.doc}
+          appId={active.appId}
+          demoBridgeRef={demoBridgeRef}
+          onAppChanged={(next) =>
+            notifyDocChanged({
+              appId: next.appId,
+              spec: next.spec,
+              publicOrigin: next.publicOrigin,
+            })
+          }
+          onLongSpeech={(text, missed) => void runTellText(text, missed)}
+          commandHandleRef={plainCommandHandleRef}
+          dataVersion={dataVersion}
+        />
+      )}
+
+      {pendingTell && (
+        <CheckList
+          doc={active.doc}
+          reply={pendingTell.reply}
+          extraUnused={pendingTell.extraUnused}
+          knownPeople={pendingTell.knownNames}
+          effSettingsByPart={pendingTell.effSettingsByPart}
+          rowImage={rowImage}
+          onKeep={handleKeepTell}
+          onClose={() => setPendingTell(null)}
+        />
+      )}
+
+      {micState !== "idle" && (
+        <VoiceStatusPill
+          state={micState}
+          listeningLabel={strings.listening}
+          workingLabel={strings.working}
+          heardText={heardText}
+          readingLabel={readingTell ? strings.readingHeard : undefined}
+        />
+      )}
+
+      {toast && (
+        <UndoToast
+          message={toast.message}
+          undoLabel={strings.undo}
+          onUndo={toast.onUndo}
+        />
+      )}
+    </>
+  );
+}

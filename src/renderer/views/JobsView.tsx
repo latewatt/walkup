@@ -22,6 +22,7 @@ import {
   isHoursField,
   withComputed,
 } from "../totals";
+import { EmptyTalkInvite } from "../components/EmptyTalkInvite";
 import { EntrySheet, type EntrySheetResult } from "../components/EntrySheet";
 import { HeroHeader } from "../components/HeroHeader";
 
@@ -37,6 +38,9 @@ interface JobsViewProps {
   onSaveSetting: (settingId: string, value: SettingValue) => Promise<boolean>;
   onEditSetting: (setting: SpecSetting) => void;
   micSlot?: JSX.Element;
+  embedded?: boolean;
+  knownNames?: readonly string[];
+  onPersonClick?: (name: string) => void;
 }
 
 function getHeadlineField(spec: AppSpec): SpecField | undefined {
@@ -60,6 +64,9 @@ export function JobsView({
   onSaveSetting,
   onEditSetting,
   micSlot,
+  embedded = false,
+  knownNames,
+  onPersonClick,
 }: JobsViewProps) {
   const strings = getStrings(spec.lang);
   const jobsBlock = spec.jobs!;
@@ -105,23 +112,28 @@ export function JobsView({
   );
 
   const knownPeople = useMemo(() => {
+    const seen = new Set<string>();
+    const list: string[] = [];
+    const addName = (raw: string) => {
+      const n = raw.trim();
+      if (n && !seen.has(n.toLocaleLowerCase())) {
+        seen.add(n.toLocaleLowerCase());
+        list.push(n);
+      }
+    };
+    if (knownNames) {
+      for (const n of knownNames) addName(n);
+    }
     const personIds = spec.fields
       .filter((f) => f.type === "person")
       .map((f) => f.id);
-    if (personIds.length === 0) return [];
-    const seen = new Set<string>();
-    const list: string[] = [];
     for (const r of records) {
       for (const pid of personIds) {
-        const name = String(r.values[pid] ?? "").trim();
-        if (name && !seen.has(name.toLocaleLowerCase())) {
-          seen.add(name.toLocaleLowerCase());
-          list.push(name);
-        }
+        addName(String(r.values[pid] ?? ""));
       }
     }
     return list;
-  }, [spec.fields, records]);
+  }, [spec.fields, records, knownNames]);
 
   const { openJobs, doneJobs } = useMemo(() => {
     if (isYearly) {
@@ -266,45 +278,114 @@ export function JobsView({
       })
       .filter((x): x is string => x !== null);
 
+    const personVal =
+      onPersonClick && headlineField?.type === "person" && headlineVal
+        ? headlineVal
+        : null;
+
     return (
       <article
         key={rec.id}
         class={`wu-job-card ${rec.id === recentId ? "wu-row--enter" : ""}`}
       >
-        <button
-          type="button"
-          class="wu-job-top"
-          onClick={() => {
-            setEditing(rec);
-            setSheetOpen(true);
-          }}
-        >
-          <div class="wu-row-main">
-            <div>{renderDueBadge(dueStr, isDone)}</div>
-            <div class="wu-row-title" style={{ marginTop: "6px" }}>
-              {headlineVal || details[0] || strings.entries}
-            </div>
-            {details.length > 0 && (
-              <div class="wu-row-meta">
-                {details.map((d, i) => (
-                  <span key={i} class="wu-row-meta-item">
-                    {d}
-                  </span>
-                ))}
+        {personVal ? (
+          <div class="wu-job-top wu-job-top--split">
+            <div class="wu-row-main">
+              <div>{renderDueBadge(dueStr, isDone)}</div>
+              <div style={{ marginTop: "6px" }}>
+                <button
+                  type="button"
+                  class="wu-person-link wu-person-link--title"
+                  onClick={() => onPersonClick!(personVal)}
+                >
+                  {personVal}
+                </button>
               </div>
-            )}
-          </div>
-          {moneyVal !== null && Number.isFinite(moneyVal) && moneyVal > 0 && (
-            <div class="wu-row-aside">
-              <span class="wu-row-amount wu-row-amount--owes">
-                {formatMoney(moneyVal)}
-              </span>
-              {moneyField && (
-                <span class="wu-badge wu-badge--neutral">{moneyField.label}</span>
+              {details.length > 0 && (
+                <button
+                  type="button"
+                  class="wu-row-hit-area"
+                  onClick={() => {
+                    setEditing(rec);
+                    setSheetOpen(true);
+                  }}
+                >
+                  <div class="wu-row-meta">
+                    {details.map((d, i) => (
+                      <span key={i} class="wu-row-meta-item">
+                        {d}
+                      </span>
+                    ))}
+                  </div>
+                </button>
               )}
             </div>
-          )}
-        </button>
+            {moneyVal !== null && Number.isFinite(moneyVal) && moneyVal > 0 ? (
+              <button
+                type="button"
+                class="wu-row-aside wu-row-aside-btn"
+                onClick={() => {
+                  setEditing(rec);
+                  setSheetOpen(true);
+                }}
+              >
+                <span class="wu-row-amount wu-row-amount--owes">
+                  {formatMoney(moneyVal)}
+                </span>
+                {moneyField && (
+                  <span class="wu-badge wu-badge--neutral">{moneyField.label}</span>
+                )}
+              </button>
+            ) : (
+              <button
+                type="button"
+                class="wu-row-edit-icon"
+                onClick={() => {
+                  setEditing(rec);
+                  setSheetOpen(true);
+                }}
+                aria-label={strings.edit}
+              >
+                <UiIcon name="edit" size={18} />
+              </button>
+            )}
+          </div>
+        ) : (
+          <button
+            type="button"
+            class="wu-job-top"
+            onClick={() => {
+              setEditing(rec);
+              setSheetOpen(true);
+            }}
+          >
+            <div class="wu-row-main">
+              <div>{renderDueBadge(dueStr, isDone)}</div>
+              <div class="wu-row-title" style={{ marginTop: "6px" }}>
+                {headlineVal || details[0] || strings.entries}
+              </div>
+              {details.length > 0 && (
+                <div class="wu-row-meta">
+                  {details.map((d, i) => (
+                    <span key={i} class="wu-row-meta-item">
+                      {d}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+            {moneyVal !== null && Number.isFinite(moneyVal) && moneyVal > 0 && (
+              <div class="wu-row-aside">
+                <span class="wu-row-amount wu-row-amount--owes">
+                  {formatMoney(moneyVal)}
+                </span>
+                {moneyField && (
+                  <span class="wu-badge wu-badge--neutral">{moneyField.label}</span>
+                )}
+              </div>
+            )}
+          </button>
+        )}
 
         {(!isYearly || phoneVal) && (
           <div class="wu-job-actions">
@@ -353,18 +434,14 @@ export function JobsView({
         records={records}
         effSettings={effSettings}
         now={now}
+        embedded={embedded}
         onSaveSetting={onSaveSetting}
         onEditSetting={onEditSetting}
       />
 
       <main class="wu-body">
         {openJobs.length === 0 && doneJobs.length === 0 ? (
-          <div class="wu-empty">
-            <span class="wu-empty-icon">
-              <AppIcon name={spec.icon} size={34} />
-            </span>
-            <p class="wu-empty-text">{strings.emptyJobs}</p>
-          </div>
+          <EmptyTalkInvite spec={spec} knownNames={knownPeople} />
         ) : (
           <>
             {openJobs.length > 0 ? (

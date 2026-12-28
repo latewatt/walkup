@@ -1,7 +1,7 @@
 import { useEffect, useState } from "preact/hooks";
 import type { JSX } from "preact";
-import type { AppSpec } from "../spec";
-import { AppView, pickTheme } from "../renderer";
+import { isPartsApp, type AppDoc } from "../parts";
+import { AppDocView, pickTheme } from "../renderer";
 import { UiIcon } from "../renderer/icons";
 import { fetchAppById } from "../lib/api";
 import { findSavedExample } from "../lib/examples";
@@ -22,13 +22,17 @@ export interface AppPageProps {
 
 type LoadState =
   | { status: "loading" }
-  | { status: "ready"; spec: AppSpec; publicOrigin: string | null }
+  | { status: "ready"; spec: AppDoc; publicOrigin: string | null }
   | { status: "not_found" }
   | { status: "offline" };
 
-function applyAppDocumentHead(id: string, spec: AppSpec): void {
+function applyAppDocumentHead(id: string, spec: AppDoc): void {
   if (typeof document === "undefined") return;
-  const theme = pickTheme(spec.icon, spec.name, spec.kind);
+  const theme = pickTheme(
+    spec.icon,
+    spec.name,
+    isPartsApp(spec) ? undefined : spec.kind,
+  );
   document.title = spec.name;
 
   const themeMeta = document.querySelector('meta[name="theme-color"]');
@@ -157,7 +161,11 @@ export function AppPage({ appId, publicOrigin, onGoHome }: AppPageProps) {
   }
 
   const copy = getMomentCopy(state.spec.lang);
-  const theme = pickTheme(state.spec.icon, state.spec.name, state.spec.kind);
+  const theme = pickTheme(
+    state.spec.icon,
+    state.spec.name,
+    isPartsApp(state.spec) ? undefined : state.spec.kind,
+  );
   const barStyle = {
     "--app-primary": theme.primary,
     "--app-primary-dark": theme.primaryDark,
@@ -196,8 +204,8 @@ export function AppPage({ appId, publicOrigin, onGoHome }: AppPageProps) {
         </button>
       </div>
 
-      <AppView
-        spec={state.spec}
+      <AppDocView
+        doc={state.spec}
         appId={activeId}
         onAppChanged={(next) => {
           setActiveId(next.appId);
