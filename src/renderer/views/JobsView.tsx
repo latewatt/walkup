@@ -41,6 +41,7 @@ interface JobsViewProps {
   embedded?: boolean;
   knownNames?: readonly string[];
   onPersonClick?: (name: string) => void;
+  onPickPhoto?: (file: File) => void;
 }
 
 function getHeadlineField(spec: AppSpec): SpecField | undefined {
@@ -67,6 +68,7 @@ export function JobsView({
   embedded = false,
   knownNames,
   onPersonClick,
+  onPickPhoto,
 }: JobsViewProps) {
   const strings = getStrings(spec.lang);
   const jobsBlock = spec.jobs!;
@@ -441,7 +443,11 @@ export function JobsView({
 
       <main class="wu-body">
         {openJobs.length === 0 && doneJobs.length === 0 ? (
-          <EmptyTalkInvite spec={spec} knownNames={knownPeople} />
+          <EmptyTalkInvite
+            spec={spec}
+            knownNames={knownPeople}
+            onPickPhoto={onPickPhoto}
+          />
         ) : (
           <>
             {openJobs.length > 0 ? (

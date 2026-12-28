@@ -44,6 +44,7 @@ interface ListViewProps {
   embedded?: boolean;
   knownNames?: readonly string[];
   onPersonClick?: (name: string) => void;
+  onPickPhoto?: (file: File) => void;
 }
 
 const PAGE_SIZE = 60;
@@ -95,6 +96,7 @@ export function ListView({
   embedded = false,
   knownNames,
   onPersonClick,
+  onPickPhoto,
 }: ListViewProps) {
   const strings = getStrings(spec.lang);
   const [sheetOpen, setSheetOpen] = useState(false);
@@ -297,7 +299,11 @@ export function ListView({
         )}
 
         {records.length === 0 ? (
-          <EmptyTalkInvite spec={spec} knownNames={knownPeople} />
+          <EmptyTalkInvite
+            spec={spec}
+            knownNames={knownPeople}
+            onPickPhoto={onPickPhoto}
+          />
         ) : (
           <>
             {grouped.map((group) => (

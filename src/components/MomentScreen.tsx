@@ -38,8 +38,15 @@ import {
 } from "../lib/i18n";
 import { applyAppleTouchIconPng } from "../lib/appIconPng";
 import { saveCachedSpec } from "../lib/specCache";
+import { usePhotoSession } from "../lib/usePhotoSession";
+import type { InitialPhotoAttachment } from "../renderer/AppDocView";
 import { DraftPreview } from "./DraftPreview";
 import { MicButton, type MicVisualState } from "./MicButton";
+import {
+  NotebookPhotoAction,
+  PhotoErrorCard,
+  PhotoReadingView,
+} from "./PhotoReadingView";
 import { ShareSheet } from "./ShareSheet";
 
 export interface MomentScreenProps {
@@ -78,6 +85,7 @@ interface ReadyAppState {
   publicOrigin: string | null;
   settledFromDraft: boolean;
   initialTell?: TellReply | null;
+  initialPhoto?: InitialPhotoAttachment | null;
 }
 
 interface CannotOfferState {
@@ -113,6 +121,7 @@ export function MomentScreen({
   const [demoActive, setDemoActive] = useState(false);
   const [demoStep, setDemoStep] = useState<DemoStepName | null>(null);
   const [demoLang, setDemoLang] = useState<string>("en-IN");
+  const photoSession = usePhotoSession();
 
   const recorderRef = useRef<VoiceRecorder | null>(null);
   const longSpeechRef = useRef<LongSpeechSession | null>(null);
@@ -180,6 +189,7 @@ export function MomentScreen({
       originOverride?: string | null,
       initialTell?: TellReply | null,
       missedPiece = false,
+      initialPhoto: InitialPhotoAttachment | null = null,
     ) => {
       const settledFromDraft = hadDraftRef.current;
       hadDraftRef.current = false;
@@ -191,6 +201,12 @@ export function MomentScreen({
       setTypingOpen(false);
       setNoticeDismissed(false);
       setRevealKey((k) => k + 1);
+      const hasCheckItems = Boolean(
+        initialTell &&
+          (initialTell.rows.length > 0 ||
+            (initialTell.unused?.length ?? 0) > 0 ||
+            (initialPhoto?.left ?? 0) > 0),
+      );
       setReadyApp({
         id,
         spec,
@@ -200,8 +216,8 @@ export function MomentScreen({
         publicOrigin: originOverride ?? effectiveOriginRef.current,
         settledFromDraft,
         // Nothing to check yet: the new app itself is the answer
-        initialTell:
-          initialTell && (initialTell.rows.length > 0 || (initialTell.unused?.length ?? 0) > 0) ? initialTell : null,
+        initialTell: hasCheckItems ? initialTell : null,
+        initialPhoto: hasCheckItems ? initialPhoto : null,
       });
       setPhase("ready");
       void applyAppleTouchIconPng(spec);
@@ -503,6 +519,7 @@ export function MomentScreen({
   );
 
   const startRecording = useCallback(async () => {
+    photoSession.clearError();
     stopSpokenAudio();
     longSpeechRef.current?.cancel();
     longSpeechRef.current = null;
@@ -843,13 +860,77 @@ export function MomentScreen({
   );
 
   const resetToFirstScreen = useCallback(() => {
+    photoSession.cancel();
+    photoSession.clearError();
     stopDemo({ resetHome: true });
     longSpeechRef.current?.cancel();
     longSpeechRef.current = null;
     setLiveWords("");
     recorderRef.current?.cancel();
     recorderRef.current = null;
-  }, [stopDemo]);
+  }, [photoSession, stopDemo]);
+
+  const handlePickFirstPhoto = useCallback(
+    (file: File) => {
+      stopSpokenAudio();
+      setStatusMessage(null);
+      setStatusToken(null);
+      setCannotOffer(null);
+      void photoSession.runForFirstScreen({
+        file,
+        fallbackLang: uiLang,
+        onLangDetected: (lang) => setUiLang(lang),
+        onSuccess: (outcome, photoUrl) => {
+          const res = outcome.make;
+          const attachment: InitialPhotoAttachment = {
+            url: photoUrl,
+            left: outcome.left,
+          };
+          if (res.tell?.design) {
+            const design = res.tell.design;
+            saveCachedSpec(design.id, design.spec);
+            const willOpenCheck =
+              res.tell.rows.length > 0 ||
+              (res.tell.unused?.length ?? 0) > 0 ||
+              outcome.left > 0;
+            openBuiltApp(
+              design.id,
+              design.spec,
+              null,
+              undefined,
+              design.publicOrigin ?? res.publicOrigin,
+              res.tell,
+              false,
+              willOpenCheck ? attachment : null,
+            );
+            return { keptUrl: willOpenCheck };
+          }
+          const builtDoc = res.doc ?? res.reply.app ?? null;
+          if (res.reply.outcome === "app" && builtDoc && res.id && res.tell) {
+            const willOpenCheck =
+              res.tell.rows.length > 0 ||
+              (res.tell.unused?.length ?? 0) > 0 ||
+              outcome.left > 0;
+            saveCachedSpec(res.id, builtDoc);
+            openBuiltApp(
+              res.id,
+              builtDoc,
+              res.reply.notice,
+              res.sayTokens?.notice,
+              res.publicOrigin,
+              res.tell,
+              false,
+              willOpenCheck ? attachment : null,
+            );
+            return { keptUrl: willOpenCheck };
+          }
+          handleMakeResult(res, false, outcome.lines.join("\n"));
+          return { keptUrl: false };
+        },
+      });
+    },
+    [handleMakeResult, openBuiltApp, photoSession, uiLang],
+  );
 
   // Stop active demo cleanly on browser Back or Escape key
   useEffect(() => {
@@ -897,6 +978,18 @@ export function MomentScreen({
       </button>
     </div>
   ) : null;
+
+  // ==================== PHOTO READING SCREEN ====================
+  if (photoSession.reading) {
+    return (
+      <PhotoReadingView
+        state={photoSession.reading}
+        mode="first_screen"
+        fallbackLang={uiLang}
+        onCancel={photoSession.cancel}
+      />
+    );
+  }
 
   // ==================== BUILDING: DRAFT ASSEMBLY PREVIEW ====================
   if (phase === "building" && draftPreviewApp) {
@@ -1012,6 +1105,7 @@ export function MomentScreen({
             appId={readyApp.id}
             demoBridgeRef={demoBridgeRef}
             initialTell={readyApp.initialTell}
+            initialPhoto={readyApp.initialPhoto}
             onAppChanged={(next) => {
               setReadyApp((cur) =>
                 cur
@@ -1021,6 +1115,7 @@ export function MomentScreen({
                       spec: next.spec,
                       publicOrigin: next.publicOrigin ?? cur.publicOrigin,
                       initialTell: null,
+                      initialPhoto: null,
                     }
                   : cur,
               );
@@ -1152,10 +1247,23 @@ export function MomentScreen({
           </header>
         )}
 
-        {phase === "idle" && !typingOpen && !isQuestionView && !statusMessage && (
+        {phase === "idle" &&
+          !typingOpen &&
+          !isQuestionView &&
+          !statusMessage &&
+          !photoSession.error && (
           <p class="wm-tagline" lang={uiLang} data-testid="tagline">
             {copy.tagline}
           </p>
+        )}
+
+        {phase === "idle" && !typingOpen && !isQuestionView && photoSession.error && (
+          <PhotoErrorCard
+            code={photoSession.error.code}
+            lang={photoSession.error.lang ?? uiLang}
+            onPickFile={handlePickFirstPhoto}
+            onDismiss={photoSession.clearError}
+          />
         )}
 
         {statusMessage && (
@@ -1250,44 +1358,82 @@ export function MomentScreen({
               }}
             />
 
-            <div class="wm-mic-footer">
-              {phase !== "idle" && (
+            {phase === "idle" && !isQuestionView ? (
+              <NotebookPhotoAction
+                lang={uiLang}
+                onPickFile={handlePickFirstPhoto}
+                keyboardButton={
+                  <button
+                    type="button"
+                    class="wm-kbd-btn"
+                    aria-label={copy.typeInstead}
+                    title={copy.typeInstead}
+                    data-testid="keyboard-toggle"
+                    onClick={() => {
+                      photoSession.clearError();
+                      unlockAudioSession();
+                      stopSpokenAudio();
+                      setTypingOpen(true);
+                    }}
+                  >
+                    <svg
+                      width="22"
+                      height="22"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth={2}
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      aria-hidden="true"
+                    >
+                      <rect x="2.5" y="5.5" width="19" height="13" rx="2.5" />
+                      <path d="M6.5 9.5h.01M10 9.5h.01M13.5 9.5h.01M17 9.5h.01" />
+                      <path d="M6.5 13h.01M10 13h.01M13.5 13h.01M17 13h.01" />
+                      <path d="M8 16h8" />
+                    </svg>
+                  </button>
+                }
+              />
+            ) : (
+              <div class="wm-mic-footer">
                 <span class="wm-mic-caption" aria-live="polite">
                   {statusLine}
                 </span>
-              )}
-              {(phase === "idle" || phase === "question") && (
-                <button
-                  type="button"
-                  class="wm-kbd-btn"
-                  aria-label={copy.typeInstead}
-                  title={copy.typeInstead}
-                  data-testid="keyboard-toggle"
-                  onClick={() => {
-                    unlockAudioSession();
-                    stopSpokenAudio();
-                    setTypingOpen(true);
-                  }}
-                >
-                  <svg
-                    width="22"
-                    height="22"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth={2}
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    aria-hidden="true"
+                {phase === "question" && (
+                  <button
+                    type="button"
+                    class="wm-kbd-btn"
+                    aria-label={copy.typeInstead}
+                    title={copy.typeInstead}
+                    data-testid="keyboard-toggle"
+                    onClick={() => {
+                      photoSession.clearError();
+                      unlockAudioSession();
+                      stopSpokenAudio();
+                      setTypingOpen(true);
+                    }}
                   >
-                    <rect x="2.5" y="5.5" width="19" height="13" rx="2.5" />
-                    <path d="M6.5 9.5h.01M10 9.5h.01M13.5 9.5h.01M17 9.5h.01" />
-                    <path d="M6.5 13h.01M10 13h.01M13.5 13h.01M17 13h.01" />
-                    <path d="M8 16h8" />
-                  </svg>
-                </button>
-              )}
-            </div>
+                    <svg
+                      width="22"
+                      height="22"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth={2}
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      aria-hidden="true"
+                    >
+                      <rect x="2.5" y="5.5" width="19" height="13" rx="2.5" />
+                      <path d="M6.5 9.5h.01M10 9.5h.01M13.5 9.5h.01M17 9.5h.01" />
+                      <path d="M6.5 13h.01M10 13h.01M13.5 13h.01M17 13h.01" />
+                      <path d="M8 16h8" />
+                    </svg>
+                  </button>
+                )}
+              </div>
+            )}
             {phase === "listening" && liveWords && (
               <div
                 ref={liveWordsRef}

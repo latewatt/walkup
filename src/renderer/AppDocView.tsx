@@ -15,6 +15,8 @@ import {
 } from "../lib/applyTell";
 import { hearAudio, tellApp } from "../lib/api";
 import { speechCallbacks, type LongSpeechSession } from "../lib/longSpeech";
+import { revokePhotoUrl } from "../lib/photo";
+import { usePhotoSession } from "../lib/usePhotoSession";
 import {
   shouldRejectSilentClip,
   stopSpokenAudio,
@@ -22,6 +24,7 @@ import {
   VoiceRecorder,
   type RecordedClip,
 } from "../lib/audio";
+import { PhotoReadingView } from "../components/PhotoReadingView";
 import { AppView, type AppViewDemoBridge } from "./AppView";
 import {
   PartsAppView,
@@ -29,9 +32,18 @@ import {
   type PendingPartCommand,
 } from "./PartsAppView";
 import { AppMicButton, type AppMicState } from "./components/AppMicButton";
+import {
+  AppPhotoButton,
+  AppPhotoErrorBanner,
+} from "./components/AppPhotoButton";
 import { CheckList } from "./components/CheckList";
 import { UndoToast } from "./components/UndoToast";
 import { VoiceStatusPill } from "./components/VoiceOverlays";
+
+export interface InitialPhotoAttachment {
+  url: string;
+  left: number;
+}
 
 export interface AppDocViewProps {
   doc: AppDoc;
@@ -40,6 +52,8 @@ export interface AppDocViewProps {
   demoBridgeRef?: { current: AppViewDemoBridge | null };
   /** When /api/make returns `tell: TellReply`, open the app and its CheckList at once. */
   initialTell?: TellReply | null;
+  /** Optional notebook photo carried over from the first screen into the initial CheckList. */
+  initialPhoto?: InitialPhotoAttachment | null;
   /** Optional thumbnail provider forwarded to CheckList (used later for photos). */
   rowImage?: (index: number) => string | undefined;
   initialTab?: string;
@@ -63,6 +77,7 @@ export function AppDocView({
   onAppChanged,
   demoBridgeRef,
   initialTell = null,
+  initialPhoto = null,
   rowImage,
   initialTab,
   initialPerson = null,
@@ -85,6 +100,8 @@ export function AppDocView({
     extraUnused: string[];
     knownNames: string[];
     effSettingsByPart: Record<string, Record<string, SettingValue>>;
+    photoUrl?: string | null;
+    unreadLines?: number;
   } | null>(() =>
     initialTell
       ? {
@@ -92,15 +109,21 @@ export function AppDocView({
           extraUnused: [],
           knownNames: [],
           effSettingsByPart: {},
+          photoUrl: initialPhoto?.url ?? null,
+          unreadLines: initialPhoto?.left ?? 0,
         }
       : null,
   );
   const [pendingCommand, setPendingCommand] =
     useState<PendingPartCommand | null>(null);
   const [toast, setToast] = useState<ToastState | null>(null);
+  const photoSession = usePhotoSession();
 
   const activeRef = useRef(active);
   activeRef.current = active;
+  const pendingPhotoUrlRef = useRef<string | null>(
+    initialTell ? (initialPhoto?.url ?? null) : null,
+  );
   const recorderRef = useRef<VoiceRecorder | null>(null);
   const speechRef = useRef<LongSpeechSession | null>(null);
   const toastTimerRef = useRef<number | null>(null);
@@ -108,20 +131,34 @@ export function AppDocView({
     ((cmd: NonNullable<TellReply["command"]>, heard?: string) => Promise<void>) | null
   >(null);
 
+  const releasePendingPhoto = useCallback(() => {
+    if (pendingPhotoUrlRef.current) {
+      revokePhotoUrl(pendingPhotoUrlRef.current);
+      pendingPhotoUrlRef.current = null;
+    }
+  }, []);
+
   useEffect(() => {
     setActive({ appId: propAppId, doc: propDoc });
   }, [propAppId, propDoc]);
 
   useEffect(() => {
     if (initialTell) {
+      const nextUrl = initialPhoto?.url ?? null;
+      if (pendingPhotoUrlRef.current && pendingPhotoUrlRef.current !== nextUrl) {
+        revokePhotoUrl(pendingPhotoUrlRef.current);
+      }
+      pendingPhotoUrlRef.current = nextUrl;
       setPendingTell({
         reply: initialTell,
         extraUnused: [],
         knownNames: [],
         effSettingsByPart: {},
+        photoUrl: nextUrl,
+        unreadLines: initialPhoto?.left ?? 0,
       });
     }
-  }, [initialTell]);
+  }, [initialTell, initialPhoto]);
 
   useEffect(() => {
     return () => {
@@ -130,8 +167,9 @@ export function AppDocView({
       }
       recorderRef.current?.cancel();
       stopSpokenAudio();
+      releasePendingPhoto();
     };
-  }, []);
+  }, [releasePendingPhoto]);
 
   const strings = getStrings(active.doc.lang);
 
@@ -261,6 +299,7 @@ export function AppDocView({
         });
       }
 
+      releasePendingPhoto();
       setPendingTell({
         reply: res,
         extraUnused,
@@ -268,7 +307,83 @@ export function AppDocView({
         effSettingsByPart,
       });
     },
-    [showToast],
+    [releasePendingPhoto, showToast],
+  );
+
+  // Pick a notebook photo inside an existing app -> /api/read -> /api/tell -> CheckList with sticky photo
+  const handlePickAppPhoto = useCallback(
+    async (file: File) => {
+      stopSpokenAudio();
+      const cur = activeRef.current;
+      const data = await loadDocDataFromStore(cur.appId, cur.doc);
+      const recordsByPart = Object.fromEntries(
+        Object.entries(data).map(([k, v]) => [k, v.records]),
+      );
+      const metaByPart = Object.fromEntries(
+        Object.entries(data).map(([k, v]) => [k, v.meta]),
+      );
+      const hasRecords = Object.entries(data)
+        .filter(([, bucket]) => bucket.records.length > 0)
+        .map(([id]) => id);
+      const names = collectDocNames(cur.doc, recordsByPart, metaByPart);
+
+      await photoSession.runForExistingApp({
+        file,
+        appId: cur.appId,
+        appLang: cur.doc.lang,
+        names,
+        hasRecords,
+        today: localDateKey(new Date()),
+        onSuccess: (outcome, photoUrl) => {
+          const res = outcome.tell;
+          if (res.command) {
+            if (!isPartsApp(cur.doc)) {
+              if (plainCommandHandleRef.current) {
+                void plainCommandHandleRef.current(res.command, res.heard);
+              }
+            } else {
+              setPendingCommand({
+                id: Date.now(),
+                part: res.command.part,
+                command: res.command,
+                heard: res.heard,
+              });
+            }
+            return { keptUrl: false };
+          }
+
+          const extraUnused: string[] = [];
+          const targetDoc = res.design?.spec ?? cur.doc;
+          if (res.design) {
+            const preview = migrateDocData(cur.doc, res.design.spec, data);
+            extraUnused.push(...preview.unusedLines);
+          }
+
+          const effSettingsByPart: Record<
+            string,
+            Record<string, SettingValue>
+          > = {};
+          for (const part of partsOf(targetDoc)) {
+            effSettingsByPart[part.id] = effectiveSettings(part.spec, {
+              settings: metaByPart[part.id]?.settings ?? {},
+            });
+          }
+
+          releasePendingPhoto();
+          pendingPhotoUrlRef.current = photoUrl;
+          setPendingTell({
+            reply: res,
+            extraUnused,
+            knownNames: names,
+            effSettingsByPart,
+            photoUrl,
+            unreadLines: outcome.left,
+          });
+          return { keptUrl: true };
+        },
+      });
+    },
+    [photoSession, releasePendingPhoto],
   );
 
   // Parts-app single mic recording -> /api/hear -> /api/tell
@@ -339,6 +454,7 @@ export function AppDocView({
   );
 
   const startPartsRecording = useCallback(async () => {
+    photoSession.clearError();
     stopSpokenAudio();
     const curStrings = getStrings(activeRef.current.doc.lang);
     setMicState("asking_permission");
@@ -400,6 +516,7 @@ export function AppDocView({
           cur.doc,
           editedReply,
         );
+        releasePendingPhoto();
         setPendingTell(null);
         setDataVersion((v) => v + 1);
 
@@ -432,7 +549,23 @@ export function AppDocView({
         showToast(curStrings.saveFailed);
       }
     },
-    [notifyDocChanged, showToast],
+    [notifyDocChanged, releasePendingPhoto, showToast],
+  );
+
+  const handleCloseCheckList = useCallback(() => {
+    releasePendingPhoto();
+    setPendingTell(null);
+  }, [releasePendingPhoto]);
+
+  const appPhotoSlot = useMemo(
+    () => (
+      <AppPhotoButton
+        lang={active.doc.lang}
+        disabled={photoSession.reading !== null}
+        onPickFile={(file) => void handlePickAppPhoto(file)}
+      />
+    ),
+    [active.doc.lang, handlePickAppPhoto, photoSession.reading],
   );
 
   const partsMicSlot = useMemo(
@@ -468,6 +601,8 @@ export function AppDocView({
           appId={active.appId}
           onAppChanged={notifyDocChanged}
           externalMicSlot={partsMicSlot}
+          photoSlot={appPhotoSlot}
+          onPickPhoto={(file) => void handlePickAppPhoto(file)}
           onExternalTell={(text, missed) => void runTellText(text, missed)}
           externalDataVersion={dataVersion}
           externalCommand={pendingCommand}
@@ -482,6 +617,8 @@ export function AppDocView({
           spec={active.doc}
           appId={active.appId}
           demoBridgeRef={demoBridgeRef}
+          photoSlot={appPhotoSlot}
+          onPickPhoto={(file) => void handlePickAppPhoto(file)}
           onAppChanged={(next) =>
             notifyDocChanged({
               appId: next.appId,
@@ -495,6 +632,25 @@ export function AppDocView({
         />
       )}
 
+      {photoSession.reading && (
+        <PhotoReadingView
+          state={photoSession.reading}
+          mode="existing_app"
+          fallbackLang={active.doc.lang}
+          onCancel={photoSession.cancel}
+          asOverlay
+        />
+      )}
+
+      {photoSession.error && !photoSession.reading && (
+        <AppPhotoErrorBanner
+          code={photoSession.error.code}
+          lang={photoSession.error.lang ?? active.doc.lang}
+          onPickFile={(file) => void handlePickAppPhoto(file)}
+          onDismiss={photoSession.clearError}
+        />
+      )}
+
       {pendingTell && (
         <CheckList
           doc={active.doc}
@@ -503,8 +659,10 @@ export function AppDocView({
           knownPeople={pendingTell.knownNames}
           effSettingsByPart={pendingTell.effSettingsByPart}
           rowImage={rowImage}
+          photoUrl={pendingTell.photoUrl}
+          unreadLines={pendingTell.unreadLines}
           onKeep={handleKeepTell}
-          onClose={() => setPendingTell(null)}
+          onClose={handleCloseCheckList}
         />
       )}
 
