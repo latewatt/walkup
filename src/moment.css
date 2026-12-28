@@ -549,6 +549,24 @@
   gap: 10px;
 }
 
+.wm-examples-title {
+  margin: 0 0 2px;
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.4;
+  text-align: center;
+  color: var(--wm-muted);
+}
+
+.wm-tagline {
+  margin: 6px 0 0;
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.45;
+  text-align: center;
+  color: var(--wm-muted);
+}
+
 .wm-example-card {
   width: 100%;
   min-height: 60px;

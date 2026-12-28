@@ -954,6 +954,12 @@ export function MomentScreen({
           </header>
         )}
 
+        {phase === "idle" && !typingOpen && !isQuestionView && !statusMessage && (
+          <p class="wm-tagline" lang={uiLang} data-testid="tagline">
+            {copy.tagline}
+          </p>
+        )}
+
         {statusMessage && (
           <div
             class={`wm-status-card ${
@@ -1090,6 +1096,9 @@ export function MomentScreen({
 
       {phase === "idle" && !typingOpen && (
         <section class="wm-examples" aria-label="Examples">
+          <h2 class="wm-examples-title" lang={uiLang}>
+            {copy.examplesTitle}
+          </h2>
           {SAVED_EXAMPLES.map((ex) => {
             const theme = pickTheme(ex.spec.icon, ex.spec.name, ex.spec.kind);
             const cardStyle = {
