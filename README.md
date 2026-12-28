@@ -6,12 +6,12 @@ Say what you need to keep track of, in your own language, and get a small workin
 
 *The built-in tent house example. The voices in it are generated.*
 
-**Try it:** https://variations-hygiene-expiration-employment.trycloudflare.com (temporary address, running from our own computer)
+**Try it:** https://saywalkup.vercel.app
 
 ## Try it in 60 seconds
 
 1. Open the link on a phone and tap **Tent House Chairs**. It plays itself: a request, a new record, a question and an answer. This costs nothing and needs no microphone.
-2. Tap **New**, tap the microphone and say what you lose track of. For example: "I sell tea on credit. Show who owes me how much." Any of the 11 languages below will do, and so will typing.
+2. Tap **New**, tap the microphone and say what you keep losing track of. For example: "I sell tea on credit. Show who owes me how much." Any of the 11 languages below will do, and so will typing.
 3. In your new app, tap the small microphone and say a record: "Ramesh took 60 rupees of tea." Check what it heard, then say "yes" or tap **Save**.
 4. Ask it something: "How much does Ramesh owe?"
 5. Tap the microphone again and say a change: "Add a phone number box." To type it instead, tap the pencil.
@@ -24,13 +24,13 @@ Measured on 28 December 2026. Test voices were generated, then mixed with street
 
 | Test | Typed | Spoken, with noise |
 |---|---|---|
-| 25 requests in 10 languages (no Odia), checked by using the finished app | 23 of 25 | 23 of 25 (earlier the same night) |
-| 9 requests that used to fail | 9 of 9 | 8 of 9 (earlier the same night) |
+| 25 requests in 10 languages (no Odia), checked by using the finished app | 24 of 25 | 22 of 25 (earlier the same day) |
+| 9 requests that used to fail | 9 of 9 | 9 of 9 (earlier the same day) |
 | Changing an app that already has records | 19 of 20 | 5 of 5 of those also done by voice |
 | Changes where records are easy to lose | 11 of 12 | not run |
 | 30 new lines spoken to a finished app: records, questions, corrections | not run | 29 of 30, then 30 of 30 after a fix |
 
-The same request can come out differently each time, so typed runs of the 25 have scored between 23 and 24.
+The same request can come out differently each time, so typed runs of the 25 have scored between 22 and 24.
 
 **A harder test did much worse.** We had another AI model invent 30 people with unusual jobs and rambling requests. We ran 12 of them by voice through the real page, from first request to reopening the app. Only 4 of the 12 got a right first app, and 2 got a right answer at the end. We fixed the causes we found, but we have not run the whole set by voice again. These people are simulated. They are not users. The rounds are described in [eval/strangers.md](eval/strangers.md).
 
@@ -53,7 +53,7 @@ The model never writes code. It fills in a form.
 1. Saaras turns speech into text.
 2. Sarvam 105B returns a JSON design: the kind of app, its boxes, its settings and its totals. The format is in [src/spec.ts](src/spec.ts).
 3. Our code repairs small slips, then checks the design. It looks for made-up numbers, totals whose label does not match what they add up, details that were asked for but left out, and the wrong language. See [server/understand.ts](server/understand.ts) and [server/repairs.ts](server/repairs.ts).
-4. The model takes a second look at the design. If something is wrong it gets one more try. After that, a total that can't be trusted is left out and the person is told, or Walkup says it can't do the job.
+4. The model takes a second look at the design. If something is wrong it gets one quick retry, and if that fails, one slower try where it is allowed to think, which can take up to 16 seconds. After that we make the nearest useful app, usually a plain list, and say in one sentence what it does not do. Walkup only says no when nothing it makes would help.
 5. [src/renderer/](src/renderer/) draws the app, and [src/logic/](src/logic/) does every calculation on the phone. The model never works out an answer.
 
 ## Your records
@@ -71,7 +71,7 @@ The model never writes code. It fills in a form.
 - Reminders and timers need the screen open.
 - Making or talking to an app needs the internet.
 - Odia, Punjabi and Marathi records are misheard more often than the others in our tests.
-- Recordings can be up to 30 seconds. Each visitor can spend ₹10 a day, and all visitors together ₹100.
+- Recordings can be up to 30 seconds. Each visitor can spend ₹30 a day, and all visitors together ₹100.
 
 ## Setup
 
