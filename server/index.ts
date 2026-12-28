@@ -69,7 +69,7 @@ import {
   type PreviousTurn,
 } from "./understand.js";
 import { createUseHandler } from "./use.js";
-import { planTell, standsAlone, tellFirst, MAX_TELL_CHARS, type TellResult } from "./tell.js";
+import { planTell, planWithout, standsAlone, tellFirst, MAX_TELL_CHARS, type TellResult } from "./tell.js";
 import { createPaintHandler } from "./paint-route.js";
 import { createTellHandler } from "./tell-route.js";
 import { isPage } from "./tell-prompt.js";
@@ -1368,7 +1368,7 @@ export function createServerApp(options: ServerOptions = {}): Hono {
             : planTell(
                 { text: meant, lang: detectedLang, doc: null, names: [], client: meter.client },
                 planSpent,
-              ).catch(() => null);
+              ).catch(() => planWithout(meant));
 
           // A notebook page is read line by line. Its lines are no wish, so the simple design would only guess.
           const page = plan !== null && isPage(transcript);

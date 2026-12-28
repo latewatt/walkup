@@ -147,6 +147,24 @@ export function squareWithWords(rows: TellRow[], doc: AppDoc, text: string): voi
   for (const { id, spec } of partsOf(doc)) {
     const who = boxOf(id);
     if (!who) continue;
+    // "2 blouses, 800 rupees" cut in two rows, with the 2 in both, would count four blouses
+    for (const [name, said] of about) {
+      const own = rows.filter((r) => r.part === id && r.mode === "add" && r.values[who] === name);
+      own.forEach((r, i) => {
+        const twin = own.slice(0, i).find(
+          (o) =>
+            !drop.has(o) && o.direction === r.direction &&
+            Object.entries(r.values).some(([k, v]) => typeof v === "number" && o.values[k] === v && saidTimes(v, said) === 1) &&
+            Object.entries(r.values).every(([k, v]) => o.values[k] === undefined || o.values[k] === v),
+        );
+        if (!twin) return;
+        const unsure = [...new Set([...(twin.unsure ?? []), ...(r.unsure ?? [])])].filter((u) => !(twin.values[u] !== undefined && !twin.unsure?.includes(u)) && !(r.values[u] !== undefined && !r.unsure?.includes(u)));
+        Object.assign(twin.values, r.values);
+        if (unsure.length > 0) twin.unsure = unsure;
+        else delete twin.unsure;
+        drop.add(r);
+      });
+    }
     const balance = spec.kind === "balance" ? spec.balance : undefined;
     const amount = balance?.amount ?? spec.fields.find((f) => f.type === "money" && f.formula === undefined)?.id;
     if (!amount) continue;
@@ -164,7 +182,7 @@ export function squareWithWords(rows: TellRow[], doc: AppDoc, text: string): voi
     }
     for (const name of names) {
       const said = about.get(name);
-      const own = rows.filter((r) => r.part === id && r.mode === "add" && r.values[who] === name);
+      const own = rows.filter((r) => r.part === id && r.mode === "add" && r.values[who] === name && !drop.has(r));
       if (!said || own.length === 0) continue;
 
       // "Suresh took 500. Meena took 350": the 350 is hers, not one more for Suresh
@@ -203,6 +221,14 @@ export function squareWithWords(rows: TellRow[], doc: AppDoc, text: string): voi
           drop.add(r.values[box] === isPaid ? other : r);
         }
         continue;
+      }
+      // "I lent 3,000, he gave back 1,000": the 3,000 did not come back as well
+      const lent = own.filter((r) => !drop.has(r) && r.direction === "gave");
+      const back = own.filter((r) => !drop.has(r) && r.direction === "got");
+      if (lent.length === 1 && back.length > 1) {
+        const sum = lent[0]!.values[amount];
+        const twin = back.find((r) => r.values[amount] === sum);
+        if (twin && typeof sum === "number" && saidTimes(sum, said) === 1 && back.some((r) => r !== twin && typeof r.values[amount] === "number")) drop.add(twin);
       }
       const left = own.filter((r) => !drop.has(r));
       const gave = left.filter((r) => r.direction === "gave");

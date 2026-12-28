@@ -40,6 +40,18 @@ describe("rows agree with what was said about each person", () => {
   it("an amount said for all, paid by one", () => {
     expect(after([row("பாபு", 1000, "gave"), row("ரவி", 1000, "gave")], balance, "சீட்டு கணக்கு. மாசம் 1000. பாபு கொடுத்தாச்சு, ரவி கொடுக்கல.")).toEqual([["பாபு", 1000, "gave"], ["பாபு", 1000, "got"], ["ரவி", 1000, "gave"]]);
   });
+  it("what was lent did not come back as well", () => {
+    expect(after([row("ರಾಜು", 3000, "gave"), row("ರಾಜು", 3000, "got"), row("ರಾಜು", 1000, "got")], balance, "ನಾನು ರಾಜುಗೆ 3000 ಸಾಲ ಕೊಟ್ಟೆ, ಅವನು 1000 ವಾಪಸ್ ಕೊಟ್ಟ.")).toEqual([["ರಾಜು", 3000, "gave"], ["ರಾಜು", 1000, "got"]]);
+  });
+  it("one order cut in two rows is one order", () => {
+    const rows = [row("Lakshmi", 800, undefined, { qty: 2 }), row("Lakshmi", 800, undefined, { qty: 2, item: "blouse" })];
+    delete rows[1]!.values.amount;
+    squareWithWords(rows, list, "Lakshmi ಅವರ 2 blouse ₹800.");
+    expect(rows.map((r) => r.values)).toEqual([{ who: "Lakshmi", amount: 800, qty: 2, item: "blouse" }]);
+    const two = [row("Asha", 300, undefined, { item: "shirt" }), row("Asha", 300, undefined, { item: "pant" })];
+    squareWithWords(two, list, "Asha shirt 300, pant 300");
+    expect(two).toHaveLength(2);
+  });
   it("the next person's amount is not one more of the first's", () => {
     expect(after([row("सुरेश", 500, "gave"), row("सुरेश", 350, "gave"), row("मीना", 350, "gave")], balance, "सुरेश ने 500 का सामान लिया। मीना ने 300 का, नहीं नहीं, 350 का लिया।")).toEqual([["सुरेश", 500, "gave"], ["मीना", 350, "gave"]]);
   });

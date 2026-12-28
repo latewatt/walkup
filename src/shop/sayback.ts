@@ -2156,7 +2156,7 @@ export function buildSayBack(
 
   // Unused text is ALWAYS surfaced (shortened to at most 8 words) so nothing is dropped silently.
   const unusedText = (reply.unused ?? [])
-    .map((u) => u.trim())
+    .map((u) => u.trim().replace(/[.,;।]+$/u, ""))
     .filter(Boolean)
     .join(", ");
   const unusedSentence = unusedText

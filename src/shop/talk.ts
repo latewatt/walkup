@@ -21,6 +21,8 @@ import { getShopWords } from "./words";
 
 /** How long somebody may think before the app asks "anything else?" */
 export const ASK_MORE_MS = 4000;
+/** Their app is already being made by then. If they go on, it's made again. */
+export const EARLY_MS = 2000;
 export const AFTER_MORE_MS = 2600;
 /** A question or an answer is short, so the app may answer sooner */
 export const SHORT_QUIET_MS = 1500;
@@ -248,6 +250,7 @@ export class ShopTalk {
       painting = false;
     };
     let askedAt: number | null = null;
+    let ready: string | null = null;
     const said = new Said(this.io.hear, (text) => {
       if (this.gone(run) || this.said !== said) return;
       if (said.lang && this.state.phase === "hearing" && said.lang !== this.state.lang) this.set({ lang: said.lang });
@@ -288,9 +291,23 @@ export class ShopTalk {
         continue;
       }
       if (askedAt === null) {
-        if (!has || quiet < ASK_MORE_MS) continue;
-        await ear.flush(true);
-        await said.settle();
+        if (!has || quiet < EARLY_MS) {
+          ready = null;
+          continue;
+        }
+        if (ready === null) {
+          await ear.flush(true);
+          await said.settle();
+          if (this.gone(run)) return null;
+          ready = said.text();
+          if ((ear.quietMs ?? EARLY_MS) >= EARLY_MS && wordsOf(ready).length >= 6 && !this.finishNow) void this.makeEarly(ready, said.lang).catch(() => undefined);
+          continue;
+        }
+        if (quiet < ASK_MORE_MS) continue;
+        if (ready !== said.text()) {
+          await ear.flush(true);
+          await said.settle();
+        }
         if (this.gone(run)) return null;
         if ((ear.quietMs ?? ASK_MORE_MS) < 1000 && !this.finishNow) continue;
         askedText = said.text();

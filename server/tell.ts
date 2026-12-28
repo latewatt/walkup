@@ -27,7 +27,7 @@ import {
 } from "./tell-prompt.js";
 import { plainList, plainMoney } from "./plain-list.js";
 import { withoutRecords } from "./redact.js";
-import { GROUP_RE, isPayWord, isTopic, leftOut, sideSaid, squareWithWords, WAGE_RE, withoutUnsaidProduct } from "./settle.js";
+import { GROUP_RE, isPayWord, isTopic, leftOut, NOT_PAID_RE as UNPAID_RE, PAID_RE, sideSaid, squareWithWords, WAGE_RE, withoutUnsaidProduct } from "./settle.js";
 import { inferLangFromTranscript, isGenuineCannotRequest, textToReply, wholeSpokenNumbers } from "./understand.js";
 import { asHeard, extractJsonObject, pickTimerPreset, resolveNameWithSafety, textToUseAction, validateUseAction, wasTextSaid } from "./use.js";
 
@@ -86,6 +86,14 @@ async function askJson(
 }
 
 /** What does this person want, and did they also tell us records? */
+/** The plan never came. What was said about money is still enough to make a book for it. */
+export function planWithout(text: string): TellPlan | null {
+  if (extractNumbersFromTranscript(text).size === 0 || isPage(text)) return null;
+  const money = sideSaid(text) ? "running" : PAID_RE.test(text) || UNPAID_RE.test(text) ? "paid_or_not" : null;
+  if (!money) return null;
+  return PlanSchema.parse({ partial: "", command: "", name: "", records: true, renames: [], people: null, parts: [{ id: "", name: "", need: text, edit: "", money }] });
+}
+
 export async function planTell(
   opts: { text: string; lang: string | null; doc: AppDoc | null; names: readonly string[]; client: SarvamClient },
   spent: Spent,
@@ -412,6 +420,9 @@ export async function buildDoc(
         if (plain) res = { ...res, reply: { ...res.reply, app: plain } };
         else if (said && got.balance && got.balance.side !== side) res = { ...res, reply: { ...res.reply, app: { ...got, balance: { ...got.balance, side } } } };
       }
+      // Every try at a design failed: what they told still gets a place to stand
+      const spare = !(res.ok && res.reply.app) && plan.records && !doc && wanted.length === 1 && !isPage(opts.text) ? plainDesign(w, opts.lang, opts.text) : null;
+      if (spare) res = { ok: true, reply: { outcome: "app", app: spare, question: null, notice: null, offer: null }, costInr: 0, calls: 0 } as unknown as typeof res;
       if (!res.ok || !res.reply.app) {
         failed.push(w.name || w.need);
         return null;
@@ -2159,7 +2170,29 @@ const ONE_SUM_RE = /\bminus\b|\bprofit\b|\bnet\b|घटा|मुनाफ|ब�
  * The first request. A wish for one thing keeps the design it always had. Two
  * kinds of things, or records said along with the wish, become a filled-in app.
  */
-export async function tellFirst(
+export async function tellFirst(opts: Parameters<typeof designFirst>[0], simple: AppSpec | null): Promise<TellResult | null> {
+  const res = await designFirst(opts, simple).catch(() => null);
+  const { plan } = opts;
+  const need = plan?.parts?.[0];
+  if (!plan?.records || !need || (plan.parts?.length ?? 0) > 1 || isPage(opts.text) || extractNumbersFromTranscript(opts.text).size === 0) return res;
+  const lost = (r: TellResult) => (r.unused ?? []).filter((p) => missedNumbers(p, []).length > 0).length;
+  if (res?.newDoc && (res.rows.length > 0 ? lost(res) === 0 : !res.unused?.length)) return res;
+  // They told things the design has no place for: a plain book holds them
+  const plain = plainDesign(need, opts.lang ?? inferLangFromTranscript(opts.text), opts.text);
+  if (!plain) return res;
+  const again = await tell({ ...opts, names: [], hasRecords: [], doc: plain, plan: { ...plan, command: "", parts: null, people: null, renames: [] } }).catch(() => null);
+  if (!again || again.rows.length === 0 || (res?.newDoc && res.rows.length > 0 && lost(again) >= lost(res))) return res;
+  return { ...again, newDoc: withoutRecords(plain, again.rows.flatMap((r) => Object.values(r.values)).filter((v): v is string => typeof v === "string"), []), nothing: false, costInr: again.costInr + (res?.costInr ?? 0), calls: again.calls + (res?.calls ?? 0) };
+}
+
+function plainDesign(w: NonNullable<TellPlan["parts"]>[number], lang: string | null, text: string): AppSpec | null {
+  const at = lang ?? "en-IN";
+  const said = sideSaid(text);
+  const money = said ? "running" : w.money;
+  return money === "none" ? plainList(w.name, at) : plainMoney(w.name, at, money, (said ?? w.owes) === "me" ? "i_owe" : "they_owe");
+}
+
+async function designFirst(
   opts: {
     text: string;
     lang: string | null;
