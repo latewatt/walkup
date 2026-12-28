@@ -108,3 +108,13 @@ describe("a new name stays in the letters it was heard in", () => {
     expect(asHeard("மீனா", "Ravi paid 500")).toBeNull();
   });
 });
+
+describe("a statement taken for a question", () => {
+  const book = { ...spec, kind: "balance", balance: { person: "who", amount: "amount", gave: "Due", got: "Paid", side: "they_owe" } } as never;
+  const ask = { do: "ask", lookup: { what: "total", ref: "due" } } as never;
+  it("is asked again when an amount was stated, never when it is a question", () => {
+    expect(droppedNumberBoxes(ask, book, "Meena's fee of 2000 is due.")).toEqual(["amount"]);
+    expect(droppedNumberBoxes(ask, book, "How much is due?")).toEqual([]);
+    expect(droppedNumberBoxes({ do: "ask", lookup: { what: "person", name: "Flat 201" } } as never, book, "how much does flat 201 owe")).toEqual([]);
+  });
+});

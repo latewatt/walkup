@@ -1,3 +1,4 @@
+import { extractNumbersFromTranscript } from "./numbers.js";
 import { LABEL_MONEY_RE, fitSentences, repairShape, saysToday, LABEL_SETTLES_RE, LABEL_FEE_GIVEN_RE } from "./repairs.js";
 import {
   computeAll,
@@ -1028,7 +1029,9 @@ function collectAllowedPrices(
   transcript: string,
   previous?: PreviousTurn | null,
 ): Set<number> {
-  const allowed = extractTranscriptNumbers(transcript);
+  // Prices are often said as words: "shirt ten rupees"
+  const spokenWords = [transcript, previous?.answer, previous?.request].map((x) => extractNumbersFromTranscript(x ?? ""));
+  const allowed = new Set([...extractTranscriptNumbers(transcript), ...spokenWords.flatMap((x) => [...x])]);
   if (previous) {
     for (const n of extractTranscriptNumbers(previous.answer)) {
       allowed.add(n);
@@ -1892,6 +1895,31 @@ function settingCountedPerEntry(spec: AppSpec, formula: string): string | null {
 /**
  * Runs deterministic, zero-cost structural and semantic checks on a schema-valid Reply.
  */
+/** Numbers said as words, each as one value: "twenty five" is 25, not 20 and 5. */
+export function wholeSpokenNumbers(text: string): number[] {
+  const out = new Set<number>();
+  const most = (x: string) => Math.max(...extractNumbersFromTranscript(x));
+  for (const phrase of text.split(/[,;.।?!]+\s|\s(?:and|और|आणि|এবং|અને|ਤੇ|ਅਤੇ|ଓ)\s/u)) {
+    let before = "";
+    let run = "";
+    for (const word of [...phrase.trim().split(/\s+/), ""]) {
+      const isNumber = word !== "" && !/\p{Nd}/u.test(word) && extractNumbersFromTranscript(word).size > 0;
+      if (isNumber) {
+        run = run ? `${run} ${word}` : word;
+        continue;
+      }
+      if (run) {
+        // "साढ़े तीन सौ" is 350: the word in front can change the value
+        const withBefore = extractNumbersFromTranscript(`${before} ${run}`);
+        out.add(withBefore.has(most(run)) ? most(run) : most(`${before} ${run}`));
+      }
+      run = "";
+      before = word;
+    }
+  }
+  return [...out];
+}
+
 const AT_WHAT_TIME_RE =
   /\bat what time\b|\bwhat time (?:is|are|each)\b|कितने बजे|किती वाजता|ਕਿੰਨੇ ਵਜੇ|કેટલા વાગ્યે|কটায়|কয়টায়|ক'টায়|எத்தனை மணிக்கு|ఎన్ని గంటలకు|ಎಷ್ಟು ಗಂಟೆಗೆ|എത്ര മണിക്ക്|କେତେଟା ବେଳେ|କେତେଟାରେ/iu;
 
@@ -1962,9 +1990,8 @@ export function findFreeCheckErrors(
   }
 
   // 0. A made-up number inside a formula gives a confident wrong answer
-  const spoken = extractSignificantTranscriptNumbers(
-    previous?.request ? `${previous.request} ${previous.answer}` : transcript,
-  );
+  const saidWords = previous?.request ? `${previous.request} ${previous.answer}` : transcript;
+  const spoken = new Set([...extractSignificantTranscriptNumbers(saidWords), ...extractNumbersFromTranscript(saidWords)]);
   spec.fields.forEach((f, idx) => {
     for (const m of (f.formula ?? "").matchAll(/(?<![A-Za-z0-9_.])\d+(?:\.\d+)?(?![A-Za-z0-9_])/g)) {
       const n = Number(m[0]);
@@ -1981,6 +2008,8 @@ export function findFreeCheckErrors(
     ? `${previous.request} ${previous.answer}`
     : transcript;
   const reqDigits = extractSignificantTranscriptNumbers(checkTextSource);
+  // Numbers said as words count the same: "shirt ten rupees, saree forty"
+  for (const n of wholeSpokenNumbers(checkTextSource)) if (n >= 5) reqDigits.add(n);
   if (reqDigits.size > 0) {
     const designNums = collectDesignNumbers(spec);
     const hasNamesSetting = spec.settings.some((s) => s.type === "names");
@@ -3490,7 +3519,10 @@ export async function textToReply(
     }
 
     // Run the second short 105B check call (respecting the 4-call cap)
-    if (totalCalls < MAX_MODEL_CALLS) {
+    // A price list with every price filled in is the whole app: the bill needs no second opinion.
+    const completeBill =
+      candidate.app.kind === "calculator" && (candidate.app.calculator?.rates ?? []).every((r) => r.price !== null);
+    if (totalCalls < MAX_MODEL_CALLS && !completeBill) {
       totalCalls += 1;
       const checkCallIndex = totalCalls;
       const checkRes = await checkDesignWithModel(

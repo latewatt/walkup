@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { LABEL_MONEY_RE, fitSentences, saysToday } from "../server/repairs";
-import { dropBrokenTotals, findFreeCheckErrors, normalizeReplyInput, plainList } from "../server/understand";
+import { dropBrokenTotals, findFreeCheckErrors, wholeSpokenNumbers, findInventedPriceErrors, normalizeReplyInput, plainList } from "../server/understand";
 import { withComputed } from "../src/renderer/totals";
 import { parseReply } from "../src/spec";
 
@@ -673,6 +673,31 @@ describe("shape repairs", () => {
     expect(op("days_left")).toMatchObject({ op: "until", field: "exam_date" });
     expect(op("days", "exam_date").op).toBe("until");
     expect(op("days_since").op).toBe("since");
+  });
+
+  it("hears each spoken number as one value", () => {
+    expect(wholeSpokenNumbers("a saree for one thousand two hundred rupees")).toEqual([1200]);
+    expect(wholeSpokenNumbers("tea fifteen, coffee twenty five")).toEqual([15, 25]);
+    expect(wholeSpokenNumbers("शर्ट दो सौ पचास रुपये और साड़ी साढ़े तीन सौ रुपये")).toEqual([250, 350]);
+    expect(wholeSpokenNumbers("ஆயிரத்து ஐநூறு ரூபாய்")).toEqual([1500]);
+    expect(wholeSpokenNumbers("shirt 10 rupees")).toEqual([]);
+  });
+
+  it("accepts prices said as words, and notices when one is lost", () => {
+    const bill = (price: number | null) => {
+      const r = reply({ kind: "calculator", fields: [], totals: [], calculator: { rates: [{ id: "shirt", label: "Shirt", unit: "piece", price }] } });
+      if (!r.ok) throw new Error(r.errors.join("; "));
+      return r.value;
+    };
+    for (const words of ["shirt ten rupees", "शर्ट दस रुपये", "சட்டை பத்து ரூபாய்"]) {
+      expect(findInventedPriceErrors(bill(10), words)).toEqual([]);
+      expect(findFreeCheckErrors(bill(null), words).join(" ")).toContain("missing stated number 10");
+    }
+    expect(findInventedPriceErrors(bill(12), "shirt ten rupees")).toHaveLength(1);
+    expect(findFreeCheckErrors(bill(10), "shirt ten rupees, saree forty rupees").join(" ")).toContain("missing stated number 40");
+    expect(findFreeCheckErrors(bill(25), "shirt twenty five rupees")).toEqual([]);
+    expect(findFreeCheckErrors(bill(1200), "a saree for one thousand two hundred rupees")).toEqual([]);
+    expect(findFreeCheckErrors(bill(null), "a bill for shirts").join(" ")).not.toContain("missing stated");
   });
 
   it("never guesses how often turns change", () => {

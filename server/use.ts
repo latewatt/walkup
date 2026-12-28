@@ -1311,8 +1311,8 @@ export function droppedNumberBoxes(
   transcript: string,
 ): string[] {
   // "Meena's fee of 2000 is due" is a record, not a question about Meena
-  if (action.do === "ask" && spec.kind === "balance" && action.lookup.name && !/[?？]/.test(transcript)) {
-    return [...extractNumbersFromTranscript(transcript)].some((n) => n >= 10 && !isNumberInTranscript(n, action.lookup.name!))
+  if (action.do === "ask" && spec.kind === "balance" && !/[?？]/.test(transcript)) {
+    return [...extractNumbersFromTranscript(transcript)].some((n) => n >= 10 && !isNumberInTranscript(n, action.lookup.name ?? ""))
       ? [spec.balance!.amount] : [];
   }
   // "Split a 1200 bill" gives a calculator its number
