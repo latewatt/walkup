@@ -77,6 +77,7 @@ export function saysToday(label: string): boolean {
 
 const LABEL_STREAK_RE =
   /(?:\bstreak\b|\bin\s+a\s+row\b|लगातार|सलग|ಸತತ|தொடர்ச்சி|தொடர்ந்து|వరుస|টানা|পরপর|સળંગ|સતત|തുടർച്ച|ਲਗਾਤਾਰ|ଲଗାତାର|स्ट्रीक|ஸ்ட்ரீக்|స్ట్రీక్|ಸ್ಟ್ರೀಕ್|স্ট্রিক|સ્ટ્રીક|സ്ട്രീക്ക്|ਸਟ੍ਰੀਕ)/iu;
+const LABEL_ADDED_UP_RE = /(?:\btotal\b|\ball\b|कुल|एकूण|ಒಟ್ಟು|மொத்த|మొత్తం|মোট|કુલ|ആകെ|ਕੁੱਲ|ମୋଟ)/iu;
 const LABEL_OWED_RE =
   /(?:\bow(?:ed?|es|ing)\b|\bdues?\b|\bunpaid\b|\bpending\b|\bleft\b|\bremaining\b|\bto\s+(?:collect|receive|pay)\b|बाकी|बक़ाया|बकाया|लेना|उधार|येणे|थकबाकी|ಬಾಕಿ|ಬರಬೇಕಾದ|பாக்கி|மீதி|வர\s*வேண்டிய|நிலுவை|బాకీ|బకాయి|రావాల్సిన|মোট\s*বাকি|বাকি|বকেয়া|બાકી|લેવાના|ബാക്കി|കിട്ടാനുള്ള|കുടിശ്ശിക|ਬਾਕੀ|ਬਕਾਇਆ|ਲੈਣ|ବାକି|ପାଉଣା)/iu;
 const PAID_LABEL: Record<string, string> = {
@@ -221,6 +222,28 @@ export function repairShape(app: Obj, isPerPersonLabel: (label: string) => boole
         for (const k of ["unit", "field", "formula", "where"]) delete t[k];
       }
     }
+  }
+
+  // A yearly date is never ticked off. If something here is, it was a plain due date.
+  if (isObj(app.jobs) && app.jobs.repeat === "yearly") {
+    const ticks = objects(app.totals).some((t) => isObj(t.where) && ["done", "due_now"].includes(String(t.where.field)));
+    if (ticks) delete app.jobs.repeat;
+  }
+
+  // "Woke minus slept" belongs to each night, so it is a box that works itself out
+  const times = new Set(objects(app.fields).filter((f) => f.type === "time").map((f) => f.id));
+  for (const t of objects(app.totals)) {
+    const diff = t.op === "formula" ? /^\s*(\w+)\s*-\s*(\w+)\s*$/.exec(String(t.formula)) : null;
+    if (!diff || !times.has(diff[1]) || !times.has(diff[2]) || objects(app.fields).length >= 8) continue;
+    const formula = `${diff[1]} - ${diff[2]}`;
+    let hours = objects(app.fields).find((f) => f.formula === formula);
+    if (!hours) {
+      hours = { id: "time_between", label: t.label, type: "number", formula };
+      app.fields = [...objects(app.fields), hours];
+    }
+    t.op = LABEL_ADDED_UP_RE.test(String(t.label)) ? "sum" : "latest";
+    t.plus = [hours.id];
+    for (const k of ["formula", "unit", "field"]) delete t[k];
   }
 
   // Nobody aims for zero. A target of 0 is a total written in the wrong place, and it would never move.

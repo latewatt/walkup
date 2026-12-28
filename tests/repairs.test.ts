@@ -193,6 +193,16 @@ describe("shape repairs", () => {
     expect(jobs("Mark paid")).toEqual({ field: "done", is: false });
   });
 
+  it("turns woke minus slept into hours for each night", () => {
+    const time = (id: string) => ({ id, label: id, type: "time" });
+    const app = appOf({
+      kind: "list", fields: [time("slept"), time("woke")],
+      totals: [{ label: "Hours slept", op: "formula", formula: "woke - slept", period: "all" }],
+    });
+    expect(app.totals[0]).toMatchObject({ op: "latest", plus: ["time_between"] });
+    expect(withComputed(app, { slept: "22:30", woke: "06:15" }, {}).time_between).toBe(7.75);
+  });
+
   it("works out a split when every number was already said", () => {
     const n = (id: string, type: string, value: number) => ({ id, label: id, type, value });
     const app = appOf({

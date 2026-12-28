@@ -1812,16 +1812,6 @@ function collectDesignNumbers(spec: AppSpec): Set<number> {
   return nums;
 }
 
-// Guard against unnecessary "cannot" when the core request can be built with our kinds.
-/** True when two designs calculate the same things, whatever the wording. */
-function sameWorkings(a: AppSpec, b: AppSpec): boolean {
-  const bare = (spec: AppSpec) =>
-    JSON.stringify({ ...spec, name: "", icon: "", action: null }, (key, value) =>
-      ["label", "doneLabel", "gave", "got"].includes(key) ? undefined : value,
-    );
-  return bare(a) === bare(b);
-}
-
 /** Names nobody said are left blank, so the app asks for them instead. */
 function blankUnstatedNames(reply: Reply, requestText: string): Reply {
   const script = inferExpectedScriptFromTranscript(requestText);
@@ -3257,6 +3247,8 @@ export async function textToReply(
     /** True when a slow look is worth trying before settling for this reply. */
     const thinkFirst = (reply: Reply, content: string, errors: string[]): boolean => {
       if (attempt !== 2 || retryEffort === "none") return false;
+      // Only a spare setting went, so nothing they asked for is missing
+      if (errors.every((e) => /^app\.(?:settings|fields) \("[^"]+"\): (?:nothing uses|computed field is never shown)/.test(e)) && reply.app) return false;
       fallback = reply;
       messages.push({ role: "assistant", content }, { role: "user", content: buildRetryMessage(errors) });
       return true;
@@ -3481,24 +3473,9 @@ export async function textToReply(
         continue;
       }
 
-      // The checking call is wrong more often than right. When the model stands by the same
-      // design and our own checks pass, show it.
-      if (
-        challenged?.app &&
-        allFreeErrors.length === 0 &&
-        sameWorkings(challenged.app, candidate.app)
-      ) {
-        return makeOk(candidate);
-      }
-
-      // Two objections in a row: the first design passed every check of our own, so show that one.
-      // Changing it to please the checking call makes it worse more often than better.
-      if (challenged) return makeOk(challenged);
-
-      // Still rejected after the retry
-      const settled = lastResort(fallbackLang);
-      if (thinkFirst(settled, chatRes.content, [`App check rejected design: ${checkRes.why}`])) continue;
-      return orFallback(settled);
+      // An objection can ask for one retry. It can't take away a design that passes our own checks:
+      // it is wrong far more often than right, and designs changed to please it get worse.
+      return makeOk(challenged ?? candidate);
     }
 
     // Budget of 4 calls reached and our own free checks passed
