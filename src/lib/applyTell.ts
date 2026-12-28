@@ -792,6 +792,9 @@ export function applyTellPure(
     applyRowToPartPure(part, data[part.id]!, row, now, idx, makeId);
   });
 
+  // Also apply renames after rows so rows that still carried the pre-rename name stay consistent
+  applyRenamesPure(targetDoc, data, reply.renames, nowMs);
+
   for (const bucket of Object.values(data)) {
     bucket.records.sort((a, b) => b.created - a.created);
   }

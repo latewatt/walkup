@@ -64,7 +64,8 @@ export function buildPlanMessage(text: string, lang: string | null, doc: AppDoc 
 
 export const ROWS_SYSTEM_PROMPT = `You copy what a person said (or wrote in a notebook) into the rows of their app. The text comes in numbered pieces. You never add up, never guess and never invent. Return ONLY one JSON object:
 {"rows":[{"from":[1],"part":"<part id or people>","values":{"<box id>":value}}],"wish":[],"cannot":[],"ask":""}
-Optional in a row, only when needed: "mode":"update", "direction":"due|paid", "item":"<id>", "times":2, "done":true, "unsure":["<box id>"].
+"direction":"due" or "paid" is needed in EVERY row of a part of kind "balance", and only there.
+Optional in a row, only when needed: "mode":"update", "item":"<id>", "times":2, "done":true, "unsure":["<box id>"].
 
 EVERY piece number must appear once or more: in "from" of a row, or in "wish" (what kind of app they want, why they want it, greetings, small talk, headings, a number they took back a moment later), or in "cannot" (a real thing they told you that no box can hold, or that an app cannot do, such as sending a message). "cannot" is rare.
 
@@ -73,7 +74,7 @@ ROWS
 - "people" rows: {"name":...} and the lasting facts said about that person. One row for each person named, when the app has people. "name" is only ever a real person's name that was said, never the speaker or their work ("I teach maths" is nobody's name).
 - An agreed monthly rent, fee or salary is a fact in "people", and it is also the amount in this month's row when the part has an amount.
 - A part with a paid box: one row for EACH person, also the one who has not paid, with the amount, and the box true or false.
-- A part of kind "balance" keeps what is still owed. "due": the person now owes more (took goods or money, or a fee or rent became due). "paid": they handed over money. What was owed and what was paid are TWO rows. "Took 500 and gave back 200" is due 500 and paid 200. "The fee is 900 and he paid it" is due 900 and paid 900. "The fee is 900 and he gave only 600" is due 900 and paid 600. With side "i_owe", "due" means I owe more and "paid" means I paid.
+- A part of kind "balance" keeps what is still owed. "due": the person now owes more (took goods or money, or a fee or rent became due). "paid": they handed over money. What was owed and what was paid are TWO rows. "Took 500 and gave back 200" is due 500 and paid 200. "The fee is 900 and he paid it" is due 900 and paid 900. "The fee is 900 and he gave only 600" is due 900 and paid 600. "He gave only 600, 300 is left" is due 900 and paid 600. With side "i_owe", "due" means I owe more and "paid" means I paid.
 - calculator and counter parts: "item" is the id of the rate or item, "times" is how many.
 - values: only box ids of that part. Money and numbers are plain numbers. Dates are YYYY-MM-DD, worked out from TODAY; if only month and year were said, YYYY-MM. Leave out every box nobody spoke about: no guess, no 0, no empty string. When a day is not clear ("twice last week"), leave the date out and put its box in "unsure".
 - A yes/no box is true or false when it was said or clearly follows ("the tap is dripping" means fixed is false).

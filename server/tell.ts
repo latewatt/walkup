@@ -192,6 +192,8 @@ export async function buildDoc(
         const wish = !doc && wanted.length === 1 && opts.text.split(/\s+/).length <= 40 && !plan.records ? opts.text : w.need;
         const got = await textToReply(`${wish}${MONEY_SHAPE[w.money]}${w.tick && w.money === "none" ? TICK_SHAPE : ""}${people ? " (with one box for the person's name)" : ""}`, doc?.lang ?? opts.lang, null, {
           client,
+          // Tried again below when it's no good: quicker than one slow look, and it says as much
+          retryReasoningEffort: "none",
           ...(process.env.WALKUP_TELL_TRACE
             ? { onRawChat: (n: number, inp: { messages: ChatMessage[] }) => n > 1 && console.warn("RETRY", w.need, String(inp.messages.at(-1)?.content).slice(0, 700)) }
             : {}),
@@ -261,7 +263,12 @@ const RowSchema = z.object({
   part: str,
   mode: z.enum(["add", "update"]).catch("add"),
   values: z.record(z.string(), z.unknown()).catch({}),
-  direction: z.enum(["gave", "got"]).optional().catch(undefined),
+  // The model says due and paid: "Meera gave 1,200" read as "gave" would turn a payment into a debt
+  direction: z
+    .enum(["due", "paid"])
+    .transform((d) => (d === "due" ? ("gave" as const) : ("got" as const)))
+    .optional()
+    .catch(undefined),
   item: z.string().trim().min(1).optional().catch(undefined),
   times: z.number().positive().optional().catch(undefined),
   done: z.boolean().optional().catch(undefined),
@@ -275,6 +282,8 @@ const RowsReplySchema = z.object({
 });
 
 const MONTH_RE = /^\d{4}-(?:0[1-9]|1[0-2])$/;
+
+const FIRST_RE = /\b(?:1st|first)\b|पहली|पहले|पहिल|প্রথম|পয়লা|પહેલી|ਪਹਿਲੀ|முதல்|ஒன்றாம்|మొదటి|ಮೊದಲ|ഒന്നാം|ପହିଲା/iu;
 
 /** A person's fact. Returns null when it isn't something that was said. */
 function cleanFact(type: string, raw: unknown, text: string): string | number | boolean | null {
@@ -306,9 +315,17 @@ export function checkRows(
   const rows: TellRow[] = [];
   const seen = new Set<number>([...reply.wish, ...reply.cannot]);
   const used = new Set<number>();
+  const pieces = piecesOf(text);
+  const whoBox = (part: string) => (part === PEOPLE_PART ? "name" : (whoIn(doc, part) ?? ""));
+  const everybody = [...new Set(reply.rows.map((r) => r?.values[whoBox(r.part)]).filter((v): v is string => typeof v === "string" && v !== ""))];
 
   for (const r of reply.rows.slice(0, MAX_TELL_ROWS)) {
     if (!r) continue;
+    // "Diya missed class on Monday" is no row for Meera
+    const owner = r.values[whoBox(r.part)];
+    // The model's piece numbers can be one off
+    const source = r.from.map((n) => pieces.slice(Math.max(0, n - 2), n + 1).join(" ")).join(" ");
+    if (r.part !== PEOPLE_PART && typeof owner === "string" && !wasSaid(owner, source) && everybody.some((n) => n !== owner && wasSaid(n, source))) continue;
     const values = Object.fromEntries(
       Object.entries(r.values).filter(
         ([, v]) => v !== null && v !== undefined && v !== "" && (v !== 0 || extractNumbersFromTranscript(text).has(0)),
@@ -328,7 +345,7 @@ export function checkRows(
       if (typeof v === "string" && !names.includes(v)) values[id] = inHeardLetters(v, text);
     }
     if (r.part === PEOPLE_PART) {
-      if (!people || typeof values.name !== "string") continue;
+      if (!people || typeof values.name !== "string" || values.name.split(/\s+/).length > 3) continue;
       if (!names.includes(values.name) && !values.name.split(/\s+/).every((w) => wasSaid(w, text))) continue;
       const known = resolveNameWithSafety(values.name, names, text);
       const clean: TellRow["values"] = { name: known.name };
@@ -490,7 +507,7 @@ export function tidyRows(rows: readonly TellRow[], doc: AppDoc, pieces: readonly
     }
     out.push(row);
   }
-  return out.filter((row, i) => !isLeftover(row, i, out, specs, pieces));
+  return out.filter((row, i) => !isLeftover(row, i, out, specs, pieces) && (Object.keys(row.values).length > 0 || row.item !== undefined));
 }
 
 /**
@@ -656,6 +673,11 @@ function checkOne(
       names,
       false,
     );
+  // "This month's rent" is not the 1st: a day nobody said isn't written down
+  for (const f of spec.fields) {
+    const v = values[f.id];
+    if (f.type === "date" && typeof v === "string" && (MONTH_RE.test(v) || (v.endsWith("-01") && !FIRST_RE.test(text) && !isNumberInTranscript(1, text)))) delete values[f.id];
+  }
   let res = attempt(values);
   if (!res.ok) {
     // Find the boxes at fault one by one, so one bad value doesn't cost the whole row
@@ -796,6 +818,9 @@ export async function readRows(
   const cannot = new Set(read.cannot);
   const seen = new Set(read.seen);
 
+  /** Says a number or a name, so it isn't just small talk */
+  const telling = (n: number) => extractNumbersFromTranscript(pieces[n - 1] ?? "").size > 0 || namedIn(pieces[n - 1] ?? "", rows);
+
   /** Pieces nobody accounted for, and pieces with a number that reached no row */
   const open = () => {
     const missed = missedNumbers(opts.text, rows);
@@ -808,13 +833,21 @@ export async function readRows(
         : [],
     );
   };
-  const left = open();
+  const namesIn = () => [...new Set(rows.map((r) => (r.part === PEOPLE_PART ? r.values.name : r.values[whoIn(opts.doc, r.part) ?? ""])))].filter((v): v is string => typeof v === "string" && v !== "");
+  // "Rahul and Vishal": both are in rows already, so there's nothing to ask again
+  const left = open().filter((n) => !onlyNames(pieces[n - 1]!, namesIn()) || missedNumbers(pieces[n - 1]!, []).length > 0);
   if (left.length > 0) {
+    const months = missedMonths(opts.text, rows);
+    const late = left.filter((n) => missedMonths(pieces[n - 1]!, []).some((m) => months.includes(m)));
+    const dates = isPartsApp(opts.doc) ? (opts.doc.people?.facts ?? []).filter((f) => f.type === "date").map((f) => `"${f.id}" (${f.label})`) : [];
+    const hint = late.length > 0
+      ? ` The month said in ${late.join(", ")} was left out: write it as YYYY-MM${dates.length > 0 ? `, for a lasting fact in a "people" row with the name and ${dates.join(" or ")}` : " in the date box it belongs to"}.`
+      : "";
     messages.push(
       { role: "assistant", content: first.raw },
       {
         role: "user",
-        content: `Something in ${left.length === 1 ? "piece" : "pieces"} ${left.join(", ")} is in no row yet. Return the same JSON shape with ONLY the rows that are still missing for ${left.length === 1 ? "it" : "them"} (never repeat a row you already gave), or list the number in "wish" (nothing to write down, or corrected later) or "cannot".`,
+        content: `Something in ${left.length === 1 ? "piece" : "pieces"} ${left.join(", ")} is in no row yet. Return the same JSON shape with ONLY the rows that are still missing for ${left.length === 1 ? "it" : "them"} (never repeat a row you already gave), or list the number in "wish" (nothing to write down, or corrected later) or "cannot".${hint}`,
       },
     );
     try {
@@ -833,11 +866,10 @@ export async function readRows(
       const wished = new Set(more.seen);
       const stillOpen = new Set(open());
       for (const n of left) {
-        const telling = extractNumbersFromTranscript(pieces[n - 1] ?? "").size > 0 || namedIn(pieces[n - 1] ?? "", rows);
-        if (!wished.has(n) && stillOpen.has(n) && telling) cannot.add(n);
+        if (!wished.has(n) && stillOpen.has(n) && telling(n)) cannot.add(n);
       }
     } catch {
-      for (const n of left) cannot.add(n);
+      for (const n of left) if (telling(n)) cannot.add(n);
     }
   }
   const whole = tidyRows(rows, opts.doc, pieces);
@@ -856,12 +888,14 @@ export async function readRows(
     }
   });
   // "Two tenants, Rahul and Vishal": both are in rows, and two is how many there are
-  const people = new Set(rows.map((r) => (r.part === PEOPLE_PART ? r.values.name : r.values[whoIn(opts.doc, r.part) ?? ""])).filter(Boolean));
+  const people = new Set(namesIn());
   const rest = missedNumbers(opts.text, rows).filter((n) => n !== people.size);
   const says = (p: string) =>
     missedNumbers(p, []).some((n) => rest.includes(n)) ||
     missedMonths(p, []).some((m) => lostMonths.includes(m)) ||
-    (missedNumbers(p, []).length === 0 && !onlyNames(p, [...people] as string[]));
+    (missedNumbers(p, []).length === 0 &&
+      !onlyNames(p, [...people]) &&
+      !(p.split(/\s+/).length <= 5 && extractNumbersFromTranscript(p).has(people.size)));
   const unused = [...cannot]
     .sort((a, b) => a - b)
     .flatMap((n) => pieces[n - 1] ?? [])

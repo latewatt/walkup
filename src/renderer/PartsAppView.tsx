@@ -13,6 +13,7 @@ import {
   formatMoney,
   formatShortDate,
   isRtlLang,
+  localDateKey,
   normalizeLang,
 } from "./format";
 import { AppIcon, UiIcon } from "./icons";
@@ -391,10 +392,11 @@ export function PartsAppView({
       );
 
       const res = await tellApp({
+        appId,
         text: trimmed,
-        appId: appId,
         names,
         hasRecords,
+        today: localDateKey(new Date()),
       });
 
       setMicState("idle");

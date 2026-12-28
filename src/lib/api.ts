@@ -1,7 +1,6 @@
 import { isPartsApp, parseDoc, type AppDoc } from "../parts";
 import { parseReply, parseSpec, type AppSpec, type Reply } from "../spec";
 import type { TellRename, TellReply, TellRow } from "../tell-types";
-import { localDateKey } from "../logic/format";
 import type {
   PendingEntryPayload,
   UseAction,
@@ -763,24 +762,25 @@ export type TellResult =
     };
 
 /**
- * POST /api/tell with JSON `{ text, spec, names, hasRecords }` as specified in `src/tell-types.ts`.
+ * POST /api/tell with JSON `{ appId, text, names, hasRecords, today }` as specified in `src/tell-types.ts`.
  */
 export async function tellApp(opts: {
-  text: string;
   appId: string;
+  text: string;
   names: readonly string[];
   hasRecords: readonly string[];
+  today: string;
 }): Promise<TellResult> {
   try {
     const res = await fetch("/api/tell", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        text: opts.text,
         appId: opts.appId,
+        text: opts.text,
         names: opts.names.slice(0, 40),
-        today: localDateKey(new Date()),
         hasRecords: [...opts.hasRecords],
+        today: opts.today,
       }),
     });
     if (!res.ok) {

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks"
 import { isPartsApp, partsOf, type AppDoc } from "../parts";
 import type { TellReply } from "../tell-types";
 import type { SettingValue } from "./types";
+import { localDateKey } from "./format";
 import { getStrings } from "./strings";
 import { effectiveSettings } from "./totals";
 import { collectDocNames } from "../lib/people";
@@ -177,10 +178,11 @@ export function AppDocView({
       const names = collectDocNames(cur.doc, recordsByPart, metaByPart);
 
       const res = await tellApp({
-        text: trimmed,
         appId: cur.appId,
+        text: trimmed,
         names,
         hasRecords,
+        today: localDateKey(new Date()),
       });
 
       setMicState("idle");
