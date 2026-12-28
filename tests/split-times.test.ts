@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { droppedNumberBoxes, pickTimerPreset, validateUseAction } from "../server/use.js";
+import { asHeard, droppedNumberBoxes, pickTimerPreset, validateUseAction } from "../server/use.js";
 import { parseSpec } from "../src/spec.js";
 
 const parsed = parseSpec({
@@ -97,5 +97,14 @@ describe("the timer that starts is the one that was asked for", () => {
   it("keeps a timer picked by name", () => {
     expect(pickTimerPreset(presets, "Rice", "start the rice")).toBe("Rice");
     expect(pickTimerPreset([], "", "start")).toBe("");
+  });
+});
+
+describe("a new name stays in the letters it was heard in", () => {
+  it("takes the spoken word back from the sentence", () => {
+    expect(asHeard("மீனா", "Meena s fee of 2000 is due")).toBe("Meena");
+    expect(asHeard("Meena", "Meena paid 500")).toBe("Meena");
+    expect(asHeard("मीना", "मीना ने 500 दिए")).toBe("मीना");
+    expect(asHeard("மீனா", "Ravi paid 500")).toBeNull();
   });
 });

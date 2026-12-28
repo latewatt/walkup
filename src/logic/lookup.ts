@@ -150,6 +150,49 @@ function answerNextYearly(
   };
 }
 
+/**
+ * "How much does flat 201 owe?" is the app's own total, worked out for that name
+ * only, so entries already paid are left out here too and the answer says what it is.
+ */
+function answerForOneName(
+  spec: AppSpec,
+  state: AppState,
+  lookup: UseLookup,
+  now: Date,
+): LookupAnswer | null {
+  if (!lookup.name || spec.group?.even || spec.jobs?.repeat) return null;
+  if (spec.kind !== "list" && spec.kind !== "jobs") return null;
+  const sums = spec.totals.filter((t) => t.op === "sum" && t.plus.length > 0);
+  const isMoney = (t: SpecTotal) => spec.fields.some((f) => f.id === t.plus[0] && f.type === "money");
+  const total =
+    sums.find((t) => lookup.ref && (t.id === lookup.ref || t.label === lookup.ref)) ??
+    sums.find((t) => spec.group && t.plus.includes(spec.group.sum)) ??
+    (spec.group ? undefined : (sums.find(isMoney) ?? sums[0]));
+  const by = spec.fields.find((f) => (spec.group ? f.id === spec.group.by : f.type === "person"))
+    ?? spec.fields.find((f) => f.type === "text");
+  if (!total || !by) return null;
+  const nameOf = (r: AppState["records"][number]) => String(r.values[by.id] ?? "").trim();
+  const match = matchKnownName(lookup.name, [...new Set(state.records.map(nameOf).filter(Boolean))]);
+  if (match.status === "none") return null;
+  const computed = computeTotal(
+    spec,
+    lookup.period ? { ...total, period: lookup.period } : total,
+    state.records.filter((r) => matchKnownName(nameOf(r), [match.name]).status === "exact"),
+    now,
+    { settings: effectiveSettings(spec, state) },
+  );
+  if (computed.value === null) return null;
+  return {
+    found: true,
+    headline: computed.formatted,
+    label: match.name,
+    detail: total.label,
+    value: computed.value,
+    kind: computed.unit,
+    matchedName: match.name,
+  };
+}
+
 function findAnswer(
   spec: AppSpec,
   state: AppState & { timer?: TimerPersistedState },
@@ -345,6 +388,11 @@ function findAnswer(
       value: null,
       kind: "missing",
     };
+  }
+
+  if (lookup.what === "group" || lookup.what === "person") {
+    const one = answerForOneName(spec, state, lookup, now);
+    if (one) return one;
   }
 
   // 4. GROUP (grouped list totals / equal share)

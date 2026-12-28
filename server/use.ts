@@ -517,6 +517,28 @@ function resolveNameWithSafety(
   return { name: trimmed };
 }
 
+const ASKS_MONEY_RE =
+  /\b(?:owes?|owed|money|rupees?|pay|paid|dues?|pending|baaki|baki|paisa|paise)\b|₹|बाकी|बकाया|पैस|रुप|उधार|येणे|বাকি|টাকা|পাওনা|બાકી|પૈસા|રૂપિય|ਬਾਕੀ|ਪੈਸ|ਰੁਪ|பாக்கி|பணம்|காசு|ரூபா|బాకీ|డబ్బు|రూపాయ|ಬಾಕಿ|ಹಣ|ದುಡ್ಡು|ರೂಪಾಯ|ബാക്കി|പണം|രൂപ|ବାକି|ଟଙ୍କା|ପଇସା/iu;
+const INDIC_LETTER_RE = /[\u0900-\u0D7F]/u;
+
+/**
+ * A new name is kept in the letters it was heard in. "Meena" in an English
+ * sentence must not be saved in Tamil letters. Returns null when the word that
+ * was spoken can't be found.
+ */
+export function asHeard(value: string, transcript: string): string | null {
+  const indicValue = INDIC_LETTER_RE.test(value);
+  if (INDIC_LETTER_RE.test(transcript) || !indicValue) return value;
+  const words = transcript.split(/[^\p{L}\p{M}\p{N}]+/u).filter(Boolean);
+  const size = value.trim().split(/\s+/).length;
+  const key = loosePhoneticKey(value);
+  for (let i = 0; i + size <= words.length; i += 1) {
+    const spoken = words.slice(i, i + size).join(" ");
+    if (key && loosePhoneticKey(spoken) === key) return spoken;
+  }
+  return null;
+}
+
 function collectAllKnownNames(
   spec: AppSpec,
   clientNames: readonly string[],
@@ -705,6 +727,15 @@ export function validateUseAction(
           break;
         }
       }
+    }
+
+    // "How much does flat 201 owe?" wants money, even where the table adds up pieces
+    if (lookup.name && ASKS_MONEY_RE.test(transcript) && (spec.kind === "list" || spec.kind === "jobs")) {
+      const money = spec.totals.filter(
+        (t) => t.op === "sum" && spec.fields.some((f) => f.type === "money" && f.id === t.plus[0]),
+      );
+      const asked = money.find((t) => t.id === lookup.ref) ?? money.find((t) => t.where?.is === false) ?? money[0];
+      if (asked?.id) lookup.ref = asked.id;
     }
 
     return {
@@ -949,7 +980,17 @@ export function validateUseAction(
 
         if (nameFieldIds.has(field.id) && typeof coerced.value === "string") {
           const resolved = resolveNameWithSafety(coerced.value, allNames, transcript);
-          cleanValues[field.id] = resolved.name;
+          const heard = allNames.includes(resolved.name)
+            ? resolved.name
+            : asHeard(resolved.name, transcript);
+          if (heard === null) {
+            return {
+              ok: false,
+              code: "validation",
+              error: `"${resolved.name}" is not written the way it was spoken. Copy the name letter for letter from the transcript.`,
+            };
+          }
+          cleanValues[field.id] = heard;
           if (resolved.uncertain) uncertain[field.id] = resolved.uncertain;
         } else {
           cleanValues[field.id] = coerced.value;
@@ -1269,6 +1310,11 @@ export function droppedNumberBoxes(
   spec: AppSpec,
   transcript: string,
 ): string[] {
+  // "Meena's fee of 2000 is due" is a record, not a question about Meena
+  if (action.do === "ask" && spec.kind === "balance" && action.lookup.name && !/[?？]/.test(transcript)) {
+    return [...extractNumbersFromTranscript(transcript)].some((n) => n >= 10 && !isNumberInTranscript(n, action.lookup.name!))
+      ? [spec.balance!.amount] : [];
+  }
   if (action.do !== "add" || !/\p{Nd}/u.test(transcript)) return [];
   if (spec.kind === "counter" || spec.kind === "calculator") return [];
   const filled = action.entries.some((e) =>
@@ -1293,7 +1339,10 @@ export async function textToUseAction(opts: {
   today: string;
   client: SarvamClient;
 }): Promise<TextToUseActionResult | TextToUseActionFailure> {
-  const trimmed = opts.transcript.trim();
+  // Speech to text sometimes joins the currency word on: "five hundredRupees"
+  const trimmed = opts.transcript
+    .trim()
+    .replace(/(?<=[a-z])(?=Rupees?\b)|(?<=[A-Z])(?=[Rr]upees?\b)|(?<=\d)(?=\p{L}{3,})/gu, " ");
   if (!trimmed || !/[\p{L}\p{N}]/u.test(trimmed)) {
     return {
       ok: true,
@@ -1386,7 +1435,7 @@ export async function textToUseAction(opts: {
           { role: "assistant", content: chatRes.content },
           {
             role: "user",
-            content: `The user spoke a number or time that is missing from values. If it belongs in one of these boxes, fill it: ${dropped.join(", ")}. Return ONLY one valid JSON action.`,
+            content: `The user spoke a number or time that is missing. If they stated something that happened, return "add" with it, not "ask". If it belongs in one of these boxes, fill it: ${dropped.join(", ")}. Return ONLY one valid JSON action.`,
           },
         );
         kept = checked.action;

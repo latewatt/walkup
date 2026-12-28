@@ -567,6 +567,70 @@ describe("shape repairs", () => {
     expect(sums.totals).toMatchObject([{ label: "Total due", op: "balance" }]);
   });
 
+  it("adds up the pieces instead of counting the entries", () => {
+    const app = appOf({
+      kind: "list",
+      fields: [{ id: "flat", label: "Flat", type: "text" }, { id: "pieces", label: "Pieces", type: "number" }, { id: "returned", label: "Returned", type: "yesno" }],
+      totals: [
+        { id: "unreturned_pieces", label: "Unreturned pieces", op: "count", where: { field: "returned", is: false } },
+        { id: "unreturned_flats", label: "Flats waiting", op: "count", where: { field: "returned", is: false } },
+      ],
+    });
+    expect(app.totals.map((t) => t.op)).toEqual(["sum", "count"]);
+    expect(app.totals[0]).toMatchObject({ plus: ["pieces"], where: { field: "returned", is: false } });
+  });
+
+  it("puts a number nobody stated on the calculator itself", () => {
+    const app = appOf({
+      kind: "formula", totals: [],
+      settings: [
+        { id: "bill", label: "Bill", type: "money", value: null },
+        { id: "people", label: "People", type: "number", value: 5 },
+      ],
+      fields: [{ id: "each", label: "Each pays", type: "money", formula: "bill / people" }],
+    });
+    expect(app.fields.map((f) => f.id)).toEqual(["bill", "each"]);
+    expect(app.settings.map((x) => x.id)).toEqual(["people"]);
+  });
+
+  it("counts down to one exam date while hours are written down each day", () => {
+    const app = appOf({
+      kind: "jobs", jobs: { due: "exam", doneLabel: "Done" },
+      settings: [{ id: "exam", label: "Exam date", type: "date", value: null }],
+      fields: [{ id: "hours", label: "Hours studied", type: "number" }],
+      totals: [{ id: "all_hours", label: "Total hours", op: "sum", plus: ["hours"] }],
+    });
+    expect(app.kind).toBe("list");
+    expect(app.totals.map((t) => t.op)).toEqual(["until", "sum"]);
+    expect(app.settings[0]!.id).toBe("exam");
+  });
+
+  it("keeps one honestly named total in a running account", () => {
+    const app = appOf({
+      kind: "balance",
+      fields: [person, { id: "charged", label: "Charged", type: "money" }, { id: "paid", label: "Paid", type: "money" }],
+      totals: [
+        { id: "a", label: "Total collected", op: "balance", plus: ["paid"] },
+        { id: "b", label: "Total pending", op: "balance", plus: ["charged"], minus: ["paid"] },
+      ],
+      balance: { person: "who", amount: "charged", gave: "Fee due", got: "Fee paid", side: "they_owe" },
+    });
+    expect(app.totals.map((t) => t.label)).toEqual(["Total pending"]);
+    expect(app.fields.map((f) => f.label)).toEqual(["Who", "Amount"]);
+  });
+
+  it("treats a charge and a payment per person as one account, but leaves orders alone", () => {
+    const money = (id: string, label: string) => ({ id, label, type: "money" });
+    const left = { id: "left", label: "Left", type: "money", formula: "charged - paid" };
+    const totals = [{ id: "all_left", label: "Total left", op: "sum", plus: ["left"] }];
+    const student = { id: "student", label: "Student", type: "text" };
+    const fees = appOf({ kind: "list", totals, fields: [student, money("paid", "Paid"), money("charged", "Charged"), left] });
+    expect(fees).toMatchObject({ kind: "balance", balance: { person: "student", gave: "Charged", got: "Paid", side: "they_owe" } });
+    expect(fees.fields.map((f) => f.type)).toEqual(["person", "money"]);
+    const item = { id: "item", label: "Item", type: "text" };
+    expect(appOf({ kind: "list", totals, fields: [student, item, money("paid", "Paid"), money("charged", "Charged"), left] }).kind).toBe("list");
+  });
+
   it("never guesses how often turns change", () => {
     const settings = [{ id: "names", label: "Names", type: "names", value: ["A", "B"] }];
     expect(reply({ kind: "turns", settings, fields: [], totals: [] }).ok).toBe(false);

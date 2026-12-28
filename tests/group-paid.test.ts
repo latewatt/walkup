@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { groupRows } from "../src/logic/index.js";
+import { answerLookup, groupRows } from "../src/logic/index.js";
 import { parseSpec } from "../src/spec.js";
 
 const make = (extra: unknown[] = []) => {
@@ -34,5 +34,19 @@ describe("the table per flat", () => {
   it("shows everything when a total above it does too", () => {
     const billed = { id: "billed", label: "Total billed", op: "sum", plus: ["owed"], minus: [], period: "all" };
     expect(totals(make([billed]))).toEqual({ "201": 140, "305": 60 });
+  });
+});
+
+describe("asking about one flat", () => {
+  const spec = make([{ id: "pieces", label: "Entries", op: "count", plus: [], minus: [], period: "all" }]);
+  it("answers with what is unpaid and says what the number is", () => {
+    const named = { ...state, records: state.records.map((r: any) => ({ ...r, values: { ...r.values, flat: `Flat ${r.values.flat}` } })) };
+    expect(answerLookup(spec, named as never, { what: "person", name: "Flat 201" }, new Date())).toMatchObject({
+      found: true, value: 40, kind: "money", label: "Flat 201", detail: "Total owed",
+    });
+    expect(answerLookup({ ...spec, group: undefined }, named as never, { what: "person", name: "Flat 201", ref: "due" }, new Date())).toMatchObject({ value: 40 });
+  });
+  it("invents nothing for a name it does not have", () => {
+    expect(answerLookup(spec, state as never, { what: "person", name: "Flat 999" }, new Date()).found).toBe(false);
   });
 });

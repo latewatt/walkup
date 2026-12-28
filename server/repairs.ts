@@ -119,6 +119,7 @@ function keepPaidApartFromReturned(app: Obj): void {
   }
 }
 
+const CHARGE_ID_RE = /(?:^|_)(?:charged?|charges|fees?|bill|billed|due|owed|total)(?:_|$)/;
 const OWES_ME_RE =
   /\b(?:customer|client|tenant|student|pupil|child|kid|member)s?\b|ग्राहक|किराएदार|किरायेदार|भाडेकर|बच्च|छात्र|विद्यार्थी|ಗ್ರಾಹಕ|ಬಾಡಿಗೆದಾರ|ಮಕ್ಕಳ|ವಿದ್ಯಾರ್ಥಿ|வாடிக்கையாளர்|வாடகைதாரர்|மாணவ|కస్టమర్|ఖాతాదారు|అద్దెదారు|విద్యార్థి|গ্রাহক|খদ্দের|ভাড়াটে|ছাত্র|ગ્રાહક|ભાડૂત|વિદ્યાર્થી|ഉപഭോക്താ|വാടകക്കാര|വിദ്യാർത്ഥി|ਗਾਹਕ|ਕਿਰਾਏਦਾਰ|ਵਿਦਿਆਰਥੀ|ଗ୍ରାହକ|ଭଡ଼ାଟିଆ|ଛାତ୍ର/iu;
 const MONEY_BACK_ID_RE = /(?:^|_)(?:got|received|repaid|returned|paid|payment|took_back)(?:_|$)/;
@@ -153,10 +154,44 @@ function nameBalanceForWhatItDoes(app: Obj): void {
   }
   // The total of a book like this is what is still owed, never what came in
   const totals = objects(app.totals).filter((t) => t.op === "balance");
-  const misnamed = totals.filter((t) => settles(t.label));
-  if (misnamed.length > 0 && misnamed.length < totals.length) {
-    app.totals = objects(app.totals).filter((t) => !misnamed.includes(t));
-  } else if (misnamed.length > 0) misnamed[0]!.label = due[1];
+  const owed = totals.find((t) => LABEL_OWED_RE.test(String(t.label)));
+  const keep = owed ?? totals[0];
+  if (!keep) return;
+  if (totals.length > 1) app.totals = objects(app.totals).filter((t) => t === keep || !totals.includes(t));
+  if (!owed && (settles(keep.label) || /\b(?:charged|collected|billed)\b/i.test(String(keep.label)))) keep.label = due[1];
+}
+
+/** One date set once (an exam) with things written down daily is a list with a countdown, not a set of jobs. */
+function countDownToOneDate(app: Obj): void {
+  if (app.kind !== "jobs" || !isObj(app.jobs)) return;
+  const due = app.jobs.due;
+  const date = objects(app.settings).find((x) => x.id === due && x.type === "date");
+  if (!date || objects(app.fields).some((f) => f.id === due || f.type === "date") || objects(app.fields).length === 0) return;
+  if (objects(app.totals).some((t) => isObj(t.where) || t.op === "count")) return;
+  app.kind = "list";
+  delete app.jobs;
+  if (!objects(app.totals).some((t) => t.op === "until")) {
+    app.totals = [{ id: "days_to_go", label: date.label, op: "until", field: due, unit: "days", period: "all" }, ...objects(app.totals)];
+  }
+}
+
+const PLAIN_ID_WORDS = new Set(["total", "count", "number", "num", "no", "of", "qty", "quantity", "amount", "entries", "today", "all"]);
+const idWords = (id: unknown) =>
+  String(id ?? "").split("_").map((w) => w.replace(/s$/, "")).filter((w) => w.length > 2 && !PLAIN_ID_WORDS.has(w));
+
+/** "Unreturned pieces" adds up the pieces typed in. Counting entries would show 2 for 30 shirts. */
+function countThingsNotEntries(app: Obj): void {
+  if (app.kind !== "list" && app.kind !== "jobs") return;
+  const numbers = objects(app.fields).filter((f) => f.type === "number" && !f.formula);
+  for (const t of objects(app.totals)) {
+    if (t.op !== "count") continue;
+    const words = new Set(idWords(t.id));
+    const named = numbers.filter((f) => idWords(f.id).some((w) => words.has(w)));
+    if (named.length !== 1) continue;
+    t.op = "sum";
+    t.plus = [named[0]!.id];
+    t.minus = [];
+  }
 }
 
 /**
@@ -172,11 +207,34 @@ function feesAreARunningAccount(app: Obj): void {
     const kept = totals.filter((t) => t.op !== "sum");
     // A plain sum alone may be a shared bill, so that one goes back to the model
     const lessPaid = totals.some((t) => t.op === "sum" && Array.isArray(t.minus) && t.minus.length > 0);
-    if (kept.length < totals.length && lessPaid) app.totals = kept.length > 0 ? kept : [total];
+    const amount = isObj(app.balance) ? app.balance.amount : null;
+    const hasPaidBox = fields.some((f) => f.type === "money" && !f.formula && f.id !== amount && MONEY_BACK_ID_RE.test(String(f.id)));
+    if (kept.length < totals.length && (lessPaid || hasPaidBox)) app.totals = kept.length > 0 ? kept : [total];
     return;
   }
   if (app.kind !== "list") return;
-  const person = fields.find((f) => f.type === "person");
+  const person =
+    fields.find((f) => f.type === "person") ??
+    fields.find((f) => f.type === "text" && OWES_ME_RE.test(String(f.id).replace(/_/g, " ")));
+  const become = (paid: Obj, charge: string) => {
+    person!.type = "person";
+    app.kind = "balance";
+    app.balance = { person: person!.id, amount: paid.id, gave: charge, got: paid.label, side: "they_owe" };
+    app.fields = fields.filter((f) => !f.formula && f.type !== "yesno" && (f.type !== "money" || f === paid));
+    app.totals = [total];
+    for (const k of ["group", "goal"]) delete app[k];
+  };
+  // Nothing here but a person, a charge and a payment
+  const typedMoney = fields.filter((f) => f.type === "money" && !f.formula);
+  const received = typedMoney.filter((f) => MONEY_BACK_ID_RE.test(String(f.id)) && !CHARGE_ID_RE.test(String(f.id)));
+  const charged = typedMoney.filter((f) => CHARGE_ID_RE.test(String(f.id)));
+  if (
+    person && typedMoney.length === 2 && received.length === 1 && charged.length === 1 &&
+    fields.every((f) => f === person || typedMoney.includes(f) || f.formula || f.type === "yesno")
+  ) {
+    become(received[0]!, String(charged[0]!.label));
+    return;
+  }
   const unset = new Map(
     objects(app.settings)
       .filter((x) => x.value == null && x.type === "money" && /(?:^|_)(?:fees?|rent|total|instal?lment|emi)(?:_|$)/.test(String(x.id)))
@@ -186,12 +244,8 @@ function feesAreARunningAccount(app: Obj): void {
     const [, whole, typed] = /^\s*(\w+)\s*-\s*(\w+)\s*$/.exec(String(left.formula ?? "")) ?? [];
     const paid = fields.find((f) => f.id === typed && f.type === "money" && !f.formula);
     if (!person || !paid || !unset.has(whole) || !MONEY_BACK_ID_RE.test(String(paid.id))) continue;
-    app.kind = "balance";
-    app.balance = { person: person.id, amount: paid.id, gave: DUE[String(app.lang)]?.[0] ?? "Due", got: paid.label, side: "they_owe" };
-    app.fields = fields.filter((f) => !f.formula && f.type !== "yesno");
+    become(paid, DUE[String(app.lang)]?.[0] ?? "Due");
     app.settings = objects(app.settings).filter((x) => x.id !== whole);
-    app.totals = [total];
-    for (const k of ["group", "goal"]) delete app[k];
     return;
   }
 }
@@ -222,7 +276,7 @@ function oneAmountPerBalanceEntry(app: Obj): void {
   }
   // One box serves both buttons, so it can't be named after the payment alone
   if (MONEY_BACK_ID_RE.test(String(main.id))) main.label = AMOUNT[String(app.lang)] ?? "Amount";
-  const inUse = JSON.stringify([app.totals, app.group, app.goal, fields.map((f) => f.formula)]);
+  const inUse = JSON.stringify([objects(app.totals).filter((t) => t.op !== "balance"), app.group, app.goal, fields.map((f) => f.formula)]);
   const idle = fields.filter(
     (f) =>
       f.id !== amount &&
@@ -247,15 +301,22 @@ function boxAskedForTwice(app: Obj): void {
   const uses = (id: unknown) =>
     formulas.some((f) => new RegExp(`\\b${String(id)}\\b`).test(String(f.formula)));
   const idle = fields.filter((f) => !f.formula && ["number", "money"].includes(String(f.type)) && !uses(f.id));
-  const unset = objects(app.settings).filter((s) => s.value == null && s.type !== "names" && uses(s.id));
+  const unset = objects(app.settings).filter(
+    (s) => s.value == null && (s.type === "number" || s.type === "money") && uses(s.id) && !fields.some((f) => f.id === s.id),
+  );
   // Every number was stated and used: a box that feeds nothing only confuses
   const stated = objects(app.settings).filter((x) => typeof x.value === "number" && uses(x.id));
   if (idle.length > 0 && unset.length === 0 && stated.length >= 2 && fields.length === idle.length + formulas.length) {
     app.fields = formulas;
     return;
   }
-  if (idle.length !== 1 || unset.length !== 1) return;
-  if ((idle[0]!.type === "money") !== (unset[0]!.type === "money")) return;
+  if (idle.length !== 1 || unset.length !== 1 || (idle[0]!.type === "money") !== (unset[0]!.type === "money")) {
+    // A calculator is typed into. A number nobody stated belongs on the screen, not in settings.
+    if (idle.length > 0 || fields.length + unset.length > 8) return;
+    app.fields = [...unset.map((x) => ({ id: x.id, label: x.label, type: x.type, required: false })), ...fields];
+    app.settings = objects(app.settings).filter((x) => !unset.includes(x));
+    return;
+  }
   for (const f of formulas) {
     f.formula = String(f.formula).replace(new RegExp(`\\b${String(unset[0]!.id)}\\b`, "g"), String(idle[0]!.id));
   }
@@ -717,6 +778,8 @@ export function repairShape(app: Obj, isPerPersonLabel: (label: string) => boole
   }
 
   feesAreARunningAccount(app);
+  countThingsNotEntries(app);
+  countDownToOneDate(app);
 
   // Two money boxes, one per direction, become one amount with two buttons.
   const b = app.balance;
