@@ -161,6 +161,8 @@ function nameBalanceForWhatItDoes(app: Obj): void {
   if (!owed && (settles(keep.label) || /\b(?:charged|collected|billed)\b/i.test(String(keep.label)))) keep.label = due[1];
 }
 
+const THIS_MONTH_RE = /this month|इस (?:महीने|माह)|(?:ह्या|या) महिन्यात|இந்த மாத|ఈ నెల|ಈ ತಿಂಗಳ|এই মাস|આ મહિન|ਇਸ ਮਹੀਨ|ഈ മാസ|ଏହି ମାସ|is mahine|es mahine/iu;
+
 /** "Days left" and "days since the exam date" both mean the days still to go. */
 function daysLeftCountDown(app: Obj): void {
   const dates = [...objects(app.settings), ...objects(app.fields)].filter((x) => x.type === "date");
@@ -509,6 +511,24 @@ export function repairShape(app: Obj, isPerPersonLabel: (label: string) => boole
   boxAskedForTwice(app);
   splitOnlyOnce(app);
 
+  // "Days missed this month" is how many, not how long ago the last one was
+  if (app.kind === "list") {
+    for (const t of objects(app.totals)) {
+      if (t.op !== "since" || t.unit === "hours" || t.field !== undefined) continue;
+      const inMonth = THIS_MONTH_RE.test(String(t.label));
+      if (!inMonth && !["month", "week"].includes(String(t.period))) continue;
+      t.op = "count";
+      if (inMonth) t.period = "month";
+      t.plus = [];
+      t.minus = [];
+      delete t.unit;
+    }
+  }
+
+  for (const t of objects(app.totals)) {
+    if (["count", "sum"].includes(String(t.op)) && t.period !== "month" && THIS_MONTH_RE.test(String(t.label))) t.period = "month";
+  }
+
   // Days since the last visit is not a run of days in a row
   if (app.kind === "list" || app.kind === "counter") {
     for (const t of objects(app.totals)) {
@@ -525,7 +545,10 @@ export function repairShape(app: Obj, isPerPersonLabel: (label: string) => boole
   // A yearly date is never ticked off. If something here is, it was a plain due date.
   if (isObj(app.jobs) && app.jobs.repeat === "yearly") {
     const ticks = objects(app.totals).some((t) => isObj(t.where) && ["done", "due_now"].includes(String(t.where.field)));
-    if (ticks) delete app.jobs.repeat;
+    // A subscription can be monthly. Only a yearly one comes back by itself every year.
+    const names = JSON.stringify([app.name, objects(app.fields).map((f) => [f.id, f.label])]);
+    const guessed = /subscri|recharge/i.test(names) && !/year|annual|insur|licen/i.test(names);
+    if (ticks || guessed) delete app.jobs.repeat;
   }
 
   // "Woke minus slept" belongs to each night, so it is a box that works itself out

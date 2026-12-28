@@ -2065,7 +2065,7 @@ export function findFreeCheckErrors(
       );
     }
 
-    if (LABEL_DAYS_RE.test(label) && !saysToday(label) && (op === "count" || op === "balance")) {
+    if (LABEL_DAYS_RE.test(label) && !saysToday(label) && ((op === "count" && total.period === "all") || op === "balance")) {
       errors.push(
         `app.totals[${idx}].label ("${label}"): op "${op}" counts entries, not days; use op "since" (unit "days") or op "until" (unit "days").`,
       );

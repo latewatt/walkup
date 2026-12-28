@@ -1335,6 +1335,9 @@ export async function tell(opts: {
 export const standsAlone = (plan: TellPlan, text: string): boolean =>
   plan.records && ((plan.parts?.length ?? 0) > 1 || (plan.people?.facts.length ?? 0) > 0 || text.trim().split(/\s+/).length > 40);
 
+/** "Earnings minus gas", "profit": two lists would leave the sum to the person */
+const ONE_SUM_RE = /\bminus\b|\bprofit\b|\bnet\b|घटा|मुनाफ|बचत|लाभ|নফা|লাভ|মুনাফা|நிகர|லாப|లాభ|ಲಾಭ|ലാഭ|નફો|નફા|ਮੁਨਾਫ|ଲାଭ/iu;
+
 /**
  * The first request. A wish for one thing keeps the design it always had. Two
  * kinds of things, or records said along with the wish, become a filled-in app.
@@ -1349,7 +1352,7 @@ export async function tellFirst(
   if (!simple && !plan.records) return null;
   // Profit out of income and expenses, days to an exam, a target: apart, those sums are lost
   const oneSum = simple && (simple.goal || simple.totals.some((t) => t.op === "formula" || t.op === "until") || simple.fields.some((f) => f.formula !== undefined));
-  if (oneSum && !plan.records && !plan.people) return null;
+  if ((oneSum || (simple && ONE_SUM_RE.test(opts.text))) && !plan.records && !plan.people) return null;
   const words = opts.text.trim().split(/\s+/).length;
   const base = { ...opts, names: [], hasRecords: [] };
   // One thing, briefly put: the design from their own words is the best one we have
