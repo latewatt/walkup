@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { JSX } from "preact";
 import type { AppSpec } from "../spec";
+import type { TellReply } from "../tell-types";
 import type {
   PendingEntryPayload,
   UseAction,
@@ -115,6 +116,24 @@ export interface AppViewProps {
   appId: string;
   onAppChanged?: (next: AppChangedPayload) => void;
   demoBridgeRef?: { current: AppViewDemoBridge | null };
+  /** True when rendered as a tab inside PartsAppView so header/shell are not shown twice. */
+  embedded?: boolean;
+  /** Shared app-wide mic slot passed by PartsAppView when embedded. */
+  micSlotOverride?: JSX.Element;
+  /** Extra known people names from across the app (for suggestions and empty-state examples). */
+  knownNames?: readonly string[];
+  /** Called when a person's name is tapped in a row. */
+  onPersonClick?: (name: string) => void;
+  /** Called for long speech (or change/unclear fallback) to route to /api/tell. */
+  onLongSpeech?: (text: string, missedPiece?: string | boolean) => void;
+  /** Ref populated with a handler for TellReply.command so PartsAppView can execute it without a check list. */
+  commandHandleRef?: {
+    current: ((cmd: NonNullable<TellReply["command"]>, heard?: string) => Promise<void>) | null;
+  };
+  /** Increment to force reloading records/meta from storage after external updates (e.g. CheckList keep/undo). */
+  dataVersion?: number;
+  /** Called after local records are added, edited, or deleted. */
+  onRecordsChange?: () => void;
 }
 
 interface ToastState {
@@ -182,7 +201,20 @@ function collectAppNames(
   return out;
 }
 
-export function AppView({ spec: propSpec, appId: propAppId, onAppChanged, demoBridgeRef }: AppViewProps) {
+export function AppView({
+  spec: propSpec,
+  appId: propAppId,
+  onAppChanged,
+  demoBridgeRef,
+  embedded = false,
+  micSlotOverride,
+  knownNames,
+  onPersonClick,
+  onLongSpeech,
+  commandHandleRef,
+  dataVersion = 0,
+  onRecordsChange,
+}: AppViewProps) {
   const [records, setRecords] = useState<AppRecord[]>([]);
   const [meta, setMeta] = useState<AppMeta>({});
   const [recentId, setRecentId] = useState<string | null>(null);
@@ -269,7 +301,7 @@ export function AppView({ spec: propSpec, appId: propAppId, onAppChanged, demoBr
     return subscribeAppSync(appId, () => {
       void refreshFromStore();
     });
-  }, [appId, refreshFromStore]);
+  }, [appId, refreshFromStore, dataVersion]);
 
   useEffect(() => {
     return () => {
@@ -296,9 +328,10 @@ export function AppView({ spec: propSpec, appId: propAppId, onAppChanged, demoBr
         return next;
       });
       if (animate) setRecentId(record.id);
+      onRecordsChange?.();
       return true;
     },
-    [appId, showToast, strings.saveFailed],
+    [appId, showToast, strings.saveFailed, onRecordsChange],
   );
 
   const removeLocal = useCallback(
@@ -314,9 +347,10 @@ export function AppView({ spec: propSpec, appId: propAppId, onAppChanged, demoBr
         recordsRef.current = next;
         return next;
       });
+      onRecordsChange?.();
       return true;
     },
-    [appId, showToast, strings.saveFailed],
+    [appId, showToast, strings.saveFailed, onRecordsChange],
   );
 
   const handleSaveSetting = useCallback(
@@ -837,6 +871,12 @@ export function AppView({ spec: propSpec, appId: propAppId, onAppChanged, demoBr
       answerTicket?: string,
     ) => {
       if (action.do === "unclear") {
+        if (!embedded && onLongSpeech && heard && heard.trim()) {
+          setPendingVoice(null);
+          clearVoiceAnswer();
+          onLongSpeech(heard.trim());
+          return;
+        }
         showToast(
           action.reason === "amount_unclear"
             ? strings.sayAmountAgain
@@ -848,6 +888,10 @@ export function AppView({ spec: propSpec, appId: propAppId, onAppChanged, demoBr
       if (action.do === "change") {
         setPendingVoice(null);
         clearVoiceAnswer();
+        if (!embedded && onLongSpeech && heard && heard.trim()) {
+          onLongSpeech(heard.trim());
+          return;
+        }
         if (heard && heard.trim()) {
           await appChange.runChange(heard);
         } else {
@@ -1218,8 +1262,20 @@ export function AppView({ spec: propSpec, appId: propAppId, onAppChanged, demoBr
       showToast,
       strings,
       appChange,
+      embedded,
+      onLongSpeech,
     ],
   );
+
+  useEffect(() => {
+    if (!commandHandleRef) return;
+    commandHandleRef.current = async (cmd, heard) => {
+      await handleVoiceAction(cmd.action, cmd.say, heard, cmd.answerTicket);
+    };
+    return () => {
+      commandHandleRef.current = null;
+    };
+  }, [commandHandleRef, handleVoiceAction]);
 
   const submitVoiceClip = useCallback(
     async (clip: RecordedClip) => {
@@ -1470,6 +1526,9 @@ export function AppView({ spec: propSpec, appId: propAppId, onAppChanged, demoBr
     />
   );
 
+  const activeCompactMic = micSlotOverride ?? compactMicSlot;
+  const activeWideMic = micSlotOverride ?? wideMicSlot;
+
   const shellStyle: JSX.CSSProperties = {
     "--app-primary": theme.primary,
     "--app-primary-dark": theme.primaryDark,
@@ -1479,8 +1538,13 @@ export function AppView({ spec: propSpec, appId: propAppId, onAppChanged, demoBr
   } as JSX.CSSProperties;
 
   return (
-    <ChangeAppContext.Provider value={appChange.openSheet}>
-    <div class="wu-shell" lang={htmlLang} dir={dir} style={shellStyle}>
+    <ChangeAppContext.Provider value={embedded ? null : appChange.openSheet}>
+    <div
+      class={embedded ? "wu-embedded-part" : "wu-shell"}
+      lang={htmlLang}
+      dir={dir}
+      style={embedded ? undefined : shellStyle}
+    >
       {hasSamples && (
         <div class="wu-samples-bar" data-testid="samples-bar">
           <span class="wu-samples-tag">{strings.samplesMark}</span>
@@ -1507,7 +1571,10 @@ export function AppView({ spec: propSpec, appId: propAppId, onAppChanged, demoBr
           onDelete={handleDelete}
           onSaveSetting={handleSaveSetting}
           onEditSetting={setEditingSetting}
-          micSlot={compactMicSlot}
+          micSlot={activeCompactMic}
+          embedded={embedded}
+          knownNames={knownNames}
+          onPersonClick={onPersonClick}
         />
       )}
 
@@ -1522,7 +1589,10 @@ export function AppView({ spec: propSpec, appId: propAppId, onAppChanged, demoBr
           onDelete={handleDelete}
           onSaveSetting={handleSaveSetting}
           onEditSetting={setEditingSetting}
-          micSlot={compactMicSlot}
+          micSlot={activeCompactMic}
+          embedded={embedded}
+          knownNames={knownNames}
+          onPersonClick={onPersonClick}
         />
       )}
 
@@ -1537,7 +1607,8 @@ export function AppView({ spec: propSpec, appId: propAppId, onAppChanged, demoBr
           onDeleteRecord={handleDelete}
           onSaveSetting={handleSaveSetting}
           onEditSetting={setEditingSetting}
-          micSlot={compactMicSlot}
+          micSlot={activeCompactMic}
+          embedded={embedded}
         />
       )}
 
@@ -1553,7 +1624,10 @@ export function AppView({ spec: propSpec, appId: propAppId, onAppChanged, demoBr
           onToggleDone={handleToggleJobDone}
           onSaveSetting={handleSaveSetting}
           onEditSetting={setEditingSetting}
-          micSlot={compactMicSlot}
+          micSlot={activeCompactMic}
+          embedded={embedded}
+          knownNames={knownNames}
+          onPersonClick={onPersonClick}
         />
       )}
 
@@ -1566,7 +1640,8 @@ export function AppView({ spec: propSpec, appId: propAppId, onAppChanged, demoBr
           onUndoRecord={handleUndoCounter}
           onSaveSetting={handleSaveSetting}
           onEditSetting={setEditingSetting}
-          micSlot={wideMicSlot}
+          micSlot={activeWideMic}
+          embedded={embedded}
         />
       )}
 
@@ -1575,7 +1650,8 @@ export function AppView({ spec: propSpec, appId: propAppId, onAppChanged, demoBr
           spec={spec}
           savedState={meta.timer}
           onPersistState={handlePersistTimer}
-          micSlot={compactMicSlot}
+          micSlot={activeCompactMic}
+          embedded={embedded}
         />
       )}
 
@@ -1588,7 +1664,8 @@ export function AppView({ spec: propSpec, appId: propAppId, onAppChanged, demoBr
           onDelete={handleDelete}
           onSaveSetting={handleSaveSetting}
           onEditSetting={setEditingSetting}
-          micSlot={compactMicSlot}
+          micSlot={activeCompactMic}
+          embedded={embedded}
         />
       )}
 
@@ -1602,8 +1679,9 @@ export function AppView({ spec: propSpec, appId: propAppId, onAppChanged, demoBr
           onAdvanceTurn={handleAdvanceTurn}
           onSaveSetting={handleSaveSetting}
           onEditSetting={setEditingSetting}
-          micSlot={compactMicSlot}
-          wideMicSlot={wideMicSlot}
+          micSlot={activeCompactMic}
+          wideMicSlot={activeWideMic}
+          embedded={embedded}
         />
       )}
 
@@ -1619,7 +1697,9 @@ export function AppView({ spec: propSpec, appId: propAppId, onAppChanged, demoBr
           onMarkCycleDone={handleMarkCycleDone}
           onSaveSetting={handleSaveSetting}
           onEditSetting={setEditingSetting}
-          micSlot={compactMicSlot}
+          micSlot={activeCompactMic}
+          embedded={embedded}
+          knownNames={knownNames}
         />
       )}
 
@@ -1640,7 +1720,7 @@ export function AppView({ spec: propSpec, appId: propAppId, onAppChanged, demoBr
           effSettings={effSettings}
           ratePrices={meta.ratePrices ?? {}}
           speaking={speaking}
-          micSlot={compactMicSlot}
+          micSlot={activeCompactMic}
           onResolveUncertain={(fieldId, chosenName) => {
             setPendingVoice((cur) => {
               if (!cur || cur.entries.length === 0) return cur;
@@ -1688,7 +1768,7 @@ export function AppView({ spec: propSpec, appId: propAppId, onAppChanged, demoBr
         <VoiceAnswerOverlay
           spec={spec}
           answer={voiceAnswer}
-          micSlot={compactMicSlot}
+          micSlot={activeCompactMic}
           onReplayLocal={
             voiceAnswer.demoAudioUrl
               ? () => {
@@ -1742,7 +1822,7 @@ export function AppView({ spec: propSpec, appId: propAppId, onAppChanged, demoBr
         />
       )}
 
-      <AppChangeUI controller={appChange} />
+      {!embedded && <AppChangeUI controller={appChange} />}
     </div>
     </ChangeAppContext.Provider>
   );

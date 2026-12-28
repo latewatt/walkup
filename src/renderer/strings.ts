@@ -161,7 +161,28 @@ export type StringKey =
   | "samplesMark"
   | "clearSamples"
   | "samplesCleared"
-  | "generatedVoice";
+  | "generatedVoice"
+  | "checkListTitle"
+  | "checkThis"
+  | "couldNotUse"
+  | "keepChanges"
+  | "readingHeard"
+  | "open"
+  | "pending"
+  | "paid"
+  | "unpaid"
+  | "personName"
+  | "facts"
+  | "addPerson"
+  | "emptyPeople"
+  | "speakToStart"
+  | "orTapBelow"
+  | "removeRow"
+  | "tapToFix"
+  | "missedPartNote"
+  | "renamedPeople"
+  | "newDesignNote"
+  | "keptAll";
 
 export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
   en: {
@@ -307,6 +328,27 @@ export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
     clearSamples: "Clear samples",
     samplesCleared: "Samples cleared",
     generatedVoice: "Generated voice",
+    checkListTitle: "Check before keeping",
+    checkThis: "Check this",
+    couldNotUse: "I couldn't use this",
+    keepChanges: "Keep changes",
+    readingHeard: "Reading what you said...",
+    open: "open",
+    pending: "pending",
+    paid: "Paid",
+    unpaid: "Unpaid",
+    personName: "Name",
+    facts: "Details",
+    addPerson: "Add person",
+    emptyPeople: "No one added yet. Speak or tap below to add someone.",
+    speakToStart: "Tap the mic and say something like",
+    orTapBelow: "Or tap below to add it yourself.",
+    removeRow: "Remove",
+    tapToFix: "Tap to fix",
+    missedPartNote: "Part of the recording could not be heard.",
+    renamedPeople: "Name changes",
+    newDesignNote: "Updated app design",
+    keptAll: "Kept",
   },
   hi: {
     save: "सेव करें",
@@ -451,6 +493,27 @@ export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
     clearSamples: "उदाहरण हटाएँ",
     samplesCleared: "उदाहरण हटा दिए गए",
     generatedVoice: "बनाई गई आवाज़",
+    checkListTitle: "रखने से पहले जाँचें",
+    checkThis: "इसे जाँचें",
+    couldNotUse: "यह समझ नहीं पाया",
+    keepChanges: "बदलाव रखें",
+    readingHeard: "आपकी बात पढ़ रहे हैं...",
+    open: "खुली",
+    pending: "बाकी",
+    paid: "जमा",
+    unpaid: "बाकी",
+    personName: "नाम",
+    facts: "जानकारी",
+    addPerson: "व्यक्ति जोड़ें",
+    emptyPeople: "अभी कोई नाम नहीं है। बोलें या नीचे दबाकर जोड़ें।",
+    speakToStart: "माइक दबाएँ और ऐसे बोलें",
+    orTapBelow: "या नीचे बटन दबाकर लिखें।",
+    removeRow: "हटाएँ",
+    tapToFix: "बदलने के लिए दबाएँ",
+    missedPartNote: "रिकॉर्डिंग का कुछ हिस्सा सुनाई नहीं दिया।",
+    renamedPeople: "नाम बदलाव",
+    newDesignNote: "ऐप का नया रूप",
+    keptAll: "रख लिया",
   },
   kn: {
     save: "ಉಳಿಸಿ",
@@ -595,6 +658,27 @@ export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
     clearSamples: "ಮಾದರಿ ಅಳಿಸಿ",
     samplesCleared: "ಮಾದರಿಗಳನ್ನು ಅಳಿಸಲಾಗಿದೆ",
     generatedVoice: "ತಯಾರಿಸಿದ ಧ್ವನಿ",
+    checkListTitle: "ಉಳಿಸುವ ಮೊದಲು ಪರಿಶೀಲಿಸಿ",
+    checkThis: "ಇದನ್ನು ಪರಿಶೀಲಿಸಿ",
+    couldNotUse: "ಇದನ್ನು ಬಳಸಲಾಗಲಿಲ್ಲ",
+    keepChanges: "ಬದಲಾವಣೆಗಳನ್ನು ಉಳಿಸಿ",
+    readingHeard: "ನೀವು ಹೇಳಿದ್ದನ್ನು ಓದುತ್ತಿದ್ದೇವೆ...",
+    open: "ಬಾಕಿ",
+    pending: "ಬಾಕಿ",
+    paid: "ಪಾವತಿ ಆಗಿದೆ",
+    unpaid: "ಬಾಕಿ ಇದೆ",
+    personName: "ಹೆಸರು",
+    facts: "ವಿವರಗಳು",
+    addPerson: "ವ್ಯಕ್ತಿ ಸೇರಿಸಿ",
+    emptyPeople: "ಇನ್ನೂ ಯಾರನ್ನೂ ಸೇರಿಸಿಲ್ಲ. ಮಾತಾಡಿ ಅಥವಾ ಕೆಳಗೆ ಒತ್ತಿ.",
+    speakToStart: "ಮೈಕ್ ಒತ್ತಿ ಹೀಗೆ ಹೇಳಿ",
+    orTapBelow: "ಅಥವಾ ಕೆಳಗಿನ ಬಟನ್ ಒತ್ತಿ ಬರೆಯಿರಿ.",
+    removeRow: "ತೆಗೆಯಿರಿ",
+    tapToFix: "ತಿದ್ದಲು ಒತ್ತಿ",
+    missedPartNote: "ಧ್ವನಿಯ ಒಂದು ಭಾಗ ಕೇಳಿಸಲಿಲ್ಲ.",
+    renamedPeople: "ಹೆಸರು ಬದಲಾವಣೆ",
+    newDesignNote: "ಹೊಸ ಆ್ಯಪ್ ವಿನ್ಯಾಸ",
+    keptAll: "ಉಳಿಸಲಾಗಿದೆ",
   },
   ta: {
     save: "சேமி",
@@ -739,6 +823,27 @@ export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
     clearSamples: "மாதிரியை அழி",
     samplesCleared: "மாதிரிகள் அழிக்கப்பட்டன",
     generatedVoice: "உருவாக்கப்பட்ட குரல்",
+    checkListTitle: "சேமிக்கும் முன் சரிபார்க்கவும்",
+    checkThis: "இதை சரிபார்க்கவும்",
+    couldNotUse: "இதைப் பயன்படுத்த முடியவில்லை",
+    keepChanges: "மாற்றங்களை சேமி",
+    readingHeard: "நீங்கள் சொன்னதைப் படிக்கிறது...",
+    open: "நிலுவை",
+    pending: "பாக்கி",
+    paid: "செலுத்தப்பட்டது",
+    unpaid: "பாக்கி",
+    personName: "பெயர்",
+    facts: "விவரங்கள்",
+    addPerson: "நபர் சேர்",
+    emptyPeople: "இன்னும் யாரும் சேர்க்கப்படவில்லை. பேசவும் அல்லது கீழே தட்டவும்.",
+    speakToStart: "மைக் தட்டி இப்படிச் சொல்லுங்கள்",
+    orTapBelow: "அல்லது கீழே உள்ள பட்டனை தட்டி எழுதுங்கள்.",
+    removeRow: "நீக்கு",
+    tapToFix: "மாற்ற தட்டவும்",
+    missedPartNote: "பதிவின் ஒரு பகுதி கேட்கவில்லை.",
+    renamedPeople: "பெயர் மாற்றங்கள்",
+    newDesignNote: "புதிய ஆப் அமைப்பு",
+    keptAll: "சேமிக்கப்பட்டது",
   },
   te: {
     save: "సేవ్ చేయి",
@@ -883,6 +988,27 @@ export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
     clearSamples: "నమూనాలు తీసేయి",
     samplesCleared: "నమూనాలు తొలగించబడ్డాయి",
     generatedVoice: "తయారు చేసిన గొంతు",
+    checkListTitle: "ఉంచే ముందు సరిచూడండి",
+    checkThis: "ఇది సరిచూడండి",
+    couldNotUse: "ఇది వాడలేకపోయాను",
+    keepChanges: "మార్పులు ఉంచు",
+    readingHeard: "మీరు చెప్పినది చదువుతున్నాము...",
+    open: "బాకీ",
+    pending: "బాకీ",
+    paid: "చెల్లించారు",
+    unpaid: "బాకీ ఉంది",
+    personName: "పేరు",
+    facts: "వివరాలు",
+    addPerson: "వ్యక్తిని చేర్చు",
+    emptyPeople: "ఇంకా ఎవరినీ చేర్చలేదు. మాట్లాడండి లేదా కింద నొక్కండి.",
+    speakToStart: "మైక్ నొక్కి ఇలా చెప్పండి",
+    orTapBelow: "లేదా కింది బటన్ నొక్కి రాయండి.",
+    removeRow: "తీసేయి",
+    tapToFix: "మార్చడానికి నొక్కండి",
+    missedPartNote: "రికార్డింగ్‌లో కొంత భాగం వినిపించలేదు.",
+    renamedPeople: "పేరు మార్పులు",
+    newDesignNote: "కొత్త యాప్ రూపం",
+    keptAll: "ఉంచాము",
   },
   bn: {
     save: "সেভ করুন",
@@ -1027,6 +1153,27 @@ export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
     clearSamples: "নমুনা মুছুন",
     samplesCleared: "নমুনা মুছে ফেলা হয়েছে",
     generatedVoice: "তৈরি করা কণ্ঠ",
+    checkListTitle: "রাখার আগে যাচাই করুন",
+    checkThis: "এটা যাচাই করুন",
+    couldNotUse: "এটা ব্যবহার করতে পারিনি",
+    keepChanges: "বদল রাখুন",
+    readingHeard: "আপনার কথা পড়ছি...",
+    open: "বাকি",
+    pending: "বাকি",
+    paid: "পরিশোধ",
+    unpaid: "বাকি",
+    personName: "নাম",
+    facts: "বিবরণ",
+    addPerson: "ব্যক্তি যোগ করুন",
+    emptyPeople: "এখনও কাউকে যোগ করা হয়নি। বলুন বা নিচে চাপুন।",
+    speakToStart: "মাইক চেপে এভাবে বলুন",
+    orTapBelow: "বা নিচের বোতামে চেপে লিখুন।",
+    removeRow: "সরান",
+    tapToFix: "বদলাতে চাপুন",
+    missedPartNote: "রেকর্ডিংয়ের কিছু অংশ শোনা যায়নি।",
+    renamedPeople: "নাম বদল",
+    newDesignNote: "নতুন অ্যাপ সাজানো",
+    keptAll: "রাখা হয়েছে",
   },
   mr: {
     save: "जतन करा",
@@ -1171,6 +1318,27 @@ export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
     clearSamples: "नमुने काढा",
     samplesCleared: "नमुने काढले",
     generatedVoice: "तयार केलेला आवाज",
+    checkListTitle: "ठेवण्याआधी तपासा",
+    checkThis: "हे तपासा",
+    couldNotUse: "हे वापरता आले नाही",
+    keepChanges: "बदल ठेवा",
+    readingHeard: "तुम्ही सांगितलेले वाचत आहे...",
+    open: "बाकी",
+    pending: "बाकी",
+    paid: "भरले",
+    unpaid: "बाकी",
+    personName: "नाव",
+    facts: "माहिती",
+    addPerson: "व्यक्ती जोडा",
+    emptyPeople: "अजून कोणी जोडलेले नाही. बोला किंवा खाली दाबा.",
+    speakToStart: "माईक दाबा आणि असे बोला",
+    orTapBelow: "किंवा खालील बटण दाबून लिहा.",
+    removeRow: "काढा",
+    tapToFix: "बदलण्यासाठी दाबा",
+    missedPartNote: "रेकॉर्डिंगचा काही भाग ऐकू आला नाही.",
+    renamedPeople: "नावातील बदल",
+    newDesignNote: "नवीन ॲप रचना",
+    keptAll: "ठेवले",
   },
   gu: {
     save: "સેવ કરો",
@@ -1315,6 +1483,27 @@ export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
     clearSamples: "નમૂના હટાવો",
     samplesCleared: "નમૂના હટાવાયા",
     generatedVoice: "બનાવેલો અવાજ",
+    checkListTitle: "રાખતા પહેલાં તપાસો",
+    checkThis: "આ તપાસો",
+    couldNotUse: "આ વાપરી શકાયું નહીં",
+    keepChanges: "ફેરફાર રાખો",
+    readingHeard: "તમે કહેલું વાંચી રહ્યા છીએ...",
+    open: "બાકી",
+    pending: "બાકી",
+    paid: "ચૂકવેલ",
+    unpaid: "બાકી",
+    personName: "નામ",
+    facts: "વિગતો",
+    addPerson: "વ્યક્તિ ઉમેરો",
+    emptyPeople: "હજી કોઈ ઉમેર્યું નથી. બોલો અથવા નીચે દબાવો.",
+    speakToStart: "માઈક દબાવો અને આ રીતે બોલો",
+    orTapBelow: "અથવા નીચેના બટન પર દબાવી લખો.",
+    removeRow: "હટાવો",
+    tapToFix: "સુધારવા દબાવો",
+    missedPartNote: "રેકોર્ડિંગનો થોડો ભાગ સંભળાયો નહીં.",
+    renamedPeople: "નામ ફેરફાર",
+    newDesignNote: "નવી એપ રચના",
+    keptAll: "રાખી લીધું",
   },
   ml: {
     save: "സേവ് ചെയ്യുക",
@@ -1459,6 +1648,27 @@ export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
     clearSamples: "മാതൃകകൾ മായ്ക്കുക",
     samplesCleared: "മാതൃകകൾ മായ്ച്ചു",
     generatedVoice: "നിർമ്മിച്ച ശബ്ദം",
+    checkListTitle: "സേവ് ചെയ്യും മുൻപ് പരിശോധിക്കുക",
+    checkThis: "ഇത് പരിശോധിക്കുക",
+    couldNotUse: "ഇത് ഉപയോഗിക്കാൻ കഴിഞ്ഞില്ല",
+    keepChanges: "മാറ്റങ്ങൾ സൂക്ഷിക്കുക",
+    readingHeard: "നിങ്ങൾ പറഞ്ഞത് വായിക്കുന്നു...",
+    open: "ബാക്കി",
+    pending: "ബാക്കി",
+    paid: "നൽകി",
+    unpaid: "ബാക്കി",
+    personName: "പേര്",
+    facts: "വിവരങ്ങൾ",
+    addPerson: "ആളെ ചേർക്കുക",
+    emptyPeople: "ഇതുവരെ ആരെയും ചേർത്തിട്ടില്ല. സംസാരിക്കുക അല്ലെങ്കിൽ താഴെ അമർത്തുക.",
+    speakToStart: "മൈക്ക് അമർത്തി ഇങ്ങനെ പറയുക",
+    orTapBelow: "അല്ലെങ്കിൽ താഴെ അമർത്തി എഴുതുക.",
+    removeRow: "നീക്കുക",
+    tapToFix: "തിരുത്താൻ തൊടുക",
+    missedPartNote: "റെക്കോർഡിംഗിന്റെ ഒരു ഭാഗം കേട്ടില്ല.",
+    renamedPeople: "പേര് മാറ്റങ്ങൾ",
+    newDesignNote: "പുതിയ ആപ്പ് രൂപം",
+    keptAll: "സൂക്ഷിച്ചു",
   },
   pa: {
     save: "ਸੇਵ ਕਰੋ",
@@ -1603,6 +1813,27 @@ export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
     clearSamples: "ਨਮੂਨੇ ਹਟਾਓ",
     samplesCleared: "ਨਮੂਨੇ ਹਟਾ ਦਿੱਤੇ",
     generatedVoice: "ਬਣਾਈ ਗਈ ਆਵਾਜ਼",
+    checkListTitle: "ਰੱਖਣ ਤੋਂ ਪਹਿਲਾਂ ਜਾਂਚੋ",
+    checkThis: "ਇਹ ਜਾਂਚੋ",
+    couldNotUse: "ਇਹ ਵਰਤ ਨਹੀਂ ਸਕਿਆ",
+    keepChanges: "ਬਦਲਾਅ ਰੱਖੋ",
+    readingHeard: "ਤੁਹਾਡੀ ਗੱਲ ਪੜ੍ਹ ਰਹੇ ਹਾਂ...",
+    open: "ਬਾਕੀ",
+    pending: "ਬਾਕੀ",
+    paid: "ਭੁਗਤਾਨ ਹੋਇਆ",
+    unpaid: "ਬਾਕੀ",
+    personName: "ਨਾਂ",
+    facts: "ਵੇਰਵੇ",
+    addPerson: "ਵਿਅਕਤੀ ਜੋੜੋ",
+    emptyPeople: "ਅਜੇ ਕੋਈ ਨਾਂ ਨਹੀਂ ਹੈ। ਬੋਲੋ ਜਾਂ ਹੇਠਾਂ ਦਬਾਓ।",
+    speakToStart: "ਮਾਈਕ ਦਬਾਓ ਅਤੇ ਇੰਝ ਬੋਲੋ",
+    orTapBelow: "ਜਾਂ ਹੇਠਾਂ ਬਟਨ ਦਬਾ ਕੇ ਲਿਖੋ।",
+    removeRow: "ਹਟਾਓ",
+    tapToFix: "ਠੀਕ ਕਰਨ ਲਈ ਦਬਾਓ",
+    missedPartNote: "ਰਿਕਾਰਡਿੰਗ ਦਾ ਕੁਝ ਹਿੱਸਾ ਸੁਣਾਈ ਨਹੀਂ ਦਿੱਤਾ।",
+    renamedPeople: "ਨਾਂ ਬਦਲਾਅ",
+    newDesignNote: "ਨਵਾਂ ਐਪ ਡਿਜ਼ਾਈਨ",
+    keptAll: "ਰੱਖ ਲਿਆ",
   },
   od: {
     save: "ସେଭ୍ କରନ୍ତୁ",
@@ -1747,6 +1978,27 @@ export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
     clearSamples: "ନମୁନା ହଟାନ୍ତୁ",
     samplesCleared: "ନମୁନା ହଟାଗଲା",
     generatedVoice: "ତିଆରି ହୋଇଥିବା ସ୍ୱର",
+    checkListTitle: "ରଖିବା ଆଗରୁ ଯାଞ୍ଚ କରନ୍ତୁ",
+    checkThis: "ଏହା ଯାଞ୍ଚ କରନ୍ତୁ",
+    couldNotUse: "ଏହା ବ୍ୟବହାର କରିପାରିଲି ନାହିଁ",
+    keepChanges: "ବଦଳ ରଖନ୍ତୁ",
+    readingHeard: "ଆପଣ କହିଥିବା ପଢ଼ୁଛୁ...",
+    open: "ବାକି",
+    pending: "ବାକି",
+    paid: "ଦିଆଗଲା",
+    unpaid: "ବାକି",
+    personName: "ନାମ",
+    facts: "ବିବରଣୀ",
+    addPerson: "ବ୍ୟକ୍ତି ଯୋଡ଼ନ୍ତୁ",
+    emptyPeople: "ଏପର୍ଯ୍ୟନ୍ତ କାହାକୁ ଯୋଡ଼ାଯାଇନାହିଁ। କୁହନ୍ତୁ କିମ୍ବା ତଳେ ଦବାନ୍ତୁ।",
+    speakToStart: "ମାଇକ୍ ଦବାନ୍ତୁ ଏବଂ ଏମିତି କୁହନ୍ତୁ",
+    orTapBelow: "କିମ୍ବା ତଳେ ଦବାଇ ଲେଖନ୍ତୁ।",
+    removeRow: "ହଟାନ୍ତୁ",
+    tapToFix: "ଠିକ୍ କରିବାକୁ ଦବାନ୍ତୁ",
+    missedPartNote: "ରେକର୍ଡିଂର କିଛି ଅଂଶ ଶୁଣାଗଲା ନାହିଁ।",
+    renamedPeople: "ନାମ ବଦଳ",
+    newDesignNote: "ନୂଆ ଆପ୍ ରୂପ",
+    keptAll: "ରଖାଗଲା",
   },
 };
 
@@ -2433,5 +2685,37 @@ export function formatUntilClockTime(
       return `${hhmm} ପର୍ଯ୍ୟନ୍ତ${suffix}`;
     default:
       return `Until ${hhmm}${suffix}`;
+  }
+}
+
+export function formatKeepAllLabel(
+  count: number,
+  lang: AppSpec["lang"] | string,
+): string {
+  const ui = resolveUiLang(lang);
+  const n = Math.max(0, Math.round(count));
+  switch (ui) {
+    case "hi":
+      return `सभी ${n} रखें`;
+    case "kn":
+      return `ಎಲ್ಲಾ ${n} ಉಳಿಸಿ`;
+    case "ta":
+      return `அனைத்து ${n} சேமி`;
+    case "te":
+      return `అన్నీ ${n} ఉంచు`;
+    case "bn":
+      return `সব ${n}টি রাখুন`;
+    case "mr":
+      return `सर्व ${n} ठेवा`;
+    case "gu":
+      return `બધાં ${n} રાખો`;
+    case "ml":
+      return `എല്ലാം ${n} സൂക്ഷിക്കുക`;
+    case "pa":
+      return `ਸਾਰੇ ${n} ਰੱਖੋ`;
+    case "od":
+      return `ସବୁ ${n}ଟି ରଖନ୍ତୁ`;
+    default:
+      return `Keep all ${n}`;
   }
 }

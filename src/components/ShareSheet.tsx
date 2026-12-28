@@ -1,14 +1,14 @@
 import { useEffect, useMemo, useState } from "preact/hooks";
 import type { JSX } from "preact";
 import QRCode from "qrcode";
-import type { AppSpec } from "../spec";
+import { isPartsApp, type AppDoc } from "../parts";
 import { pickTheme } from "../renderer/theme";
 import { AppIcon, UiIcon } from "../renderer/icons";
 import { getMomentCopy } from "../lib/i18n";
 
 export interface ShareSheetProps {
   appId: string;
-  spec: AppSpec;
+  spec: AppDoc;
   publicOrigin: string | null;
   onClose: () => void;
   onOpenLink?: (path: string) => void;
@@ -43,8 +43,9 @@ export function ShareSheet({
 }: ShareSheetProps) {
   const copy = getMomentCopy(spec.lang);
   const theme = useMemo(
-    () => pickTheme(spec.icon, spec.name, spec.kind),
-    [spec.icon, spec.name, spec.kind],
+    () =>
+      pickTheme(spec.icon, spec.name, isPartsApp(spec) ? undefined : spec.kind),
+    [spec],
   );
   const { isPhone, isIos } = useMemo(() => detectPhone(), []);
   const shareUrl = useMemo(

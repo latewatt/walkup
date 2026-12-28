@@ -36,6 +36,7 @@ interface FormulaViewProps {
   onSaveSetting: (settingId: string, value: SettingValue) => Promise<boolean>;
   onEditSetting: (setting: SpecSetting) => void;
   micSlot?: JSX.Element;
+  embedded?: boolean;
 }
 
 function buildInitialFormulaDraft(spec: AppSpec, now: Date): Record<string, string | boolean> {
@@ -98,6 +99,7 @@ export function FormulaView({
   onSaveSetting,
   onEditSetting,
   micSlot,
+  embedded = false,
 }: FormulaViewProps) {
   const strings = getStrings(spec.lang);
   const now = new Date();
@@ -370,6 +372,7 @@ export function FormulaView({
         records={records}
         effSettings={effSettings}
         now={now}
+        embedded={embedded}
         onSaveSetting={onSaveSetting}
         onEditSetting={onEditSetting}
         customMain={heroResultBlock}

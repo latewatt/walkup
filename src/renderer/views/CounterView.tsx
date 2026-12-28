@@ -25,6 +25,7 @@ interface CounterViewProps {
   onSaveSetting: (settingId: string, value: SettingValue) => Promise<boolean>;
   onEditSetting: (setting: SpecSetting) => void;
   micSlot?: JSX.Element;
+  embedded?: boolean;
 }
 
 export function CounterView({
@@ -36,6 +37,7 @@ export function CounterView({
   onSaveSetting,
   onEditSetting,
   micSlot,
+  embedded = false,
 }: CounterViewProps) {
   const strings = getStrings(spec.lang);
   const counter = spec.counter!;
@@ -119,6 +121,7 @@ export function CounterView({
         effSettings={effSettings}
         now={now}
         quietLine={quietLine}
+        embedded={embedded}
         onSaveSetting={onSaveSetting}
         onEditSetting={onEditSetting}
       />

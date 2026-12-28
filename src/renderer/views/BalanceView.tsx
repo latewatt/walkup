@@ -11,7 +11,7 @@ import {
   localDateKey,
   startOfLocalDay,
 } from "../format";
-import { AppIcon, UiIcon } from "../icons";
+import { UiIcon } from "../icons";
 import { getStrings } from "../strings";
 import {
   computePersonBalances,
@@ -20,6 +20,7 @@ import {
   type PersonBalance,
 } from "../totals";
 import { balanceSideLabel } from "../display";
+import { EmptyTalkInvite } from "../components/EmptyTalkInvite";
 import { EntrySheet, type EntrySheetResult } from "../components/EntrySheet";
 import { HeroHeader } from "../components/HeroHeader";
 
@@ -34,6 +35,9 @@ interface BalanceViewProps {
   onSaveSetting: (settingId: string, value: SettingValue) => Promise<boolean>;
   onEditSetting: (setting: SpecSetting) => void;
   micSlot?: JSX.Element;
+  embedded?: boolean;
+  knownNames?: readonly string[];
+  onPersonClick?: (name: string) => void;
 }
 
 export function BalanceView({
@@ -47,6 +51,9 @@ export function BalanceView({
   onSaveSetting,
   onEditSetting,
   micSlot,
+  embedded = false,
+  knownNames,
+  onPersonClick,
 }: BalanceViewProps) {
   const strings = getStrings(spec.lang);
   const balanceBlock = spec.balance!;
@@ -78,7 +85,24 @@ export function BalanceView({
     () => computePersonBalances(spec, records),
     [spec, records],
   );
-  const knownPeople = useMemo(() => people.map((p) => p.name), [people]);
+  const knownPeople = useMemo(() => {
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const n of knownNames ?? []) {
+      const t = n.trim();
+      if (t && !seen.has(t.toLocaleLowerCase())) {
+        seen.add(t.toLocaleLowerCase());
+        out.push(t);
+      }
+    }
+    for (const p of people) {
+      if (!seen.has(p.name.toLocaleLowerCase())) {
+        seen.add(p.name.toLocaleLowerCase());
+        out.push(p.name);
+      }
+    }
+    return out;
+  }, [people, knownNames]);
 
   const selectedPerson: PersonBalance | null = useMemo(
     () =>
@@ -293,20 +317,14 @@ export function BalanceView({
         records={records}
         effSettings={effSettings}
         now={now}
+        embedded={embedded}
         onSaveSetting={onSaveSetting}
         onEditSetting={onEditSetting}
       />
 
       <main class="wu-body">
         {people.length === 0 ? (
-          <div class="wu-empty">
-            <span class="wu-empty-icon">
-              <AppIcon name={spec.icon} size={34} />
-            </span>
-            <p class="wu-empty-text">
-              {side === "i_owe" ? strings.emptyBalanceIOwe : strings.emptyBalance}
-            </p>
-          </div>
+          <EmptyTalkInvite spec={spec} knownNames={knownPeople} />
         ) : (
           <div class="wu-list" style={{ marginTop: "14px" }}>
             {people.map((person) => {
@@ -317,6 +335,60 @@ export function BalanceView({
               });
               const lastDate = formatActivityDate(person.lastActivity);
               const rowSideLabel = balanceSideLabel(side, person.paise, strings);
+
+              if (onPersonClick) {
+                return (
+                  <div key={person.key} class="wu-row wu-row--split">
+                    <div class="wu-row-main">
+                      <button
+                        type="button"
+                        class="wu-person-link wu-person-link--title"
+                        onClick={() => onPersonClick(person.name)}
+                      >
+                        {person.name}
+                      </button>
+                      <button
+                        type="button"
+                        class="wu-row-hit-area"
+                        onClick={() => setSelectedPersonKey(person.key)}
+                      >
+                        <div class="wu-row-meta">
+                          <span>{lastDate}</span>
+                          {person.phone && <span class="wu-num">{person.phone}</span>}
+                        </div>
+                      </button>
+                    </div>
+                    <button
+                      type="button"
+                      class="wu-row-aside wu-row-aside-btn"
+                      onClick={() => setSelectedPersonKey(person.key)}
+                    >
+                      <span
+                        class={`wu-row-amount ${
+                          isFlipped
+                            ? "wu-row-amount--overpaid"
+                            : isSettled
+                              ? "wu-row-amount--settled"
+                              : "wu-row-amount--owes"
+                        }`}
+                      >
+                        {formatted}
+                      </span>
+                      <span
+                        class={`wu-badge ${
+                          isFlipped
+                            ? "wu-badge--ok"
+                            : isSettled
+                              ? "wu-badge--neutral"
+                              : "wu-badge--accent"
+                        }`}
+                      >
+                        {rowSideLabel}
+                      </span>
+                    </button>
+                  </div>
+                );
+              }
 
               return (
                 <button

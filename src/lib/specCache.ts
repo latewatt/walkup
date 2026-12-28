@@ -1,9 +1,9 @@
-import { parseSpec, type AppSpec } from "../spec";
+import { parseDoc, type AppDoc } from "../parts";
 
 const SPEC_KEY_PREFIX = "walkup:spec:";
 const ALIAS_KEY_PREFIX = "walkup:alias:";
 
-export function saveCachedSpec(id: string, spec: AppSpec): void {
+export function saveCachedSpec(id: string, spec: AppDoc): void {
   try {
     if (typeof localStorage === "undefined") return;
     localStorage.setItem(`${SPEC_KEY_PREFIX}${id}`, JSON.stringify(spec));
@@ -12,12 +12,12 @@ export function saveCachedSpec(id: string, spec: AppSpec): void {
   }
 }
 
-export function loadCachedSpec(id: string): AppSpec | null {
+export function loadCachedSpec(id: string): AppDoc | null {
   try {
     if (typeof localStorage === "undefined") return null;
     const raw = localStorage.getItem(`${SPEC_KEY_PREFIX}${id}`);
     if (!raw) return null;
-    const parsed = parseSpec(JSON.parse(raw));
+    const parsed = parseDoc(JSON.parse(raw));
     return parsed.ok ? parsed.value : null;
   } catch {
     return null;
