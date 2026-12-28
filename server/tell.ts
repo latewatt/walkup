@@ -131,7 +131,7 @@ const MONEY_SHAPE = {
     ' (kind "list": the name as a person, the amount as money, paid as yes/no, and two totals: the sum of amounts paid and the sum of amounts not paid yet)',
   running: ' (kind "balance": the name as a person, one amount, and the total still pending; side "they_owe" when others owe this person)',
 } as const;
-const TICK_SHAPE = ' (kind "list": who it is about as a person, what it is, a yes/no box for whether it is done, and one total: the count of those not done yet)';
+const TICK_SHAPE = ' (kind "list": what it is, a yes/no box for whether it is done, and one total: the count of those not done yet)';
 
 const NAME_BOX_RE = /name|person|who|student|tenant|customer|worker|member|client|patient|driver|maid/i;
 
@@ -190,7 +190,7 @@ export async function buildDoc(
       const design = async () => {
         // One thing said briefly: their own words hold items and prices a summary may lose
         const wish = !doc && wanted.length === 1 && opts.text.split(/\s+/).length <= 40 && !plan.records ? opts.text : w.need;
-        const got = await textToReply(`${wish}${MONEY_SHAPE[w.money]}${w.tick && w.money === "none" ? TICK_SHAPE : ""}`, doc?.lang ?? opts.lang, null, { client });
+        const got = await textToReply(`${wish}${MONEY_SHAPE[w.money]}${w.tick && w.money === "none" ? TICK_SHAPE : ""}${people ? " (with one box for the person's name)" : ""}`, doc?.lang ?? opts.lang, null, { client });
         spent.costInr += got.costInr;
         spent.calls += got.ok ? got.calls : 1;
         return got;
@@ -294,12 +294,13 @@ export function checkRows(
   text: string,
   names: readonly string[],
   hasRecords: readonly string[],
-): { rows: TellRow[]; ask: string; cannot: number[]; seen: Set<number> } {
+): { rows: TellRow[]; ask: string; cannot: number[]; seen: Set<number>; used: Set<number> } {
   const reply = RowsReplySchema.parse(raw);
   const parts = new Map(partsOf(doc).map((p) => [p.id, p.spec]));
   const people = isPartsApp(doc) ? doc.people : undefined;
   const rows: TellRow[] = [];
   const seen = new Set<number>([...reply.wish, ...reply.cannot]);
+  const used = new Set<number>();
 
   for (const r of reply.rows.slice(0, MAX_TELL_ROWS)) {
     if (!r) continue;
@@ -310,7 +311,12 @@ export function checkRows(
     );
     // A row that only repeats a name doesn't account for what was said about them
     const namesOnly = r.part === PEOPLE_PART && Object.keys(values).length < 2;
-    if (!namesOnly) for (const n of r.from) seen.add(n);
+    if (!namesOnly) {
+      for (const n of r.from) {
+        seen.add(n);
+        used.add(n);
+      }
+    }
     const personBoxes = r.part === PEOPLE_PART ? ["name"] : (parts.get(r.part)?.fields ?? []).filter((f) => f.type === "person").map((f) => f.id);
     for (const id of personBoxes) {
       const v = values[id];
@@ -353,7 +359,7 @@ export function checkRows(
     });
   }
 
-  return { rows, ask: reply.ask, cannot: reply.cannot, seen };
+  return { rows, ask: reply.ask, cannot: reply.cannot, seen, used };
 }
 
 /** "Vishal, not fixed" with no complaint written: nobody said that. */
@@ -498,6 +504,11 @@ function isLeftover(
   const who = spec.fields.find((f) => f.type === "person")?.id;
   const amount = spec.balance?.amount ?? spec.fields.find((f) => f.type === "money" && f.formula === undefined)?.id;
   const others = rows.filter((r, i) => i !== at && r.part === row.part && r.mode === "add");
+  if (spec.kind === "balance" && row.direction === undefined && row.values[amount!] !== undefined) {
+    if (others.some((r) => r.direction && r.values[who!] === row.values[who!] && r.values[amount!] === row.values[amount!])) return true;
+    row.direction = "gave";
+    row.unsure = [...new Set([...(row.unsure ?? []), amount!])];
+  }
   if (who && amount) {
     if (row.values[amount] === undefined && row.values[who] !== undefined) {
       const whole = others.filter((r) => r.values[who] === row.values[who] && r.values[amount] !== undefined);
@@ -534,8 +545,19 @@ function debtBeforePayment(rows: TellRow[], doc: AppDoc, hasRecords: readonly st
     const names = new Set(rows.filter((r) => r.part === id).map((r) => r.values[person]));
     for (const name of names) {
       const own = rows.filter((r) => r.part === id && r.values[person] === name);
-      const paid = own.reduce((sum, r) => sum + (r.direction === "got" && typeof r.values[amount] === "number" ? r.values[amount] : 0), 0);
-      if (paid === 0 || own.some((r) => r.direction === "gave")) continue;
+      const sum = (way: "gave" | "got") =>
+        own.reduce((n, r) => n + (r.direction === way && typeof r.values[amount] === "number" ? r.values[amount] : 0), 0);
+      const paid = sum("got");
+      const due = sum("gave");
+      if (paid <= due) continue;
+      const first = own.find((r) => r.direction === "gave");
+      if (first) {
+        // "Paid 1,500, 500 is left": 500 is what remains, so 2,000 was due
+        if (typeof first.values[amount] !== "number") continue;
+        first.values[amount] += paid;
+        first.unsure = [...new Set([...(first.unsure ?? []), amount])];
+        continue;
+      }
       rows.splice(rows.indexOf(own[0]!), 0, {
         ...own[0]!,
         values: { ...own[0]!.values, [amount]: paid },
@@ -649,7 +671,7 @@ export function missedNumbers(text: string, rows: readonly TellRow[]): number[] 
     if (r.times !== undefined) kept.add(r.times);
     for (const v of Object.values(r.values)) {
       if (typeof v === "number") kept.add(v);
-      else if (typeof v === "string") for (const m of v.match(/\d+/g) ?? []) kept.add(Number(m));
+      else if (typeof v === "string") for (const m of normalizeIndicDigits(v).match(/\d+/g) ?? []) kept.add(Number(m));
     }
   }
   const digits = (normalizeIndicDigits(text).match(/\d[\d,]*(?:\.\d+)?/g) ?? []).map((m) => Number(m.replace(/,/g, "")));
@@ -769,6 +791,7 @@ export async function readRows(
         else if (!rows.some((o) => sameRow(o, row))) rows.push(row);
       }
       for (const n of more.seen) seen.add(n);
+      for (const n of more.used) read.used.add(n);
       for (const n of more.cannot) cannot.add(n);
       // Asked twice, it says there is nothing to write down
       const wished = new Set(more.seen);
@@ -786,6 +809,7 @@ export async function readRows(
   completeFromAgreed(rows, opts.doc);
   debtBeforePayment(rows, opts.doc, opts.hasRecords);
   // Never drop silently: what reached no row is shown in the person's own words
+  for (const n of read.used) cannot.delete(n);
   const lost = missedNumbers(opts.text, rows);
   const lostMonths = missedMonths(opts.text, rows);
   pieces.forEach((p, i) => {
@@ -853,6 +877,8 @@ export async function tell(opts: {
 }): Promise<TellResult> {
   const spent: Spent = { costInr: 0, calls: 0 };
   const plan = opts.plan ?? (await planTell(opts, spent));
+  // A long text nearly always holds something to write down, so it is always read for rows
+  if (opts.text.trim().split(/\s+/).length > 25) plan.records = true;
   // One question is short. A longer text always has something to keep.
   if (plan.command && opts.text.trim().split(/\s+/).length > 14) {
     plan.command = "";

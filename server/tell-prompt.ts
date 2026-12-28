@@ -17,7 +17,7 @@ PARTS
   "running": people take and pay back again and again (shop credit, loans, advances), or anybody in what they said gave LESS than the full amount ("she gave only 600 of it").
   "paid_or_not": each amount is either fully paid or not paid (rent, a monthly fee, a bill), and nobody paid only a part.
   "none": no money, or money that nobody owes (expenses, sales, prices).
-- "tick": true for things that are open until somebody does them: complaints, repairs, work to finish.
+- "tick": true only for work that stays open until somebody does it: complaints, repairs, tasks. False for readings, payments and anything that is only written down.
 - "name": one or two words in the person's language, for a tab.
 
 PEOPLE
