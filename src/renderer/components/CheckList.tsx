@@ -536,15 +536,16 @@ export function CheckList({
                                   </span>
                                 </span>
                               )}
-                              {hasAnyAttention && (
-                                <span
-                                  class="wu-badge wu-badge--warn"
-                                  data-testid="checklist-check-this"
-                                >
-                                  <UiIcon name="alert" size={14} />
-                                  <span>{strings.checkThis}</span>
-                                </span>
-                              )}
+                              {hasAnyAttention &&
+                                !fieldEntries.some((fe) => fe.needsCheck) && (
+                                  <span
+                                    class="wu-badge wu-badge--warn"
+                                    data-testid="checklist-check-this"
+                                  >
+                                    <UiIcon name="alert" size={14} />
+                                    <span>{strings.checkThis}</span>
+                                  </span>
+                                )}
                             </div>
 
                             <dl class="wu-checklist-dl">
