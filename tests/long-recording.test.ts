@@ -948,6 +948,11 @@ describe("POST /api/use JSON/text mode and POST /api/make spoken:true", () => {
       body: textForm,
     });
     expect(okForm.status).toBe(200);
+    const formLines = (await okForm.text())
+      .trim()
+      .split("\n")
+      .map((l) => JSON.parse(l) as Record<string, unknown>);
+    expect(formLines[1]?.type).toBe("action");
 
     // Privacy: never logs transcript text
     expect(logs.join("\n")).not.toContain("secretText42");
