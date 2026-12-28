@@ -4,14 +4,14 @@ Talk about what you keep losing track of, or take a photo of your notebook page,
 
 ![One person talks about three tenants in one go. The rows appear, they tap Keep all, and the app answers how much rent is still pending.](docs/walkup.gif)
 
-*The built-in tenants example, with the long speech sped up three times. The voices in it are generated.*
+*The built-in tenants example, spoken in Hindi mixed with English, with the long speech sped up three times. The voices in it are generated. It says: "I have two tenants, Rahul and Vishal. Keep rent and complaints separate. Rahul's rent is 8000, he has paid this month. Vishal's is 9500, not paid yet. Rahul's tap is leaking, Vishal's fan got fixed yesterday. Neha comes on 5 January, rent 11000, advance of 5000 given."*
 
 **Try it:** https://saywalkup.vercel.app
 
 ## Try it in 60 seconds
 
-1. Open the link on a phone and tap **Three tenants**. It plays itself in about 45 seconds: one long request, the rows it found, the finished app, and a question answered aloud. It costs nothing and needs no microphone.
-2. Tap **New**, tap the microphone and say it all in one go, in any order, for up to two minutes. For example: "I have three students. Meena pays 800 and has paid. Ravi pays 800, not yet. Sana joined last week, 1000, she gave 500." Typing works too.
+1. Open the link on a phone and tap the first example, **तीन किरायेदार** (three tenants). It plays itself in about 35 seconds, in Hindi mixed with English: one long request, the rows it found, the finished app, and a question answered aloud. It costs nothing and needs no microphone.
+2. Tap **नया ऐप** (new app), tap the microphone and say it all in one go, in any order, for up to two minutes. For example: "I have three students. Meena pays 800 and has paid. Ravi pays 800, not yet. Sana joined last week, 1000, she gave 500." Typing works too.
 3. Check the rows it found. Fix or remove any of them, then tap **Keep all**. Nothing is saved before that.
 4. Tap the small microphone and ask: "Who hasn't paid?"
 5. Say something new: "Ravi paid today." Or change the app: "Add a phone number box."
