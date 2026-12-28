@@ -1818,6 +1818,14 @@ const NEEDS_OUTSIDE_RE =
 
 const LABEL_TOTAL_RE = /(?:\btotal\b|कुल|एकूण|মোট|மொத்த|మొత్తం|ಒಟ್ಟು|ആകെ|કુલ|ਕੁੱਲ|ମୋଟ)/iu;
 
+// Words for settling money owed. On the button that RAISES the debt they turn every balance upside down.
+const LABEL_SETTLES_RE =
+  /(?:\bpay(?:ment)?s?\b(?!\s+for)|\bpaid\b(?!\s+for)|\bdeposit|\brepa(?:y|id)|\breceived?\b|जमा|भुगतान|चुका|वसूल|भरणा|भरले|জমা|পরিশোধ|শোধ|செலுத்த|கட்டிய|வசூல்|చెల్లిం|జమ|వసూల|ಪಾವತಿ|ಜಮಾ|ವಸೂಲ|അടച്ചു|അടവ്|ജമ|જમા|ચૂકવ|વસૂલ|ਜਮ੍ਹਾ|ਜਮ੍ਹਾਂ|ਭੁਗਤਾਨ|ਵਸੂਲ|ଜମା|ପରିଶୋଧ|ଅସୁଲ)/iu;
+
+// "Fee given" is the customer paying, not a new debt
+const LABEL_FEE_GIVEN_RE =
+  /(?=.*(?:\b(?:fees?|rent|instal?lments?|emi)\b|फीस|फ़ीस|किराय|किस्त|फी|ফি|ভাড়া|கட்டண|வாடகை|ఫీజు|అద్దె|ಶುಲ್ಕ|ಬಾಡಿಗೆ|ഫീസ്|വാടക|ફી|ભાડ|ਫੀਸ|ਕਿਰਾਇ|ଫି|ଭଡା))(?=.*(?:\bg[ai]ven?\b|दी|दिया|दिली|दिले|দিয়ে|দিল|கொடு|ఇచ్చ|ಕೊಟ್ಟ|കൊടു|આપ|ਦਿੱਤ|ଦେ))/iu;
+
 // Numbers anyone may use in a formula: percentages and everyday conversions
 const EVERYDAY_NUMBERS = new Set([0, 1, 2, 7, 10, 12, 24, 30, 60, 100, 365, 1000, 3600, 100000, 10000000]);
 
@@ -1866,6 +1874,12 @@ export function findFreeCheckErrors(
   const spec = reply.app;
   const errors: string[] = [];
 
+  if (spec.balance && (LABEL_SETTLES_RE.test(spec.balance.gave) || LABEL_FEE_GIVEN_RE.test(spec.balance.gave))) {
+    errors.push(
+      `app.balance.gave ("${spec.balance.gave}"): this button RAISES what is owed, but its name says money was paid. "gave" must name the new debt (goods or money given on credit, a fee or bill falling due); the payment belongs in "got".`,
+    );
+  }
+
   // 0. A made-up number inside a formula gives a confident wrong answer
   const spoken = extractSignificantTranscriptNumbers(
     previous?.request ? `${previous.request} ${previous.answer}` : transcript,
@@ -1891,6 +1905,7 @@ export function findFreeCheckErrors(
     const hasNamesSetting = spec.settings.some((s) => s.type === "names");
 
     for (const n of reqDigits) {
+      if (n <= 2) continue; // "2 things", "one more": a way of speaking far more often than a value
       const matched =
         designNums.has(n) ||
         designNums.has(n + 1) || // "me and my 4 friends" -> 5
@@ -2607,6 +2622,7 @@ Always put "plan" as the FIRST key of your JSON:
    Use kind "balance". Needs a "person" field, a "money" field, totals: [{ "label": "...", "op": "balance", "period": "all" }], and "balance": { "person": "<person_id>", "amount": "<money_id>", "gave": "...", "got": "...", "side": "they_owe"|"i_owe" }.
    - "side": "they_owe" when others owe the user (customers on credit). "gave" raises what they owe; "got" lowers it.
    - "side": "i_owe" when the user owes others (buying from suppliers on credit, borrowing). "gave" raises what I owe; "got" lowers it.
+   - A fee, rent or bill that falls due RAISES the debt, so it is "gave" ("Fee due"); the payment is "got" ("Fee paid"). One money field holds the amount for both.
    - Write clear "gave"/"got" button labels for that direction. If it is unclear who owes whom, pick a sensible "side" and ask in "question".
 9. **Fixed per-unit rate billing** (billing per piece, per metre, per kg, per hour):
    Use kind "calculator" ONLY when billing fixed unit rates (qty x rate). When the amount is worked out from sizes typed each time (length x width x rate, weight x days x rate), use kind "list": the sizes are number fields, the area and the cost are fields with a "formula", the rate is a setting. Keep fields: [] unless an extra non-item detail is needed. Built-in summable ids: "amount" (money), "quantity" (number). Never use "calculator" for variable daily earnings/expenses.
@@ -2838,6 +2854,7 @@ export function dropBrokenTotals(
 ): Reply | null {
   const copy = structuredClone(normalized) as { app?: Record<string, unknown> | null };
   let dropped = 0;
+  let changed = false;
   for (let i = 0; i < 6; i += 1) {
     const parsed = parseReply(copy);
     if (parsed.ok && (parsed.value.outcome !== "app" || !parsed.value.app)) return null;
@@ -2850,19 +2867,39 @@ export function dropBrokenTotals(
       const spec = parsed.value.app!;
       const stillAnswers =
         spec.totals.length > 0 || spec.group !== undefined || spec.kind === "jobs" || spec.kind === "cycle";
-      if (dropped === 0 || !stillAnswers) return null;
+      if (dropped === 0) return changed ? parsed.value : null;
+      if (!stillAnswers) return null;
       const lang = resolveLangKey(spec.lang);
       return { ...parsed.value, notice: parsed.value.notice ?? LEFT_OUT_NOTICE[lang] ?? LEFT_OUT_NOTICE.en! };
     }
     const app = copy.app;
     if (!app || !Array.isArray(app.totals)) return null;
     const bad = new Set<number>();
+    let tidied = false;
+    const drop = (key: "settings" | "fields", id: string) => {
+      const list = app[key];
+      if (!Array.isArray(list)) return;
+      app[key] = list.filter((x) => (x as { id?: unknown } | null)?.id !== id);
+      tidied = true;
+    };
     for (const e of errors) {
+      // Something nothing uses can go without anyone missing it
+      const spareSetting = /^app\.settings \("([^"]+)"\): nothing uses/.exec(e);
+      const spareField = /^app\.fields \("([^"]+)"\): computed field is never shown/.exec(e);
+      if (spareSetting) {
+        drop("settings", spareSetting[1]!);
+        continue;
+      }
+      if (spareField) {
+        drop("fields", spareField[1]!);
+        continue;
+      }
       const at = /^app\.totals\[(\d+)\]/.exec(e);
       if (at) bad.add(Number(at[1]));
       else if (/^app\.goal\b/.test(e) && dropped > 0) delete app.goal;
       else return null;
     }
+    if (tidied) changed = true;
     dropped += bad.size;
     app.totals = app.totals.filter((_, idx) => !bad.has(idx));
   }

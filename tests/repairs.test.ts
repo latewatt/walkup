@@ -96,6 +96,22 @@ describe("shape repairs", () => {
     expect(dropBrokenTotals({ outcome: "app", app: { ...app, totals: [bad] }, question: null, notice: null }, "", null)).toBeNull();
   });
 
+  it("takes out a spare setting without fuss", () => {
+    const spare = dropBrokenTotals(
+      {
+        outcome: "app", question: null, notice: null,
+        app: {
+          v: 1, kind: "list", name: "T", lang: "en-IN", icon: "notebook", action: { label: "Add" }, fields: [person, sold],
+          settings: [{ id: "things", label: "Things", type: "number", value: 2 }],
+          totals: [{ label: "Sold", op: "sum", plus: ["sold"], minus: [], period: "all" }],
+        },
+      },
+      "I need 2 things", null,
+    );
+    expect(spare?.app?.settings).toEqual([]);
+    expect(spare?.notice).toBeNull();
+  });
+
   it("knows today from up to today", () => {
     for (const l of ["Today's sales", "आज की कमाई", "இன்றைய மொத்த விற்பனை"]) expect(saysToday(l)).toBe(true);
     for (const l of ["Total up to today", "आज तक की कमाई", "இன்று வரை மொத்தம்", "Total"]) expect(saysToday(l)).toBe(false);
