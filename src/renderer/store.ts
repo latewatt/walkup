@@ -18,6 +18,7 @@ interface StoredMetaRow {
 
 const LS_RECORDS_PREFIX = "walkup:records:";
 const LS_META_PREFIX = "walkup:meta:";
+const LS_STAGE_PREFIX = "walkup:stage:";
 
 let dbPromise: Promise<IDBDatabase | null> | null = null;
 let persistRequested = false;
@@ -418,19 +419,188 @@ export async function shrinkPhotoFile(
   }
 }
 
+export interface AppDataReplacement {
+  appId: string;
+  records: readonly AppRecord[];
+  meta: AppMeta;
+}
+
 /**
- * Replaces all records and metadata for `appId` (used when migrating records to a changed app or undoing).
+ * Replaces records and metadata across one or more `appId`s all-or-nothing:
+ * - In IndexedDB, everything happens inside ONE readwrite transaction.
+ * - In the localStorage fallback, the full new state is written to staging keys first
+ *   and swapped into live keys at the end; any failure cleans up staging and restores
+ *   every touched key back to its prior value.
+ */
+export async function replaceManyAppData(
+  entries: readonly AppDataReplacement[],
+): Promise<void> {
+  if (entries.length === 0) return;
+
+  let idbError: unknown = null;
+  const db = await openDb();
+  if (db) {
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction([STORE_RECORDS, STORE_META], "readwrite");
+        const recStore = tx.objectStore(STORE_RECORDS);
+        const metaStore = tx.objectStore(STORE_META);
+        const idx = recStore.index("by_app");
+
+        for (const entry of entries) {
+          const req = idx.getAllKeys(IDBKeyRange.only(entry.appId));
+          req.onsuccess = () => {
+            for (const k of req.result) {
+              recStore.delete(k);
+            }
+            for (const rec of entry.records) {
+              recStore.put({
+                pk: recordPk(entry.appId, rec.id),
+                appId: entry.appId,
+                record: rec,
+              } satisfies StoredRecordRow);
+            }
+            metaStore.put({
+              appId: entry.appId,
+              meta: entry.meta,
+            } satisfies StoredMetaRow);
+          };
+          req.onerror = () =>
+            reject(req.error ?? new Error("IndexedDB read error"));
+        }
+
+        tx.oncomplete = () => resolve();
+        tx.onerror = () =>
+          reject(tx.error ?? new Error("IndexedDB write error"));
+        tx.onabort = () =>
+          reject(tx.error ?? new Error("IndexedDB write aborted"));
+      });
+
+      for (const entry of entries) {
+        try {
+          localStorage.removeItem(`${LS_RECORDS_PREFIX}${entry.appId}`);
+          localStorage.removeItem(`${LS_META_PREFIX}${entry.appId}`);
+        } catch {
+          // Ignore localStorage cleanup errors
+        }
+        notifyTabs(entry.appId);
+      }
+      requestPersistentStorageOnce();
+      return;
+    } catch (err) {
+      idbError = err;
+      // Fall through to localStorage
+    }
+  }
+
+  if (typeof localStorage === "undefined" || localStorage === null) {
+    throw new StorageWriteError("localStorage unavailable", idbError);
+  }
+
+  const txId = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+  const prepared = entries.map((entry) => {
+    const recKey = `${LS_RECORDS_PREFIX}${entry.appId}`;
+    const metaKey = `${LS_META_PREFIX}${entry.appId}`;
+    const stageKey = `${LS_STAGE_PREFIX}${txId}:${entry.appId}`;
+    const map: Record<string, AppRecord> = {};
+    for (const rec of entry.records) {
+      map[rec.id] = rec;
+    }
+    let prevRec: string | null = null;
+    let prevMeta: string | null = null;
+    try {
+      prevRec = localStorage.getItem(recKey);
+      prevMeta = localStorage.getItem(metaKey);
+    } catch {
+      prevRec = null;
+      prevMeta = null;
+    }
+    return {
+      appId: entry.appId,
+      recKey,
+      metaKey,
+      stageKey,
+      map,
+      meta: entry.meta,
+      prevRec,
+      prevMeta,
+    };
+  });
+
+  const writtenStages: string[] = [];
+  const swapped: typeof prepared = [];
+
+  try {
+    // 1. Write the whole new state into staging keys first while live data stays untouched
+    for (const item of prepared) {
+      writeLocalStorageJsonOrThrow(item.stageKey, {
+        records: item.map,
+        meta: item.meta,
+      });
+      writtenStages.push(item.stageKey);
+    }
+
+    // 2. Swap live keys at the end
+    for (const item of prepared) {
+      swapped.push(item);
+      writeLocalStorageJsonOrThrow(item.recKey, item.map);
+      writeLocalStorageJsonOrThrow(item.metaKey, item.meta);
+    }
+  } catch (lsErr) {
+    // Free staging keys first so restoring previous live keys has headroom
+    for (const sk of writtenStages) {
+      try {
+        localStorage.removeItem(sk);
+      } catch {
+        // Ignore
+      }
+    }
+    // Restore any already-swapped live keys to their exact previous state
+    for (const item of swapped) {
+      try {
+        if (item.prevRec === null) localStorage.removeItem(item.recKey);
+        else localStorage.setItem(item.recKey, item.prevRec);
+      } catch {
+        // Best-effort restore
+      }
+      try {
+        if (item.prevMeta === null) localStorage.removeItem(item.metaKey);
+        else localStorage.setItem(item.metaKey, item.prevMeta);
+      } catch {
+        // Best-effort restore
+      }
+    }
+    throw new StorageWriteError(
+      "Could not save data to device storage",
+      lsErr ?? idbError,
+    );
+  }
+
+  // 3. Remove staging keys after successful swap
+  for (const sk of writtenStages) {
+    try {
+      localStorage.removeItem(sk);
+    } catch {
+      // Ignore
+    }
+  }
+
+  for (const entry of entries) {
+    notifyTabs(entry.appId);
+  }
+  requestPersistentStorageOnce();
+}
+
+/**
+ * Replaces all records and metadata for `appId` atomically
+ * (used when migrating records to a changed app or undoing).
  */
 export async function replaceAppData(
   appId: string,
   records: readonly AppRecord[],
   meta: AppMeta,
 ): Promise<void> {
-  await clearAppRecords(appId);
-  for (const rec of records) {
-    await putRecord(appId, rec);
-  }
-  await replaceMeta(appId, meta);
+  await replaceManyAppData([{ appId, records, meta }]);
 }
 
 /**

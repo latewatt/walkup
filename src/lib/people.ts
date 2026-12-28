@@ -286,7 +286,7 @@ export function getPersonRecordStateBadge(
   }
 
   const payment = findPaymentYesNoField(spec);
-  if (payment && typeof live[payment.yesNoField.id] === "boolean") {
+  if (payment) {
     const isYes = Boolean(live[payment.yesNoField.id]);
     return {
       text: isYes
@@ -298,7 +298,11 @@ export function getPersonRecordStateBadge(
   }
 
   const statusField = findStatusYesNoField(spec);
-  if (statusField && typeof live[statusField.id] === "boolean") {
+  if (
+    statusField &&
+    (typeof live[statusField.id] === "boolean" ||
+      findOpenYesNoTotal(spec, statusField.id) !== null)
+  ) {
     const isYes = Boolean(live[statusField.id]);
     return {
       text: `${statusField.label}: ${isYes ? strings.yes : strings.no}`,
@@ -407,7 +411,7 @@ export function summarizePersonInPart(
       const vals = withComputed(spec, r.values, eff, { keepSaved: true });
       const amt = Number(vals[moneyField.id] ?? 0);
       const p = Number.isFinite(amt) ? Math.round(amt * 100) : 0;
-      if (vals[paidField.id] === false) {
+      if (!vals[paidField.id]) {
         unpaidCount += 1;
         unpaidPaise += p;
       } else {

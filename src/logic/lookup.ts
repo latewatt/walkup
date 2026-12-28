@@ -233,8 +233,8 @@ function answerWho(
   for (const r of state.records) {
     if (lookup.period && !isInPeriod(entryMoment(spec, r), lookup.period, now)) continue;
     const values = withComputed(spec, r.values, eff, { keepSaved: true });
-    // A box nobody filled in is neither yes nor no
-    const at = mark.field === "done" ? Boolean(r.done) : values[mark.field];
+    // Agree with totals (`matchesWhere`): a blank yes/no box counts as false (unpaid / not done)
+    const at = mark.field === "done" ? Boolean(r.done) : Boolean(values[mark.field]);
     const name = String(values[by.id] ?? "").trim();
     if (!name || at !== mark.is) continue;
     sums.set(name, (sums.get(name) ?? 0) + (money ? toPaise(Number(values[money.id] ?? 0) || 0) : 0));

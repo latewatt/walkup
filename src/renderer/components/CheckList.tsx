@@ -21,6 +21,7 @@ import { UiIcon } from "../icons";
 import {
   formatKeepAllLabel,
   formatLocalizedElapsed,
+  formatUpdatesEntryLabel,
   getStrings,
 } from "../strings";
 import { pickTheme } from "../theme";
@@ -311,12 +312,25 @@ export function CheckList({
     setRows((prev) =>
       prev.map((item) => {
         if (item.origIndex !== editingItem.origIndex) return item;
+        let nextTargetDate = item.row.targetDate;
+        if (editingSpec && nextTargetDate) {
+          const dateField = editingSpec.fields.find(
+            (f) =>
+              f.type === "date" &&
+              typeof cleanValues[f.id] === "string" &&
+              String(cleanValues[f.id]).trim() !== "",
+          );
+          if (dateField) {
+            nextTargetDate = String(cleanValues[dateField.id]).trim();
+          }
+        }
         return {
           ...item,
           row: {
             ...item.row,
             values: cleanValues,
             ...(result.direction ? { direction: result.direction } : {}),
+            ...(nextTargetDate ? { targetDate: nextTargetDate } : {}),
             unsure: undefined,
             uncertain: undefined,
           },
@@ -614,8 +628,20 @@ export function CheckList({
                           >
                             <div class="wu-checklist-badges">
                               {row.mode === "update" && row.part !== PEOPLE_PART && (
-                                <span class="wu-badge wu-badge--accent">
-                                  {strings.updated}
+                                <span
+                                  class="wu-badge wu-badge--accent"
+                                  data-testid="checklist-update-badge"
+                                >
+                                  {row.targetDate
+                                    ? formatUpdatesEntryLabel(
+                                        formatShortDate(
+                                          row.targetDate,
+                                          now,
+                                          targetDoc.lang,
+                                        ),
+                                        targetDoc.lang,
+                                      )
+                                    : strings.updated}
                                 </span>
                               )}
                               {directionLabel && (

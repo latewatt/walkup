@@ -63,7 +63,7 @@ describe("who hasn't paid", () => {
     expect(shown).toMatchObject({ headline: "2", label: "Unpaid", detail: "Ravi: ₹800, Sana: ₹500" });
   });
 
-  it("goes by the paid box in a list, and leaves out a box nobody filled in", () => {
+  it("goes by the paid box in a list, and counts a blank box as unpaid", () => {
     const list = parseSpec({
       v: 1, kind: "list", name: "Rent", lang: "en-IN", icon: "home", settings: [],
       fields: [
@@ -84,7 +84,7 @@ describe("who hasn't paid", () => {
       { id: "3", created: now.getTime(), values: { who: "Neha", rent: 11000 } },
     ];
     const ask = (ref?: string) => answerLookup(list.value, { records, settings: {} }, { what: "who", ...(ref ? { ref } : {}) }, now).items;
-    expect(ask()).toEqual(["Vishal: ₹9,500"]);
+    expect(ask()).toEqual(["Neha: ₹11,000", "Vishal: ₹9,500"]);
     expect(ask("got")).toEqual(["Rahul: ₹8,000"]);
   });
 });

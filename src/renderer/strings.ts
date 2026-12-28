@@ -2731,3 +2731,65 @@ export function formatKeepAllLabel(
       return `Keep all ${n}`;
   }
 }
+
+export function formatUpdatesEntryLabel(
+  dateText: string,
+  lang: AppSpec["lang"] | string,
+): string {
+  const ui = resolveUiLang(lang);
+  switch (ui) {
+    case "hi":
+      return `${dateText} की एंट्री बदलेगी`;
+    case "kn":
+      return `${dateText} ದಾಖಲೆ ಬದಲಾಗುತ್ತದೆ`;
+    case "ta":
+      return `${dateText} பதிவு மாறும்`;
+    case "te":
+      return `${dateText} నమోదు మారుతుంది`;
+    case "bn":
+      return `${dateText} এর হিসাব বদলাবে`;
+    case "mr":
+      return `${dateText} ची नोंद बदलेल`;
+    case "gu":
+      return `${dateText} ની નોંધ બદલાશે`;
+    case "ml":
+      return `${dateText} രേഖ മാറും`;
+    case "pa":
+      return `${dateText} ਵਾਲਾ ਇੰਦਰਾਜ ਬਦਲੇਗਾ`;
+    case "od":
+      return `${dateText} ର ହିସାବ ବଦଳିବ`;
+    default:
+      return `Updates ${dateText}`;
+  }
+}
+
+export function formatCheckWhereBelong(
+  summary: string,
+  lang: AppSpec["lang"] | string,
+): string {
+  const ui = resolveUiLang(lang);
+  switch (ui) {
+    case "hi":
+      return `जाँचें कि ये किस हिस्से में जाएँगे: ${summary}`;
+    case "kn":
+      return `ಇವು ಯಾವ ಭಾಗಕ್ಕೆ ಸೇರುತ್ತವೆ ಪರಿಶೀಲಿಸಿ: ${summary}`;
+    case "ta":
+      return `இவை எந்தப் பகுதியில் சேரும் எனப் பார்க்கவும்: ${summary}`;
+    case "te":
+      return `ఇవి ఏ భాగంలోకి వస్తాయో చూడండి: ${summary}`;
+    case "bn":
+      return `এগুলো কোন অংশে যাবে তা দেখুন: ${summary}`;
+    case "mr":
+      return `हे कोणत्या भागात जाईल ते तपासा: ${summary}`;
+    case "gu":
+      return `આ કયા ભાગમાં જશે તે તપાસો: ${summary}`;
+    case "ml":
+      return `ഇവ ഏത് ഭാഗത്താണ് ചേരേണ്ടതെന്ന് പരിശോധിക്കുക: ${summary}`;
+    case "pa":
+      return `ਜਾਂਚ ਕਰੋ ਕਿ ਇਹ ਕਿਸ ਹਿੱਸੇ ਵਿੱਚ ਜਾਣਗੇ: ${summary}`;
+    case "od":
+      return `ଏଗୁଡ଼ିକ କେଉଁ ଅଂଶରେ ଯିବ ଯାଞ୍ଚ କରନ୍ତୁ: ${summary}`;
+    default:
+      return `Check where these belong: ${summary}`;
+  }
+}

@@ -14,6 +14,7 @@ import {
   canSave,
   computePersonBalances,
   effectiveSettings,
+  entryMoment,
   withComputed,
 } from "../logic";
 import type {
@@ -33,8 +34,10 @@ import {
   deleteAppData,
   loadMeta,
   loadRecords,
-  replaceAppData,
+  replaceManyAppData,
+  type AppDataReplacement,
 } from "../renderer/store";
+import { formatCheckWhereBelong } from "../renderer/strings";
 import {
   getDirectAppAlias,
   removeAppAlias,
@@ -119,11 +122,163 @@ export interface MigrateDocResult {
   unusedLines: string[];
 }
 
+function textMatchesPartName(text: string, partName: string): boolean {
+  const a = text.trim().toLocaleLowerCase();
+  const b = partName.trim().toLocaleLowerCase();
+  if (!a || !b) return false;
+  if (a === b) return true;
+  const wordsOf = (s: string) =>
+    s.split(/[^\p{L}\p{M}\p{N}]+/u).filter((w) => w.length >= 2);
+  const aw = wordsOf(a);
+  const bw = wordsOf(b);
+  if (aw.length === 0 || bw.length === 0) return false;
+  const stem = (w: string) =>
+    w.length > 3 && w.endsWith("s") ? w.slice(0, -1) : w;
+  return aw.some((x) => bw.some((y) => x === y || stem(x) === stem(y)));
+}
+
+const GOT_MEANING_WORDS = [
+  "income",
+  "incomes",
+  "received",
+  "receipt",
+  "receipts",
+  "sale",
+  "sales",
+  "earning",
+  "earnings",
+  "collection",
+  "credit",
+  "inflow",
+  "आय",
+  "कमाई",
+  "बिक्री",
+  "जमा",
+  "मिला",
+];
+
+const GAVE_MEANING_WORDS = [
+  "expense",
+  "expenses",
+  "spent",
+  "spending",
+  "cost",
+  "costs",
+  "outflow",
+  "debit",
+  "purchase",
+  "purchases",
+  "खर्च",
+  "खर्चा",
+  "दिया",
+  "उधार",
+];
+
+function partSimilarityScore(oldPart: AppPart, newPart: AppPart): number {
+  if (oldPart.spec.kind !== newPart.spec.kind) return -1;
+  let score = 0;
+  if (normalizeLabel(oldPart.spec.name) === normalizeLabel(newPart.spec.name)) {
+    score += 3;
+  }
+
+  if (oldPart.spec.kind === "calculator") {
+    score += 2;
+    const oldRates = oldPart.spec.calculator?.rates ?? [];
+    const newRates = newPart.spec.calculator?.rates ?? [];
+    for (const or of oldRates) {
+      if (newRates.some((nr) => nr.id === or.id)) score += 3;
+      else if (
+        newRates.some(
+          (nr) => normalizeLabel(nr.label) === normalizeLabel(or.label),
+        )
+      ) {
+        score += 2;
+      }
+    }
+  } else if (oldPart.spec.kind === "counter") {
+    score += 2;
+    const oldItems = oldPart.spec.counter?.items ?? [];
+    const newItems = newPart.spec.counter?.items ?? [];
+    for (const oi of oldItems) {
+      if (newItems.some((ni) => ni.id === oi.id)) score += 3;
+      else if (
+        newItems.some(
+          (ni) => normalizeLabel(ni.label) === normalizeLabel(oi.label),
+        )
+      ) {
+        score += 2;
+      }
+    }
+  } else if (
+    oldPart.spec.kind === "timer" ||
+    oldPart.spec.kind === "turns"
+  ) {
+    score += 2;
+  }
+
+  for (const os of oldPart.spec.settings) {
+    if (
+      newPart.spec.settings.some(
+        (ns) => ns.id === os.id && ns.type === os.type,
+      )
+    ) {
+      score += 2;
+    }
+  }
+
+  const usedNew = new Set<string>();
+  for (const ofield of oldPart.spec.fields) {
+    if (ofield.formula !== undefined) continue;
+    const exact = newPart.spec.fields.find(
+      (nf) =>
+        nf.formula === undefined &&
+        !usedNew.has(nf.id) &&
+        nf.id === ofield.id &&
+        nf.type === ofield.type,
+    );
+    if (exact) {
+      usedNew.add(exact.id);
+      score += 3;
+      continue;
+    }
+    const byLabel = newPart.spec.fields.find(
+      (nf) =>
+        nf.formula === undefined &&
+        !usedNew.has(nf.id) &&
+        nf.type === ofield.type &&
+        normalizeLabel(nf.label) === normalizeLabel(ofield.label),
+    );
+    if (byLabel) {
+      usedNew.add(byLabel.id);
+      score += 2;
+    }
+  }
+
+  return score;
+}
+
+function summarizeAmbiguousRecord(
+  spec: AppSpec,
+  rec: AppRecord,
+): string {
+  const pieces: string[] = [];
+  for (const f of spec.fields) {
+    if (f.formula !== undefined) continue;
+    const val = rec.values[f.id];
+    if (!hasValue(val)) continue;
+    pieces.push(formatUnusedVal(f.type, val));
+    if (pieces.length >= 2) break;
+  }
+  return pieces.join(" ") || rec.id;
+}
+
 /**
  * Pure migration of records & metadata when `TellReply.design` changes an app.
- * - A part with the same id keeps its records through the existing `applyChange`.
- * - When a plain app became parts, or a part was split, copies each old record into
- *   every new part that can hold it (same id and type, or same type and same label).
+ * - A surviving part (same id, else matched uniquely by kind and boxes) keeps its
+ *   records and metadata whole through `applyChange`.
+ * - When a part is split, each record goes to ONE competing new part only (chosen by
+ *   separator field/direction, else most matched values, else first equal part with
+ *   a note in `unusedLines`). Disjoint non-person fields and people facts still map cleanly.
  * - Any saved value that fits nowhere in the new design is returned as a visible unused line.
  * Never mutates inputs and never loses a record.
  */
@@ -136,10 +291,10 @@ export function migrateDocData(
   const oldParts = partsOf(oldDoc);
   const newParts = partsOf(newDoc);
   const oldPartById = new Map(oldParts.map((p) => [p.id, p]));
-  const newPartById = new Map(newParts.map((p) => [p.id, p]));
 
   const nextData: DocData = {};
   const unusedLines: string[] = [];
+  const ambiguousSummaries: string[] = [];
 
   for (const np of newParts) {
     nextData[np.id] = { records: [], meta: {} };
@@ -148,24 +303,78 @@ export function migrateDocData(
     nextData[PEOPLE_PART] = { records: [], meta: {} };
   }
 
-  // 1. Same-id parts migrate through the existing `applyChange`
+  // 1a. Same-id parts migrate through the existing `applyChange`
+  const matchedOldPartIds = new Set<string>();
+  const matchedNewPartIds = new Set<string>();
   const keptFieldIdsByOldPart = new Map<string, Set<string>>();
-  for (const np of newParts) {
-    const op = oldPartById.get(np.id);
-    if (!op) continue;
+
+  const migrateWholePair = (op: AppPart, np: AppPart, sameId: boolean) => {
     const src = oldData[op.id] ?? { records: [], meta: {} };
+    const kept = new Set<string>();
+    const remapOldToNew = new Map<string, string>();
+    const usedNewIds = new Set<string>();
+
+    for (const ofield of op.spec.fields) {
+      if (ofield.formula !== undefined) continue;
+      const exact = np.spec.fields.find(
+        (nf) =>
+          nf.formula === undefined &&
+          !usedNewIds.has(nf.id) &&
+          nf.id === ofield.id &&
+          nf.type === ofield.type,
+      );
+      if (exact) {
+        kept.add(ofield.id);
+        usedNewIds.add(exact.id);
+      }
+    }
+
+    // When moving between different part ids (e.g. plain <-> parts), also map same type + same label
+    if (!sameId) {
+      for (const ofield of op.spec.fields) {
+        if (ofield.formula !== undefined || kept.has(ofield.id)) continue;
+        const byLabel = np.spec.fields.find(
+          (nf) =>
+            nf.formula === undefined &&
+            !usedNewIds.has(nf.id) &&
+            nf.type === ofield.type &&
+            normalizeLabel(nf.label) === normalizeLabel(ofield.label),
+        );
+        if (byLabel) {
+          kept.add(ofield.id);
+          usedNewIds.add(byLabel.id);
+          remapOldToNew.set(ofield.id, byLabel.id);
+        }
+      }
+    }
+
+    const inputRecords: AppRecord[] =
+      remapOldToNew.size === 0
+        ? src.records
+        : src.records.map((rec) => {
+            const nextVals: Record<string, FieldValue> = { ...rec.values };
+            for (const [oldId, newId] of remapOldToNew.entries()) {
+              if (oldId in nextVals && !(newId in nextVals)) {
+                nextVals[newId] = nextVals[oldId];
+                delete nextVals[oldId];
+              }
+            }
+            return { ...rec, values: nextVals };
+          });
+
     const migrated = applyChange(
       op.spec,
       np.spec,
-      src.records,
+      inputRecords,
       src.meta.settings ?? {},
       {
-        pruneHidden: false,
+        pruneHidden: !sameId,
         ratePrices: src.meta.ratePrices,
         turn: src.meta.turn,
         now,
       },
     );
+
     nextData[np.id] = {
       records: migrated.records,
       meta: {
@@ -179,15 +388,61 @@ export function migrateDocData(
           : {}),
       },
     };
-    const kept = new Set<string>();
-    const oldFieldMap = new Map(op.spec.fields.map((f) => [f.id, f]));
-    for (const nf of np.spec.fields) {
-      const ofield = oldFieldMap.get(nf.id);
-      if (ofield && ofield.type === nf.type) {
-        kept.add(ofield.id);
+    keptFieldIdsByOldPart.set(op.id, kept);
+    matchedOldPartIds.add(op.id);
+    matchedNewPartIds.add(np.id);
+  };
+
+  for (const np of newParts) {
+    const op = oldPartById.get(np.id);
+    if (!op) continue;
+    migrateWholePair(op, np, true);
+  }
+
+  // 1b. Surviving part match when ids changed (parts -> plain, plain -> parts, or renamed part id):
+  //     match by kind and boxes only when the target match is unambiguous (so splits still go to Step 3).
+  const unmatchedOld = oldParts.filter((op) => !matchedOldPartIds.has(op.id));
+  const unmatchedNew = newParts.filter((np) => !matchedNewPartIds.has(np.id));
+
+  if (unmatchedOld.length > 0 && unmatchedNew.length > 0) {
+    if (!isPartsApp(newDoc) && unmatchedNew.length === 1) {
+      // Parts app -> plain app: find the best surviving old part of the same kind
+      const np = unmatchedNew[0]!;
+      const scored = unmatchedOld
+        .map((op) => ({ op, score: partSimilarityScore(op, np) }))
+        .filter((x) => x.score > 0)
+        .sort((a, b) => b.score - a.score);
+      if (
+        scored.length === 1 ||
+        (scored.length > 1 && scored[0]!.score > scored[1]!.score)
+      ) {
+        migrateWholePair(scored[0]!.op, np, false);
+      }
+    } else {
+      // Plain -> parts (or parts -> parts with changed ids): match only when an old part
+      // has a unique same-kind destination among unmatched new parts (never hijacking a split).
+      for (const op of unmatchedOld) {
+        if (matchedOldPartIds.has(op.id)) continue;
+        const candidates = unmatchedNew
+          .filter((np) => !matchedNewPartIds.has(np.id))
+          .map((np) => ({ np, score: partSimilarityScore(op, np) }))
+          .filter((x) => x.score > 0);
+        if (candidates.length !== 1) continue;
+        const np = candidates[0]!.np;
+        const competingOlds = unmatchedOld
+          .filter((other) => !matchedOldPartIds.has(other.id))
+          .map((other) => ({ other, score: partSimilarityScore(other, np) }))
+          .filter((x) => x.score > 0)
+          .sort((a, b) => b.score - a.score);
+        if (
+          competingOlds[0]?.other.id === op.id &&
+          (competingOlds.length === 1 ||
+            competingOlds[0]!.score > competingOlds[1]!.score)
+        ) {
+          migrateWholePair(op, np, false);
+        }
       }
     }
-    keptFieldIdsByOldPart.set(op.id, kept);
   }
 
   // 2. Migrate existing `people` store if both old and new docs have people
@@ -267,17 +522,22 @@ export function migrateDocData(
   }
 
   // Helper: map fields from an old part record into a destination part
+  type MappedMatch = {
+    destPart: AppPart;
+    values: Record<string, FieldValue>;
+    matchedOldIds: string[];
+    nonPersonOldIds: string[];
+    hasNonPersonMatch: boolean;
+  };
+
   const mapRecordToPart = (
     oldPart: AppPart,
     rec: AppRecord,
     destPart: AppPart,
-  ): {
-    values: Record<string, FieldValue>;
-    matchedOldIds: string[];
-    hasNonPersonMatch: boolean;
-  } => {
+  ): Omit<MappedMatch, "destPart"> => {
     const values: Record<string, FieldValue> = {};
     const matchedOldIds: string[] = [];
+    const nonPersonOldIds: string[] = [];
     let hasNonPersonMatch = false;
     const usedDestIds = new Set<string>();
 
@@ -309,46 +569,188 @@ export function migrateDocData(
         matchedOldIds.push(oldF.id);
         if (destF.type !== "person") {
           hasNonPersonMatch = true;
+          nonPersonOldIds.push(oldF.id);
         }
       }
     }
 
-    return { values, matchedOldIds, hasNonPersonMatch };
+    // Builtin numeric fields on calculator/counter parts when kind matches
+    if (oldPart.spec.kind === destPart.spec.kind) {
+      const builtins =
+        destPart.spec.kind === "calculator"
+          ? ["amount", "quantity"]
+          : destPart.spec.kind === "counter"
+            ? ["amount", "count"]
+            : [];
+      for (const b of builtins) {
+        if (hasValue(rec.values[b]) && !(b in values)) {
+          values[b] = rec.values[b];
+          matchedOldIds.push(b);
+          nonPersonOldIds.push(b);
+          hasNonPersonMatch = true;
+        }
+      }
+    }
+
+    return { values, matchedOldIds, nonPersonOldIds, hasNonPersonMatch };
+  };
+
+  // Pick ONE destination part when candidate parts compete for overlapping values.
+  const resolveCompetingMatches = (
+    oldPart: AppPart,
+    rec: AppRecord,
+    eligible: MappedMatch[],
+  ): { chosen: MappedMatch[]; consumedOldIds: string[] } => {
+    if (eligible.length <= 1) {
+      return { chosen: eligible, consumedOldIds: [] };
+    }
+
+    // If every candidate holds strictly disjoint non-person fields (e.g. amount -> Rent, issue -> Complaints),
+    // no value is duplicated across parts.
+    const seenNonPerson = new Set<string>();
+    let strictlyDisjoint = true;
+    for (const m of eligible) {
+      if (m.nonPersonOldIds.length === 0) {
+        strictlyDisjoint = false;
+        break;
+      }
+      for (const id of m.nonPersonOldIds) {
+        if (seenNonPerson.has(id)) {
+          strictlyDisjoint = false;
+          break;
+        }
+        seenNonPerson.add(id);
+      }
+      if (!strictlyDisjoint) break;
+    }
+    if (strictlyDisjoint) {
+      return { chosen: eligible, consumedOldIds: [] };
+    }
+
+    // Competing parts: a record may go to ONE new part only.
+    const consumedOldIds: string[] = [];
+
+    // 1. Yes/no field whose label or id matches exactly one candidate part's name
+    for (const oldF of oldPart.spec.fields) {
+      if (oldF.formula !== undefined || oldF.type !== "yesno") continue;
+      const val = rec.values[oldF.id];
+      if (typeof val !== "boolean") continue;
+      const matching = eligible.filter(
+        (m) =>
+          textMatchesPartName(oldF.label, m.destPart.spec.name) ||
+          textMatchesPartName(oldF.id, m.destPart.spec.name) ||
+          textMatchesPartName(oldF.id, m.destPart.id),
+      );
+      if (matching.length === 1) {
+        if (val === true) {
+          consumedOldIds.push(oldF.id);
+          return { chosen: [matching[0]!], consumedOldIds };
+        }
+        if (eligible.length === 2) {
+          const other = eligible.find((m) => m !== matching[0])!;
+          consumedOldIds.push(oldF.id);
+          return { chosen: [other], consumedOldIds };
+        }
+      }
+    }
+
+    // 2. Text field value whose value matches exactly one candidate part's name
+    for (const oldF of oldPart.spec.fields) {
+      if (oldF.formula !== undefined || oldF.type !== "text") continue;
+      const val = rec.values[oldF.id];
+      if (typeof val !== "string" || !val.trim()) continue;
+      const matching = eligible.filter(
+        (m) =>
+          textMatchesPartName(val, m.destPart.spec.name) ||
+          textMatchesPartName(val, m.destPart.id),
+      );
+      if (matching.length === 1) {
+        if (normalizeLabel(val) === normalizeLabel(matching[0]!.destPart.spec.name)) {
+          consumedOldIds.push(oldF.id);
+        }
+        return { chosen: [matching[0]!], consumedOldIds };
+      }
+    }
+
+    // 3. Balance direction whose label or meaning matches exactly one candidate part's name
+    if (oldPart.spec.kind === "balance" && oldPart.spec.balance && rec.direction) {
+      const dirLabel =
+        rec.direction === "got"
+          ? oldPart.spec.balance.got
+          : oldPart.spec.balance.gave;
+      const otherLabel =
+        rec.direction === "got"
+          ? oldPart.spec.balance.gave
+          : oldPart.spec.balance.got;
+      const byDirLabel = eligible.filter((m) =>
+        textMatchesPartName(dirLabel, m.destPart.spec.name),
+      );
+      if (byDirLabel.length === 1) {
+        return { chosen: [byDirLabel[0]!], consumedOldIds };
+      }
+      const byOtherLabel = eligible.filter((m) =>
+        textMatchesPartName(otherLabel, m.destPart.spec.name),
+      );
+      if (byOtherLabel.length === 1 && eligible.length === 2) {
+        const other = eligible.find((m) => m !== byOtherLabel[0])!;
+        return { chosen: [other], consumedOldIds };
+      }
+      const meaningWords =
+        rec.direction === "got" ? GOT_MEANING_WORDS : GAVE_MEANING_WORDS;
+      const byMeaning = eligible.filter((m) =>
+        meaningWords.some((w) => textMatchesPartName(w, m.destPart.spec.name)),
+      );
+      if (byMeaning.length === 1) {
+        return { chosen: [byMeaning[0]!], consumedOldIds };
+      }
+    }
+
+    // 4. Else the one part whose boxes hold the most of its values
+    const maxMatched = Math.max(...eligible.map((m) => m.matchedOldIds.length));
+    const top = eligible.filter((m) => m.matchedOldIds.length === maxMatched);
+    if (top.length === 1) {
+      return { chosen: [top[0]!], consumedOldIds };
+    }
+
+    // 5. Still can't be told: put in the first of the equal parts and note in unusedLines
+    ambiguousSummaries.push(summarizeAmbiguousRecord(oldPart.spec, rec));
+    return { chosen: [top[0]!], consumedOldIds };
   };
 
   // 3. Handle unmatched old parts (plain -> parts, or renamed/split parts)
-  //    AND split-out fields from parts that kept their id
-  const newlyAddedParts = newParts.filter((np) => !oldPartById.has(np.id));
+  //    AND split-out fields from parts that were already migrated whole in Step 1
+  const newlyAddedParts = newParts.filter((np) => !matchedNewPartIds.has(np.id));
 
   for (const oldPart of oldParts) {
     const srcRecords = oldData[oldPart.id]?.records ?? [];
     if (srcRecords.length === 0) continue;
 
-    const keptSameIdPart = newPartById.has(oldPart.id);
-    const keptInSameId = keptFieldIdsByOldPart.get(oldPart.id) ?? new Set<string>();
-    const candidateParts = keptSameIdPart ? newlyAddedParts : newParts;
+    const alreadyMigratedWhole = matchedOldPartIds.has(oldPart.id);
+    const keptInWhole = keptFieldIdsByOldPart.get(oldPart.id) ?? new Set<string>();
+    const candidateParts = alreadyMigratedWhole ? newlyAddedParts : newParts;
 
     for (const rec of srcRecords) {
-      const placedOldIds = new Set<string>(keptSameIdPart ? keptInSameId : []);
+      const placedOldIds = new Set<string>(alreadyMigratedWhole ? keptInWhole : []);
       const personName = extractPersonName(oldPart.spec, rec);
+      const recHasNonPersonValue = oldPart.spec.fields.some(
+        (f) =>
+          f.formula === undefined &&
+          f.type !== "person" &&
+          hasValue(rec.values[f.id]),
+      );
 
-      // First try mapping into every candidate part that holds meaningful fields
-      const matches: Array<{
-        destPart: AppPart;
-        values: Record<string, FieldValue>;
-        matchedOldIds: string[];
-        hasNonPersonMatch: boolean;
-      }> = [];
+      // Collect candidate parts that hold meaningful fields
+      const matches: MappedMatch[] = [];
 
       for (const destPart of candidateParts) {
         const mapped = mapRecordToPart(oldPart, rec, destPart);
         if (mapped.matchedOldIds.length === 0) continue;
 
-        // When a same-id part was split, only copy into a new part if at least one
+        // When a matched part was split, only copy into a new part if at least one
         // dropped (unkept) field from the old record landed in that new part
-        if (keptSameIdPart) {
+        if (alreadyMigratedWhole) {
           const carriesDroppedField = mapped.matchedOldIds.some(
-            (id) => !keptInSameId.has(id),
+            (id) => !keptInWhole.has(id),
           );
           if (!carriesDroppedField) continue;
         }
@@ -365,16 +767,16 @@ export function migrateDocData(
         return m.hasNonPersonMatch && canSave(m.destPart.spec, comp);
       });
 
+      const eligible: MappedMatch[] = [];
       for (const m of matches) {
         const destHasNonPersonFields = m.destPart.spec.fields.some(
           (f) => f.formula === undefined && f.type !== "person",
         );
-        // Avoid creating an empty complaint row just because `tenant` matched `person`,
-        // unless NO part held any non-person field for this record
+        // Avoid creating an empty shell row just because `tenant` matched `person`
         if (
           destHasNonPersonFields &&
           !m.hasNonPersonMatch &&
-          anyNonPersonTarget
+          (anyNonPersonTarget || recHasNonPersonValue)
         ) {
           continue;
         }
@@ -389,6 +791,19 @@ export function migrateDocData(
           continue;
         }
 
+        eligible.push({ ...m, values: computedValues });
+      }
+
+      const { chosen, consumedOldIds } = resolveCompetingMatches(
+        oldPart,
+        rec,
+        eligible,
+      );
+      for (const cid of consumedOldIds) {
+        placedOldIds.add(cid);
+      }
+
+      for (const m of chosen) {
         const existingIds = new Set(
           nextData[m.destPart.id]!.records.map((r) => r.id),
         );
@@ -400,9 +815,15 @@ export function migrateDocData(
           id: recId,
           created: rec.created,
           ...(rec.updated !== undefined ? { updated: rec.updated } : {}),
-          values: computedValues,
+          values: m.values,
           ...(m.destPart.spec.kind === "balance" && rec.direction
             ? { direction: rec.direction }
+            : {}),
+          ...(m.destPart.spec.kind === "calculator" && rec.billItems
+            ? { billItems: rec.billItems.map((it) => ({ ...it })) }
+            : {}),
+          ...(m.destPart.spec.kind === "counter" && rec.counterItemId
+            ? { counterItemId: rec.counterItemId }
             : {}),
           ...(m.destPart.spec.kind === "jobs" &&
           m.destPart.spec.jobs?.repeat !== "yearly"
@@ -460,6 +881,12 @@ export function migrateDocData(
         );
       }
     }
+  }
+
+  if (ambiguousSummaries.length > 0) {
+    unusedLines.push(
+      formatCheckWhereBelong(ambiguousSummaries.join(", "), newDoc.lang),
+    );
   }
 
   // Sort every part's records newest-first
@@ -560,28 +987,182 @@ function findUpdateKeyFieldId(spec: AppSpec): string | null {
 
 const isEmpty = (v: FieldValue | undefined) => v === undefined || v === null || v === "";
 
+function datesMatch(rowDate: string, recDate: string): boolean {
+  const a = rowDate.trim();
+  const b = recDate.trim();
+  if (!a || !b) return false;
+  if (a === b) return true;
+  if (a.length === 7 && b.startsWith(`${a}-`)) return true;
+  if (b.length === 7 && a.startsWith(`${b}-`)) return true;
+  return false;
+}
+
+function nonUntilDateFields(spec: AppSpec): AppSpec["fields"] {
+  return spec.fields.filter(
+    (f) =>
+      f.type === "date" &&
+      !spec.totals.some((t) => t.op === "until" && t.field === f.id),
+  );
+}
+
+function recordTargetDate(spec: AppSpec, rec: AppRecord): string {
+  for (const f of nonUntilDateFields(spec)) {
+    const raw = rec.values[f.id];
+    if (typeof raw === "string" && raw.trim()) return raw.trim();
+  }
+  for (const f of spec.fields) {
+    if (f.type !== "date") continue;
+    const raw = rec.values[f.id];
+    if (typeof raw === "string" && raw.trim()) return raw.trim();
+  }
+  return localDateKey(entryMoment(spec, rec));
+}
+
 /**
- * Which of a person's records is meant: the one about the same thing ("the tap"),
- * then one that is still open, then the newest.
+ * Picks which existing record of a person an update row refers to:
+ * 1. A date on the update matching exactly one record wins (or narrows the pool).
+ * 2. An amount on the update matching exactly one record wins (or narrows the pool).
+ * 3. Matching words in a text box win (or narrow the pool).
+ * 4. Among remaining open records, a unique open one wins; if several open ones fit
+ *    equally, picks the oldest open one and flags `ambiguous: true`.
+ */
+function pickUpdateCandidate(
+  spec: AppSpec,
+  own: readonly AppRecord[],
+  row: TellRow,
+): { target: AppRecord | undefined; ambiguous: boolean } {
+  if (own.length === 0) return { target: undefined, ambiguous: false };
+
+  let pool = [...own];
+  // A month was said that none of the entries is about: whichever is picked needs a look
+  let otherMonth = false;
+
+  // 1. Date match (exact YYYY-MM-DD or month prefix YYYY-MM)
+  const dateFields = spec.fields.filter(
+    (f) =>
+      f.type === "date" &&
+      typeof row.values[f.id] === "string" &&
+      String(row.values[f.id]).trim() !== "",
+  );
+  if (dateFields.length > 0) {
+    const dateMatches = pool.filter((r) =>
+      dateFields.every((f) => {
+        const rv = r.values[f.id];
+        const recDate =
+          typeof rv === "string" && rv.trim()
+            ? rv
+            : localDateKey(entryMoment(spec, r));
+        return datesMatch(String(row.values[f.id]), recDate);
+      }),
+    );
+    if (dateMatches.length === 1) {
+      return { target: dateMatches[0], ambiguous: false };
+    }
+    if (dateMatches.length > 1) {
+      pool = dateMatches;
+    }
+    otherMonth =
+      dateMatches.length === 0 &&
+      pool.every((r) =>
+        dateFields.some((f) => {
+          const rv = r.values[f.id];
+          return typeof rv === "string" && rv.trim() !== "" && rv.slice(0, 7) !== String(row.values[f.id]).slice(0, 7);
+        }),
+      );
+  }
+  if (pool.length === 1) return { target: pool[0], ambiguous: otherMonth };
+
+  // 2. Amount match (money fields)
+  const moneyFields = spec.fields.filter(
+    (f) =>
+      f.type === "money" &&
+      typeof row.values[f.id] === "number" &&
+      Number.isFinite(row.values[f.id] as number),
+  );
+  if (moneyFields.length > 0) {
+    const amountMatches = pool.filter((r) =>
+      moneyFields.every((f) => {
+        const rv = r.values[f.id];
+        return (
+          typeof rv === "number" &&
+          Number.isFinite(rv) &&
+          Math.abs(rv - Number(row.values[f.id])) < 0.005
+        );
+      }),
+    );
+    if (amountMatches.length === 1) {
+      return { target: amountMatches[0], ambiguous: otherMonth };
+    }
+    if (amountMatches.length > 1) {
+      pool = amountMatches;
+    }
+  }
+
+  // 3. Text word match ("the tap" -> "tap is leaking")
+  const words = (v: unknown) =>
+    typeof v === "string"
+      ? v
+          .toLocaleLowerCase()
+          .split(/[^\p{L}\p{M}\p{N}]+/u)
+          .filter((w) => w.length > 1)
+      : [];
+  const texts = spec.fields.filter((f) => f.type === "text");
+  const said = new Set(texts.flatMap((f) => words(row.values[f.id])));
+  if (said.size > 0) {
+    const textMatches = pool.filter((r) =>
+      texts.some((f) => words(r.values[f.id]).some((w) => said.has(w))),
+    );
+    if (textMatches.length === 1) {
+      return { target: textMatches[0], ambiguous: otherMonth };
+    }
+    if (textMatches.length > 1) {
+      pool = textMatches;
+    }
+  }
+
+  // 4. Open records: if marking paid/fixed/done, prefer open ones; oldest open if tied
+  const ticks = spec.fields.filter(
+    (f) => f.type === "yesno" && row.values[f.id] === true,
+  );
+  const isOpen =
+    ticks.length > 0
+      ? (r: AppRecord) => ticks.some((f) => r.values[f.id] !== true)
+      : spec.kind === "jobs" && row.done === true
+        ? (r: AppRecord) => !r.done
+        : null;
+
+  if (isOpen) {
+    const openRecs = pool.filter(isOpen);
+    if (openRecs.length === 1) {
+      return { target: openRecs[0], ambiguous: otherMonth };
+    }
+    if (openRecs.length > 1) {
+      openRecs.sort(
+        (a, b) =>
+          entryMoment(spec, a) - entryMoment(spec, b) || a.created - b.created,
+      );
+      return { target: openRecs[0], ambiguous: true };
+    }
+  }
+
+  // 5. Fallback: newest in remaining pool (ambiguous if multiple still fit equally)
+  pool.sort(
+    (a, b) =>
+      entryMoment(spec, b) - entryMoment(spec, a) || b.created - a.created,
+  );
+  return { target: pool[0], ambiguous: pool.length > 1 };
+}
+
+/**
+ * Which of a person's records is meant: matching date/amount/thing, then open
+ * (oldest open when tied), else newest.
  */
 function pickUpdated(
   spec: AppSpec,
   own: readonly AppRecord[],
   row: TellRow,
 ): AppRecord | undefined {
-  const words = (v: unknown) =>
-    typeof v === "string"
-      ? v.toLocaleLowerCase().split(/[^\p{L}\p{M}\p{N}]+/u).filter((w) => w.length > 1)
-      : [];
-  const ticks = spec.fields.filter((f) => f.type === "yesno" && row.values[f.id] === true);
-  const texts = spec.fields.filter((f) => f.type === "text");
-  const said = new Set(texts.flatMap((f) => words(row.values[f.id])));
-  const score = (r: AppRecord) =>
-    (texts.some((f) => words(r.values[f.id]).some((w) => said.has(w))) ? 2 : 0) +
-    (ticks.length > 0 && ticks.some((f) => r.values[f.id] !== true) ? 1 : 0);
-  let best: AppRecord | undefined;
-  for (const r of own) if (!best || score(r) > score(best)) best = r;
-  return best;
+  return pickUpdateCandidate(spec, own, row).target;
 }
 
 function applyRowToPartPure(
@@ -741,8 +1322,11 @@ function applyRowToPartPure(
 }
 
 /**
- * "Ravi has paid", without saying how much: what he still owes by our own sum is
- * filled in and marked, so the person checks it before anything is saved.
+ * Prepares a `TellReply` right before the check list opens:
+ * - "Ravi has paid", without saying how much: fills in what he still owes and marks it unsure.
+ * - For `mode: "update"` rows with multiple existing candidates for that person: attaches
+ *   `targetDate` so the check list names which entry will change, and when several records fit
+ *   equally (ambiguous), marks the row's boxes `unsure` so the person checks which one it is.
  */
 export function fillStillOwed(doc: AppDoc, data: DocData, reply: TellReply): TellReply {
   const owedNow = (row: TellRow) => {
@@ -756,17 +1340,78 @@ export function fillStillOwed(doc: AppDoc, data: DocData, reply: TellReply): Tel
   // He already owed it: "Ravi paid 300" only pays, it adds no new debt
   const said = reply.rows.filter((row) => !row.assumed || owedNow(row) < amountOf(row));
   const rows = said.map((row) => {
-    const spec = partsOf(doc).find((p) => p.id === row.part)?.spec;
+    const part =
+      partsOf(doc).find((p) => p.id === row.part) ??
+      (!isPartsApp(doc) ? partsOf(doc)[0] : undefined);
+    const spec = part?.spec;
+    let nextRow = row;
+
     const box = spec?.balance;
-    if (!spec || !box || row.direction !== "got" || row.values[box.amount] !== undefined) return row;
-    const name = row.values[box.person];
-    const owed = computePersonBalances(spec, data[row.part]?.records ?? []).find((p) => p.name === name);
-    if (!owed || owed.paise <= 0) return row;
-    return {
-      ...row,
-      values: { ...row.values, [box.amount]: owed.paise / 100 },
-      unsure: [...new Set([...(row.unsure ?? []), box.amount])],
-    };
+    if (spec && box && nextRow.direction === "got" && nextRow.values[box.amount] === undefined) {
+      const name = nextRow.values[box.person];
+      const owed = computePersonBalances(spec, data[part!.id]?.records ?? []).find((p) => p.name === name);
+      if (owed && owed.paise > 0) {
+        nextRow = {
+          ...nextRow,
+          values: { ...nextRow.values, [box.amount]: owed.paise / 100 },
+          unsure: [...new Set([...(nextRow.unsure ?? []), box.amount])],
+        };
+      }
+    }
+
+    if (spec && part && nextRow.mode === "update" && nextRow.part !== PEOPLE_PART) {
+      const keyFieldId = findUpdateKeyFieldId(spec);
+      const rawKey = keyFieldId ? nextRow.values[keyFieldId] : undefined;
+      const keyStr = typeof rawKey === "string" ? rawKey.trim() : "";
+      if (keyFieldId && keyStr) {
+        const recs = data[part.id]?.records ?? [];
+        const own = recs.filter((r) => {
+          const rv = r.values[keyFieldId];
+          return typeof rv === "string" && namesMatchExact(rv, keyStr);
+        });
+        if (own.length > 0) {
+          const { target, ambiguous } = pickUpdateCandidate(spec, own, nextRow);
+          if (target && (own.length > 1 || ambiguous)) {
+            const targetDate = recordTargetDate(spec, target);
+            if (ambiguous) {
+              const nextValues: Record<string, string | number | boolean> = {
+                ...nextRow.values,
+              };
+              const dateFields = nonUntilDateFields(spec);
+              if (dateFields.length === 1) {
+                const df = dateFields[0]!;
+                const tv = target.values[df.id];
+                if (
+                  isEmpty(nextValues[df.id]) &&
+                  typeof tv === "string" &&
+                  tv.trim()
+                ) {
+                  nextValues[df.id] = tv.trim();
+                }
+              }
+              nextRow = {
+                ...nextRow,
+                values: nextValues,
+                targetDate,
+                unsure: [
+                  ...new Set([
+                    ...(nextRow.unsure ?? []),
+                    ...Object.keys(nextValues),
+                  ]),
+                ],
+              };
+            } else {
+              nextRow = {
+                ...nextRow,
+                targetDate,
+              };
+            }
+          }
+        }
+      }
+    }
+
+    return nextRow;
   });
   return { ...reply, rows };
 }
@@ -917,11 +1562,77 @@ export interface TellCommitSnapshot {
   newAppId: string;
   newDoc: AppDoc;
   newPublicOrigin: string | null;
+  /** Exact post-commit state of every part/people, used so Undo only reverts what this telling did. */
+  afterData: DocData;
+}
+
+const appWriteQueues = new Map<string, Promise<void>>();
+
+function withAppWriteLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
+  const prev = appWriteQueues.get(key) ?? Promise.resolve();
+  const run = prev.catch(() => {}).then(fn);
+  const tail = run.then(
+    () => {},
+    () => {},
+  );
+  appWriteQueues.set(key, tail);
+  void tail.then(() => {
+    if (appWriteQueues.get(key) === tail) {
+      appWriteQueues.delete(key);
+    }
+  });
+  return run;
+}
+
+function stableJsonEqual(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (
+    typeof a !== typeof b ||
+    a === null ||
+    b === null ||
+    typeof a !== "object"
+  ) {
+    return false;
+  }
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) {
+      return false;
+    }
+    for (let i = 0; i < a.length; i++) {
+      if (!stableJsonEqual(a[i], b[i])) return false;
+    }
+    return true;
+  }
+  const objA = a as Record<string, unknown>;
+  const objB = b as Record<string, unknown>;
+  const keysA = Object.keys(objA).filter((k) => objA[k] !== undefined);
+  const keysB = Object.keys(objB).filter((k) => objB[k] !== undefined);
+  if (keysA.length !== keysB.length) return false;
+  for (const k of keysA) {
+    if (!Object.hasOwn(objB, k) || !stableJsonEqual(objA[k], objB[k])) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function recordsEqual(a: AppRecord, b: AppRecord): boolean {
+  return (
+    a.id === b.id &&
+    (a.direction ?? null) === (b.direction ?? null) &&
+    Boolean(a.done) === Boolean(b.done) &&
+    (a.doneAt ?? null) === (b.doneAt ?? null) &&
+    (a.counterItemId ?? null) === (b.counterItemId ?? null) &&
+    Boolean(a.sample) === Boolean(b.sample) &&
+    stableJsonEqual(a.values, b.values) &&
+    stableJsonEqual(a.billItems ?? null, b.billItems ?? null)
+  );
 }
 
 /**
- * Persists a kept `TellReply` to device storage and returns a snapshot so ONE undo
- * puts every record, person, design, and alias back exactly as before.
+ * Persists a kept `TellReply` to device storage atomically across all parts and people,
+ * serialized per app so concurrent saves never overwrite each other, and returns a snapshot
+ * so Undo reverts only what this telling did.
  */
 export async function commitTellToStore(
   oldAppId: string,
@@ -933,68 +1644,216 @@ export async function commitTellToStore(
   snapshot: TellCommitSnapshot;
   result: ApplyTellResult;
 }> {
-  const oldData = await loadDocDataFromStore(oldAppId, oldDoc);
-  const prevAlias = getDirectAppAlias(oldAppId);
-  const result = applyTellPure(oldDoc, oldData, reply, {
-    now,
-    sample: opts?.sample,
+  return withAppWriteLock(oldAppId, async () => {
+    const oldData = await loadDocDataFromStore(oldAppId, oldDoc);
+    const prevAlias = getDirectAppAlias(oldAppId);
+    const result = applyTellPure(oldDoc, oldData, reply, {
+      now,
+      sample: opts?.sample,
+    });
+
+    const newAppId = reply.design?.id ?? oldAppId;
+    const newDoc = result.doc;
+    const newPublicOrigin = reply.design?.publicOrigin ?? null;
+
+    const targetPartIds = partsOf(newDoc).map((p) => p.id);
+    if (isPartsApp(newDoc) && newDoc.people) {
+      targetPartIds.push(PEOPLE_PART);
+    }
+
+    const replacements: AppDataReplacement[] = targetPartIds.map((partId) => {
+      const storeKey = partStoreId(newAppId, newDoc, partId);
+      const bucket = result.data[partId] ?? { records: [], meta: {} };
+      return {
+        appId: storeKey,
+        records: bucket.records,
+        meta: bucket.meta,
+      };
+    });
+
+    await replaceManyAppData(replacements);
+
+    if (reply.design && newAppId !== oldAppId) {
+      saveCachedSpec(newAppId, newDoc);
+      setAppAlias(oldAppId, newAppId);
+    }
+
+    return {
+      snapshot: {
+        oldAppId,
+        oldDoc,
+        oldData,
+        prevAlias,
+        newAppId,
+        newDoc,
+        newPublicOrigin,
+        afterData: cloneDocData(result.data),
+      },
+      result,
+    };
   });
-
-  const newAppId = reply.design?.id ?? oldAppId;
-  const newDoc = result.doc;
-  const newPublicOrigin = reply.design?.publicOrigin ?? null;
-
-  const targetPartIds = partsOf(newDoc).map((p) => p.id);
-  if (isPartsApp(newDoc) && newDoc.people) {
-    targetPartIds.push(PEOPLE_PART);
-  }
-
-  for (const partId of targetPartIds) {
-    const storeKey = partStoreId(newAppId, newDoc, partId);
-    const bucket = result.data[partId] ?? { records: [], meta: {} };
-    await replaceAppData(storeKey, bucket.records, bucket.meta);
-  }
-
-  if (reply.design && newAppId !== oldAppId) {
-    saveCachedSpec(newAppId, newDoc);
-    setAppAlias(oldAppId, newAppId);
-  }
-
-  return {
-    snapshot: {
-      oldAppId,
-      oldDoc,
-      oldData,
-      prevAlias,
-      newAppId,
-      newDoc,
-      newPublicOrigin,
-    },
-    result,
-  };
 }
 
 /**
- * Restores every part, person, design cache, and alias back to the exact state
- * before `commitTellToStore`.
+ * Undoes only what `commitTellToStore` did:
+ * - Removes records the telling added.
+ * - Restores records the telling changed ONLY if they are still as the telling left them.
+ * - Leaves untouched records (including later edits) and records added after the telling intact.
+ * - On a design change, restores the old design/alias while migrating back any records added
+ *   or edited after the design change so nothing done later is lost.
  */
 export async function undoTellFromStore(
   snapshot: TellCommitSnapshot,
 ): Promise<void> {
-  const { oldAppId, oldDoc, oldData, prevAlias, newAppId, newDoc } = snapshot;
+  const {
+    oldAppId,
+    oldDoc,
+    oldData,
+    prevAlias,
+    newAppId,
+    newDoc,
+    afterData,
+  } = snapshot;
 
-  const oldPartIds = partsOf(oldDoc).map((p) => p.id);
-  if (isPartsApp(oldDoc) && oldDoc.people) {
-    oldPartIds.push(PEOPLE_PART);
-  }
+  return withAppWriteLock(oldAppId, async () => {
+    const oldPartIds = partsOf(oldDoc).map((p) => p.id);
+    if (isPartsApp(oldDoc) && oldDoc.people) {
+      oldPartIds.push(PEOPLE_PART);
+    }
 
-  for (const partId of oldPartIds) {
-    const storeKey = partStoreId(oldAppId, oldDoc, partId);
-    const bucket = oldData[partId] ?? { records: [], meta: {} };
-    await replaceAppData(storeKey, bucket.records, bucket.meta);
-  }
+    if (newAppId === oldAppId) {
+      const curData = await loadDocDataFromStore(oldAppId, oldDoc);
+      const replacements: AppDataReplacement[] = [];
 
-  if (newAppId !== oldAppId) {
+      for (const partId of oldPartIds) {
+        const oldBucket = oldData[partId] ?? { records: [], meta: {} };
+        const afterBucket = afterData?.[partId] ?? oldBucket;
+        const curBucket = curData[partId] ?? { records: [], meta: {} };
+
+        const oldById = new Map(oldBucket.records.map((r) => [r.id, r]));
+        const afterById = new Map(afterBucket.records.map((r) => [r.id, r]));
+        const curById = new Map(curBucket.records.map((r) => [r.id, r]));
+
+        const nextRecords: AppRecord[] = [];
+        for (const cur of curBucket.records) {
+          const oldRec = oldById.get(cur.id);
+          const afterRec = afterById.get(cur.id);
+
+          if (!oldRec && afterRec) {
+            // Added by the telling -> remove it
+            continue;
+          }
+          if (oldRec && afterRec && !recordsEqual(oldRec, afterRec)) {
+            // Changed by the telling -> restore old ONLY if still as the telling left it
+            nextRecords.push(
+              recordsEqual(cur, afterRec) ? cloneRecord(oldRec) : cur,
+            );
+            continue;
+          }
+          // Untouched by the telling (possibly edited later) or added after the telling -> leave as-is
+          nextRecords.push(cur);
+        }
+
+        // Restore any record removed/merged by the telling (e.g. a rename merge in people)
+        for (const oldRec of oldBucket.records) {
+          if (!afterById.has(oldRec.id) && !curById.has(oldRec.id)) {
+            nextRecords.push(cloneRecord(oldRec));
+          }
+        }
+
+        nextRecords.sort((a, b) => b.created - a.created);
+
+        const metaChangedByTell = !stableJsonEqual(
+          oldBucket.meta,
+          afterBucket.meta,
+        );
+        const nextMeta =
+          metaChangedByTell && stableJsonEqual(curBucket.meta, afterBucket.meta)
+            ? cloneMeta(oldBucket.meta)
+            : curBucket.meta;
+
+        replacements.push({
+          appId: partStoreId(oldAppId, oldDoc, partId),
+          records: nextRecords,
+          meta: nextMeta,
+        });
+      }
+
+      await replaceManyAppData(replacements);
+      return;
+    }
+
+    // Design change undo: preserve any records added or edited on `newAppId` after the telling
+    const newPartIds = partsOf(newDoc).map((p) => p.id);
+    if (isPartsApp(newDoc) && newDoc.people) {
+      newPartIds.push(PEOPLE_PART);
+    }
+
+    const curNewData = await loadDocDataFromStore(newAppId, newDoc);
+    const deltaNewData: DocData = {};
+    let hasPostTellChanges = false;
+
+    for (const partId of newPartIds) {
+      const curBucket = curNewData[partId] ?? { records: [], meta: {} };
+      const afterBucket = afterData?.[partId] ?? { records: [], meta: {} };
+      const afterById = new Map(afterBucket.records.map((r) => [r.id, r]));
+      const changed: AppRecord[] = [];
+      for (const cur of curBucket.records) {
+        const afterRec = afterById.get(cur.id);
+        if (!afterRec) {
+          changed.push(cloneRecord(cur));
+          hasPostTellChanges = true;
+        } else if (!recordsEqual(cur, afterRec)) {
+          changed.push(cloneRecord(cur));
+          hasPostTellChanges = true;
+        }
+      }
+      deltaNewData[partId] = { records: changed, meta: curBucket.meta };
+    }
+
+    const restoredOldData = cloneDocData(oldData);
+    for (const partId of oldPartIds) {
+      if (!restoredOldData[partId]) {
+        restoredOldData[partId] = { records: [], meta: {} };
+      }
+    }
+
+    if (hasPostTellChanges) {
+      const migratedBack = migrateDocData(newDoc, oldDoc, deltaNewData);
+      for (const partId of oldPartIds) {
+        const backBucket = migratedBack.data[partId];
+        if (!backBucket || backBucket.records.length === 0) continue;
+        const targetBucket = restoredOldData[partId]!;
+        for (const rec of backBucket.records) {
+          const existingIdx = targetBucket.records.findIndex(
+            (r) => r.id === rec.id,
+          );
+          if (existingIdx >= 0) {
+            const existing = targetBucket.records[existingIdx]!;
+            targetBucket.records[existingIdx] = {
+              ...existing,
+              ...rec,
+              values: { ...existing.values, ...rec.values },
+            };
+          } else {
+            targetBucket.records.push(rec);
+          }
+        }
+        targetBucket.records.sort((a, b) => b.created - a.created);
+      }
+    }
+
+    const replacements: AppDataReplacement[] = oldPartIds.map((partId) => {
+      const bucket = restoredOldData[partId] ?? { records: [], meta: {} };
+      return {
+        appId: partStoreId(oldAppId, oldDoc, partId),
+        records: bucket.records,
+        meta: bucket.meta,
+      };
+    });
+
+    await replaceManyAppData(replacements);
+
     if (prevAlias) {
       setAppAlias(oldAppId, prevAlias);
     } else {
@@ -1002,13 +1861,9 @@ export async function undoTellFromStore(
     }
     saveCachedSpec(oldAppId, oldDoc);
 
-    const newPartIds = partsOf(newDoc).map((p) => p.id);
-    if (isPartsApp(newDoc) && newDoc.people) {
-      newPartIds.push(PEOPLE_PART);
-    }
     for (const partId of newPartIds) {
       const storeKey = partStoreId(newAppId, newDoc, partId);
       await deleteAppData(storeKey);
     }
-  }
+  });
 }
