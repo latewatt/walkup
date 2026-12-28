@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { isTopic, squareWithWords } from "../server/settle";
+import { isTopic, squareWithWords, withoutUnsaidProduct } from "../server/settle";
 import type { AppDoc } from "../src/parts";
+import type { AppSpec } from "../src/spec";
 import type { TellRow } from "../src/tell-types";
 
 const balance = {
@@ -47,5 +48,15 @@ describe("rows agree with what was said about each person", () => {
   it("what an account is about is nobody's name", () => {
     for (const t of ["Chit fund", "कमेटी का हिसाब", "हर महीने", "சீட்டு கணக்கு"]) expect(isTopic(t)).toBe(true);
     for (const t of ["Raju shop", "सुनीता", "Hari", "Gupta traders", "ರವಿ"]) expect(isTopic(t)).toBe(false);
+  });
+});
+
+describe("price times how many", () => {
+  const order = { v: 1, kind: "list", name: "Orders", lang: "en-IN", icon: "basket", settings: [], fields: [{ id: "who", label: "Customer", type: "person" }, { id: "qty", label: "How many", type: "number" }, { id: "price", label: "Price", type: "money" }, { id: "total", label: "Total", type: "money", formula: "qty * price" }], totals: [{ id: "all", label: "All", op: "sum", plus: ["total"], minus: [], period: "all" }], action: { label: "Add" } } as unknown as AppSpec;
+  it("is only worked out when they gave the price of one", () => {
+    const flat = withoutUnsaidProduct(order, "Lakshmi 2 blouses 800 rupees");
+    expect(flat.fields.map((f) => [f.id, f.formula])).toEqual([["who", undefined], ["qty", undefined], ["price", undefined]]);
+    expect(flat.totals[0]!.plus).toEqual(["price"]);
+    for (const t of ["2 blouses, 400 each", "2 लीटर, 60 रुपये लीटर", "ಪ್ರತಿ ಲೀಟರ್ 60"]) expect(withoutUnsaidProduct(order, t)).toBe(order);
   });
 });

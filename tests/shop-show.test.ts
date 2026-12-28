@@ -208,7 +208,7 @@ describe("shop strips and say-back show what was really said", () => {
         kind: "list",
         name: "Tailor",
         lang: "en-IN",
-        icon: "shirt",
+        icon: "scissors",
         settings: [],
         fields: [
           { id: "customer", label: "Customer", type: "person", required: false },
@@ -256,7 +256,7 @@ describe("shop strips and say-back show what was really said", () => {
         kind: "list",
         name: "सिलाई",
         lang: "hi-IN",
-        icon: "shirt",
+        icon: "scissors",
         settings: [],
         fields: [
           { id: "customer", label: "ग्राहक", type: "person", required: false },

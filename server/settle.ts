@@ -1,5 +1,6 @@
 import { isPartsApp, partsOf, PEOPLE_PART, type AppDoc } from "../src/parts.js";
 import { loosePhoneticKey } from "../src/logic/names.js";
+import { parseSpec, type AppSpec } from "../src/spec.js";
 import type { TellRow } from "../src/tell-types.js";
 import { extractNumbersFromTranscript, normalizeIndicDigits } from "./numbers.js";
 
@@ -15,13 +16,39 @@ export const PAID_RE =
 /** "Has not paid", "still to give" */
 export const NOT_PAID_RE =
   /\b(?:not|no|never|hasn'?t|haven'?t|didn'?t|yet|unpaid|pending|due|owes?|left|remaining|nahi|nahin|baki|baaki)\b|नहीं|नही|नाही|बाकी|बाक़ी|नहि|বাকি|দেয়নি|না(?![\p{L}\p{M}])|બાકી|નથી|ਨਹੀਂ|ਬਾਕੀ|இல்ல|பாக்கி|கொடுக்கல|குடுக்கல|தரல|கட்டல|కాదు|లేదు|బాకీ|ఇవ్వలే|కట్టలే|ಇಲ್ಲ|ಬಾಕಿ|ಕೊಟ್ಟಿಲ್ಲ|ಕಟ್ಟಿಲ್ಲ|ഇല്ല|ബാക്കി|തന്നില്ല|ନାହିଁ|ବାକି/iu;
+const PER_ONE_RE =
+  /\b(?:each|per|apiece|rate|a (?:piece|litre|liter|kg|kilo|plate|cup|metre|meter|day|hour))\b|हर एक|प्रति|एक का|एक की|रेट|भाव|के हिसाब|दर से|प्रत्येक|প্রতি|দরে|દરેક|ભાવ|ਹਰ ਇੱਕ|ਭਾਅ|ஒண்ணு|ஒன்று|தலா|ரேட்|வீதம்|ఒక్కో|రేటు|ಪ್ರತಿ|ಒಂದಕ್ಕೆ|ರೇಟ್|തോതിൽ|ഓരോ|ପ୍ରତି|(?:₹\s?\d+|रुप[\p{L}\p{M}]*|rupees|rs)\s+(?:लीटर|किलो|पीस|litre|liter|kg|piece)/iu;
+/**
+ * "2 blouses, 800 rupees": 800 for both. An app that shows 1,600 says something nobody said,
+ * so price times how many is only kept when they gave a price for one.
+ */
+export function withoutUnsaidProduct(spec: AppSpec, text: string): AppSpec {
+  if (PER_ONE_RE.test(text)) return spec;
+  const field = (id: string) => spec.fields.find((f) => f.id === id);
+  for (const f of spec.fields) {
+    const m = /^\s*(\w+)\s*\*\s*(\w+)\s*$/.exec(f.formula ?? "");
+    const price = m && [field(m[1]!), field(m[2]!)].find((x) => x?.type === "money" && x.formula === undefined);
+    const count = m && [field(m[1]!), field(m[2]!)].find((x) => x?.type === "number" && x.formula === undefined);
+    if (!price || !count) continue;
+    const put = (ids: string[]) => [...new Set(ids.map((id) => (id === f.id ? price.id : id)))];
+    const next = parseSpec({
+      ...spec,
+      fields: spec.fields.filter((x) => x !== f).map((x) => (x === price ? { ...x, label: f.label } : x)),
+      totals: spec.totals.map((t) => ({ ...t, plus: put(t.plus), minus: put(t.minus) })),
+      ...(spec.group?.sum === f.id ? { group: { ...spec.group, sum: price.id } } : {}),
+    });
+    if (next.ok) return next.value;
+  }
+  return spec;
+}
+
 /** The work is ready. That says nothing about the money. */
 const READY_RE = /\b(?:done|ready|finished|completed|ho gaya|ho gaye|taiyar)\b|हो गए|हो गया|हो गई|तैयार|झाले|झाला|হয়ে গে|તૈયાર|થઈ ગય|ਤਿਆਰ|ਹੋ ਗ|முடிஞ்ச|ரெடி|தயார்|అయిపో|రెడీ|సిద్ధ|ಆಗಿದೆ|ಆಯ್ತು|ರೆಡಿ|ಮುಗಿ|തയ്യാർ|കഴിഞ്ഞു|ହୋଇଗ|ପ୍ରସ୍ତୁତ/iu;
 const ALL_RE = /\b(?:everyone|everybody|all|both|each)\b|सबने|सभी|दोनों|सगळ|दोघ|সবাই|বਧાએ|બધા|બંને|ਸਾਰ|ਦੋਵ|எல்லா|ரெண்டு பேர|అందర|ఇద్దర|ಎಲ್ಲ|ಇಬ್ಬರ|എല്ലാ|രണ്ടുപേര|ସମସ୍ତ/iu;
 
 /** Words that head an account. Nobody is called that. */
 const NOT_A_NAME_RE =
-  /(?<![\p{L}\p{M}])(?:tailor|maid|driver|teacher|milk|dairy|order|orders|दर्जी|टेलर|टेलरिंग|दूध|डेयरी|ड्राइवर|டெய்லர்|டைலர்|பால்|ಟೈಲರ್|ಹಾಲು|ಹಾಲಿನ|టైలర్|పాలు|দুধ|দর্জি|દૂધ|દરજી|ਦੁੱਧ|പാൽ|തയ്യൽ|society|building|apartments?|सोसाइटी|सोसायटी|accounts?|book|each|every|monthly|month|chit|fund|committee|rent|fees?|total|shop|tuition|maintenance|people|members?|tenants?|students?|customers?|everyone|हिसाब|खाता|किताब|हर|महीन\p{M}*|कमेटी|किराया|फीस|दुकान|उधार|कुल|सब|लोग|महिना|भाडे|हिशोब|হিসাব|প্রতি|মাস\p{M}*|ভাড়া|દર|મહિન\p{M}*|હિસાબ|ભાડું|ਹਿਸਾਬ|ਮਹੀਨ\p{M}*|ਹਰ|கணக்கு|கடை|சீட்டு|மாசம்|மாதம்|வாடகை|ஃபீஸ்|லெக்க|லெக்கம்|లెక్క|నెల|అద్దె|దుకాణం|చిట్|చీటీ|ಲೆಕ್ಕ|ತಿಂಗಳು|ಅಂಗಡಿ|ಬಾಡಿಗೆ|ಚೀಟಿ|ಫೀಸ್|കണക്ക്|മാസം|വാടക|ചിട്ടി|കട|ହିସାବ|ମାସ|ଭଡ଼ା)(?![\p{L}\p{M}])/iu;
+  /(?<![\p{L}\p{M}])(?:tailor|taylor|maid|driver|teacher|milk|dairy|order|orders|दर्जी|टेलर|टेलरिंग|दूध|डेयरी|ड्राइवर|டெய்லர்|டைலர்|பால்|ಟೈಲರ್|ಹಾಲು|ಹಾಲಿನ|టైలర్|పాలు|দুধ|দর্জি|દૂધ|દરજી|ਦੁੱਧ|പാൽ|തയ്യൽ|society|building|apartments?|सोसाइटी|सोसायटी|accounts?|book|each|every|monthly|month|chit|fund|committee|rent|fees?|total|shop|tuition|maintenance|people|members?|tenants?|students?|customers?|everyone|हिसाब|खाता|किताब|हर|महीन\p{M}*|कमेटी|किराया|फीस|दुकान|उधार|कुल|सब|लोग|महिना|भाडे|हिशोब|হিসাব|প্রতি|মাস\p{M}*|ভাড়া|દર|મહિન\p{M}*|હિસાબ|ભાડું|ਹਿਸਾਬ|ਮਹੀਨ\p{M}*|ਹਰ|கணக்கு|கடை|சீட்டு|மாசம்|மாதம்|வாடகை|ஃபீஸ்|லெக்க|லெக்கம்|లెక్క|నెల|అద్దె|దుకాణం|చిట్|చీటీ|ಲೆಕ್ಕ|ತಿಂಗಳು|ಅಂಗಡಿ|ಬಾಡಿಗೆ|ಚೀಟಿ|ಫೀಸ್|കണക്ക്|മാസം|വാടക|ചിട്ടി|കട|ହିସାବ|ମାସ|ଭଡ଼ା)(?![\p{L}\p{M}])/iu;
 const JOIN_RE = /^(?:the|a|my|of|for|in|का|की|के|मेरा|मेरी|ची|चा|चे|এর|ની|નો|નું|ਦਾ|ਦੀ|ನ|\d+)$/iu;
 const wordsOf = (s: string) => s.split(/[^\p{L}\p{M}\p{N}]+/u).filter(Boolean);
 /** Only such words in it. "Raju shop" is still somebody. */
@@ -57,6 +84,12 @@ const saidTimes = (n: number, text: string): number => {
   return written || (extractNumbersFromTranscript(text).has(n) ? 1 : 0);
 };
 
+/** What is said about paying right after the name. The next person may not have paid. */
+function firstWord(said: string): "paid" | "not" | null {
+  const clause = said.split(/[.,।!?;\n]+/u).find((c) => PAID_RE.test(c) || NOT_PAID_RE.test(c));
+  return clause === undefined ? null : NOT_PAID_RE.test(clause) ? "not" : "paid";
+}
+
 function known(row: TellRow, box: string): void {
   const unsure = (row.unsure ?? []).filter((u) => u !== box);
   if (unsure.length > 0) row.unsure = unsure;
@@ -76,6 +109,13 @@ export function squareWithWords(rows: TellRow[], doc: AppDoc, text: string): voi
   const drop = new Set<TellRow>();
   const add: [TellRow, TellRow][] = [];
 
+  // "2,000 every month" next to everybody's own 2,000 is nobody's row
+  const nobody = rows.filter((r) => r.part !== PEOPLE_PART && boxOf(r.part) !== undefined && nameOf(r) === undefined);
+  for (const r of nobody) {
+    const n = Object.values(r.values).filter((v): v is number => typeof v === "number");
+    if (n.length > 0 && n.every((v) => rows.some((o) => o.part === r.part && nameOf(o) !== undefined && Object.values(o.values).includes(v))) && Object.values(r.values).every((v) => typeof v === "number")) drop.add(r);
+  }
+
   for (const { id, spec } of partsOf(doc)) {
     const who = boxOf(id);
     if (!who) continue;
@@ -91,7 +131,7 @@ export function squareWithWords(rows: TellRow[], doc: AppDoc, text: string): voi
       own.forEach((r, i) => {
         const n = r.values[amount];
         if (typeof n !== "number") return;
-        const before = own.slice(0, i).filter((o) => !drop.has(o) && o.direction === r.direction && o.values[amount] === n && Object.entries(r.values).every(([k, v]) => o.values[k] === undefined || o.values[k] === v));
+        const before = own.slice(0, i).filter((o) => !drop.has(o) && o.direction === r.direction && o.values[amount] === n && (saidTimes(n, said) === 1 || Object.entries(r.values).every(([k, v]) => o.values[k] === undefined || o.values[k] === v)));
         if (before.length >= Math.max(1, saidTimes(n, said))) drop.add(r);
       });
       const paidWord = PAID_RE.test(said) || everybodyPaid;
@@ -143,7 +183,7 @@ export function squareWithWords(rows: TellRow[], doc: AppDoc, text: string): voi
         continue;
       }
       // "1,000 a month. Babu has paid": his thousand came in
-      if (gave.length === 1 && got.length === 0 && typeof n === "number" && PAID_RE.test(said) && !NOT_PAID_RE.test(said) && extractNumbersFromTranscript(said).size === 0) {
+      if (gave.length === 1 && got.length === 0 && typeof n === "number" && firstWord(said) === "paid" && extractNumbersFromTranscript(said).size === 0) {
         add.push([gave[0]!, { ...gave[0]!, values: { ...gave[0]!.values }, direction: "got" }]);
       }
     }

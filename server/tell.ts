@@ -26,7 +26,7 @@ import {
   ROWS_SYSTEM_PROMPT,
 } from "./tell-prompt.js";
 import { withoutRecords } from "./redact.js";
-import { GROUP_RE, isTopic, squareWithWords } from "./settle.js";
+import { GROUP_RE, isTopic, squareWithWords, withoutUnsaidProduct } from "./settle.js";
 import { inferLangFromTranscript, isGenuineCannotRequest, textToReply, wholeSpokenNumbers } from "./understand.js";
 import { asHeard, extractJsonObject, pickTimerPreset, resolveNameWithSafety, textToUseAction, validateUseAction, wasTextSaid } from "./use.js";
 
@@ -239,6 +239,14 @@ function withPersonBox(spec: AppSpec): AppSpec {
   return { ...spec, fields: spec.fields.map((f, j) => (j === i ? { ...f, type: "person" as const } : f)) };
 }
 
+/** "Flat 101 Mehta" in an app that keeps people: whose it is needs a box, whatever the design forgot */
+function ownPersonBox(spec: AppSpec, label: string): AppSpec {
+  const done = withPersonBox(spec);
+  if (spec.kind !== "list" || done.fields.some((f) => f.type === "person" || f.id === "person")) return done;
+  const next = parseSpec({ ...done, fields: [{ id: "person", label, type: "person", required: false }, ...done.fields] });
+  return next.ok ? next.value : done;
+}
+
 /** The same box twice ("Month", "Month") is one box, as long as nothing is worked out from the one that goes. */
 /** Every record keeps its own date. A box to type the month only catches the month somebody moved in. */
 function withoutMonthBox(spec: AppSpec): AppSpec {
@@ -325,8 +333,10 @@ export async function buildDoc(
   // What the owner pays a maid or a driver isn't money that is owed to him
   const wage = (w: (typeof wanted)[number]) => !w.id && w.money === "paid_or_not" && WAGE_RE.test(`${w.name} ${w.need}`);
   for (const w of wanted.filter(wage)) {
-    const advance = wanted.some((o) => o !== w && o.money === "running");
-    if (advance && people?.facts.some((f) => f.type === "money" && !ADVANCE_RE.test(`${f.id} ${f.label}`))) wanted.splice(wanted.indexOf(w), 1);
+    const kept = people?.facts.some((f) => f.type === "money" && !ADVANCE_RE.test(`${f.id} ${f.label}`));
+    if (kept && wanted.some((o) => o !== w && o.money === "running")) wanted.splice(wanted.indexOf(w), 1);
+    // What is left to follow is the advance. Without one it is a list of what was paid.
+    else w.money = ADVANCE_RE.test(opts.text) ? "running" : "none";
   }
 
   const made = await Promise.all(
@@ -438,7 +448,9 @@ export async function buildDoc(
       p.id = `p${n}`;
       used.add(p.id);
     }
-    p.spec = { ...withoutMonthBox(withoutTwins(people ? withPersonBox(p.spec) : p.spec)), lang };
+    const said = !doc && plan.records;
+    const fit = said ? withoutUnsaidProduct(p.spec, opts.text) : p.spec;
+    p.spec = { ...withoutMonthBox(withoutTwins(people && !doc ? ownPersonBox(fit, people.label) : people || said ? withPersonBox(fit) : fit)), lang };
   }
 
   let next: AppDoc;
@@ -757,12 +769,10 @@ export function checkRows(
     }
     // A row that only repeats a name doesn't account for what was said about them
     const namesOnly = r.part === PEOPLE_PART && Object.keys(values).length < 2;
-    if (!namesOnly) {
-      for (const n of r.from) {
-        seen.add(n);
-        used.add(n);
-      }
-    }
+    /** Only a row that stands accounts for what was said */
+    const heard = () => {
+      if (!namesOnly) for (const n of r.from) seen.add(n), used.add(n);
+    };
     const personBoxes = r.part === PEOPLE_PART ? ["name"] : (parts.get(r.part)?.fields ?? []).filter((f) => f.type === "person").map((f) => f.id);
     for (const id of personBoxes) {
       const v = values[id];
@@ -791,6 +801,7 @@ export function checkRows(
         else clean[f.id] = v;
       }
       const twin = rows.find((o) => o.part === PEOPLE_PART && o.values.name === clean.name);
+      heard();
       if (twin) mergeFacts(twin.values, clean);
       else
         rows.push({
@@ -810,6 +821,7 @@ export function checkRows(
     if (box && r.direction === "got" && values[box] === undefined && hasRecords.includes(part) && typeof owner === "string" && isPersonGrounded(owner) && missedNumbers(source || text, []).length === 0) {
       const who = resolveNameWithSafety(owner, names, source || text);
       if (!who.notInTranscript && names.includes(who.name)) {
+        heard();
         rows.push({
           part,
           mode: "add",
@@ -834,6 +846,7 @@ export function checkRows(
       checked.unsure = [...new Set([...(checked.unsure ?? []), count[0]!.id])];
     }
     if (!checked || saysNothing(spec, checked)) continue;
+    heard();
     rows.push({
       part,
       // "Vishal has paid now", with nothing new about it: that is the one already written down
@@ -2134,6 +2147,7 @@ export async function tellFirst(
   simple: AppSpec | null,
 ): Promise<TellResult | null> {
   const { plan } = opts;
+  if (simple && plan?.records && !isPage(opts.text)) simple = withPersonBox(withoutUnsaidProduct(simple, opts.text));
   // Whatever is written on a page is there to be kept
   if (plan && isPage(opts.text)) {
     plan.records = true;

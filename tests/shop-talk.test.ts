@@ -159,7 +159,7 @@ describe("the one button", () => {
   });
 
   it("asks only about the one unclear thing, then asks for the yes", async () => {
-    const first = { ...(reply as unknown as TellReply), rows: [{ part: "p1", mode: "add" as const, values: { tenant: "Vishal", rent: 9500, paid: false }, unsure: ["rent"] }] };
+    const first = { ...(reply as unknown as TellReply), rows: [{ part: "p1", mode: "add" as const, values: { tenant: "Vishal", rent: 9500, paid: false, date: "2026-12-01" }, unsure: ["date"] }] };
     const s = shop(["Vishal का साढ़े नौ", "बस", "हाँ", "हाँ"], [], first);
     await finish(s.talk.start());
     expect(s.said[2]).toContain("साढ़े नौ");

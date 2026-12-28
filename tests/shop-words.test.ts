@@ -475,8 +475,8 @@ describe("src/shop/sayback.ts: buildSayBack across all kinds and all 11 language
         {
           part: "p1",
           mode: "add",
-          values: { tenant: "विशाल", rent: 9500, paid: false },
-          unsure: ["rent"],
+          values: { tenant: "विशाल", rent: 9500, paid: false, date: "2026-12-01" },
+          unsure: ["date"],
         },
       ],
       renames: [],
@@ -485,7 +485,7 @@ describe("src/shop/sayback.ts: buildSayBack across all kinds and all 11 language
     const unsureData = applyTellPure(doc, {}, unsureReply, { now: NOW }).data;
     const unsureOut = buildSayBack(doc, unsureData, unsureReply, NOW);
     expect(unsureOut.asks).toBe(true);
-    expect(unsureOut.text).toContain("विशाल का किराया रकम ₹9,500 है?");
+    expect(unsureOut.text).toContain("विशाल का तारीख 1 दिसंबर है?");
     expect(unsureOut.text).not.toContain("ठीक है?");
     expect(unsureOut.text.split("?").length - 1).toBe(1);
     expect(unsureOut.spoken).toContain("साढ़े नौ हज़ार");

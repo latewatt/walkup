@@ -179,7 +179,7 @@ export function checkPaint(raw: unknown, text: string): PaintLine[] {
       amount,
       money: amount !== null && l.money && isRupees(amount, about),
       paid: l.paid !== "" && allSaid(l.paid, text) && !NOT_RE.test(l.paid) && !NOT_RE.test(detail) && reallyPaid(l.paid, about) || pay === true,
-      detail: detail && detail.length <= 80 && !DULL_RE.test(detail) && allSaid(detail, text) ? redactText(detail) : typeof pay === "string" ? pay : "",
+      detail: detail && detail.length <= 80 && !DULL_RE.test(detail) && allSaid(detail, about) ? redactText(detail) : typeof pay === "string" ? pay : "",
     };
     const same = out.find((o) => o.name.toLocaleLowerCase() === line.name.toLocaleLowerCase());
     if (!same) out.push(line);
