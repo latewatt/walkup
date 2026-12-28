@@ -8,7 +8,7 @@ import {
   heroSizeClass,
 } from "../format";
 import { AppIcon, UiIcon } from "../icons";
-import { formatLeftToGoal, getStrings } from "../strings";
+import { formatLeftToGoal, formatLocalizedElapsed, getStrings } from "../strings";
 import { computeAll, type ComputedTotal } from "../totals";
 import {
   balanceSideLabel,
@@ -107,9 +107,15 @@ export function HeroHeader({
     const targetText =
       targetFact.unit === "money"
         ? formatMoney(targetFact.value)
-        : formatIndianNumber(targetFact.value, {
-            maxDecimals: targetFact.unit === "count" ? 0 : 3,
-          });
+        : targetFact.unit === "hours"
+          ? formatLocalizedElapsed(Math.round(targetFact.value * 60), spec.lang)
+          : formatIndianNumber(targetFact.value, {
+              maxDecimals: targetFact.unit === "count" ? 0 : 3,
+            });
+    const leftText =
+      leftFact.unit === "hours"
+        ? formatLocalizedElapsed(Math.round(leftFact.value * 60), spec.lang)
+        : leftFact.text;
 
     return {
       ready: true as const,
@@ -118,7 +124,7 @@ export function HeroHeader({
       pastGoal,
       currentText,
       targetText,
-      leftText: leftFact.text,
+      leftText,
       targetLabel: targetSetting?.label ?? targetFact.label,
     };
   }, [spec, records, effSettings, now, totals, strings.fillMissing, strings.noEntriesYet, strings.total]);

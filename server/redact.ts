@@ -232,7 +232,9 @@ export function redactSpec(spec: AppSpec): AppSpec {
   if (out.jobs) {
     out.jobs = {
       ...out.jobs,
-      doneLabel: redactBounded(out.jobs.doneLabel, 32),
+      ...(out.jobs.doneLabel !== undefined
+        ? { doneLabel: redactBounded(out.jobs.doneLabel, 32) }
+        : {}),
     };
   }
   if (out.counter) {

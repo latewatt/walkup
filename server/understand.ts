@@ -2702,7 +2702,7 @@ Always put "plan" as the FIRST key of your JSON:
 7. **One-off tasks or orders with due dates** (customer work orders, scheduled tasks, upcoming bills):
    Also use it for things lent, rented or hired out that must come back: who has them, how many (a "number" field), and the return date; total "sum" of the number where { "field": "done", "is": false } is how many are still out.
    "due_now" means due today OR late, so label it that way, never just "all" or "open".
-   Yearly dates of several people (birthdays, anniversaries, whose is next): kind "jobs" with a person field, a date field and "jobs": { "due": "<date field id>", "doneLabel": "<text>", "repeat": "yearly" }, totals: []. The app sorts them by the next one. Never use "turns" for birthdays.
+   Yearly dates of several people (birthdays, anniversaries, whose is next): kind "jobs" with a person field, a date field and "jobs": { "due": "<date field id>", "repeat": "yearly" }, totals: []. The app sorts them by the next one.
    Use kind "jobs". Needs >= 2 fields including a "date" field ("jobs.due") and "jobs.doneLabel". Never add a separate "yesno" field for done. Use where: { "field": "done", "is": false } with period: "all" for all unfinished items, or where: { "field": "due_now", "is": true } with period: "all" (never period: "today") for items due today or overdue and not done. Every total's label MUST match its filter.
 8. **A running credit/debt balance per person** (who owes whom over time):
    Use kind "balance". Needs a "person" field, a "money" field, totals: [{ "label": "...", "op": "balance", "period": "all" }], and "balance": { "person": "<person_id>", "amount": "<money_id>", "gave": "...", "got": "...", "side": "they_owe"|"i_owe" }.

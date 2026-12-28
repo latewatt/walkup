@@ -1,5 +1,9 @@
 import { z } from "zod";
-import { parseFormula, type FormulaUnit } from "./logic/formula.js";
+import {
+  matchTimeDiffFormula,
+  parseFormula,
+  type FormulaUnit,
+} from "./logic/formula.js";
 import { parseLocalDateKey } from "./logic/format.js";
 
 export const KINDS = [
@@ -111,6 +115,8 @@ export const TOTAL_OPS = [
   "max",
   "min",
   "latest",
+  "change",
+  "streak",
   "formula",
   "since",
   "until",
@@ -233,7 +239,8 @@ const CalculatorBlockSchema = z.strictObject({
 
 const JobsBlockSchema = z.strictObject({
   due: z.string().min(1),
-  doneLabel: trimmedString(1, 32),
+  doneLabel: trimmedString(1, 32).optional(),
+  repeat: z.enum(["yearly"]).optional(),
 });
 
 const CounterItemSchema = z.strictObject({
@@ -496,13 +503,18 @@ export const AppSpecSchema = z
     }
 
     const typedNumericFields = new Map<string, FormulaUnit>();
+    const typedTimeFields = new Set<string>();
     for (const f of spec.fields) {
       if (f.formula === undefined && (f.type === "number" || f.type === "money")) {
         typedNumericFields.set(f.id, f.type);
       }
+      if (f.formula === undefined && f.type === "time") {
+        typedTimeFields.add(f.id);
+      }
     }
 
     const earlierComputedFields = new Map<string, FormulaUnit>();
+    const validTimeDiffFieldIds = new Set<string>();
 
     for (let i = 0; i < spec.fields.length; i++) {
       const field = spec.fields[i]!;
@@ -533,7 +545,24 @@ export const AppSpecSchema = z
       }
 
       if (field.formula !== undefined) {
-        if (field.type !== "number" && field.type !== "money") {
+        const timeDiff = matchTimeDiffFormula(field.formula);
+        const isBothTypedTime =
+          timeDiff !== null &&
+          typedTimeFields.has(timeDiff.leftId) &&
+          typedTimeFields.has(timeDiff.rightId);
+
+        if (isBothTypedTime) {
+          if (field.type !== "number") {
+            ctx.addIssue({
+              code: "custom",
+              path: ["fields", i, "formula"],
+              message: `time difference formula "${field.formula}" must be on a "number" field, not "${field.type}"`,
+            });
+          } else {
+            validTimeDiffFieldIds.add(field.id);
+            earlierComputedFields.set(field.id, "number");
+          }
+        } else if (field.type !== "number" && field.type !== "money") {
           ctx.addIssue({
             code: "custom",
             path: ["fields", i, "formula"],
@@ -559,6 +588,9 @@ export const AppSpecSchema = z
                   if (refIdx >= i) {
                     return `"${ref}" is a computed field defined after "${field.id}"; a field formula can only use typed fields, settings, and earlier computed fields`;
                   }
+                }
+                if (refField.type === "time") {
+                  return `time field "${ref}" can only be used in a "<time field> - <time field>" formula on a "number" field; no other arithmetic with times is allowed`;
                 }
                 if (refField.type !== "number" && refField.type !== "money") {
                   return `field "${ref}" has type "${refField.type}", expected "number" or "money"`;
@@ -604,7 +636,8 @@ export const AppSpecSchema = z
       const enoughStated =
         spec.fields.every((f) => f.formula !== undefined) &&
         spec.settings.filter((x) => x.type === "number" || x.type === "money").length >= 2;
-      if (!hasTypedNumeric && !enoughStated) {
+      const hasTimeDiff = validTimeDiffFieldIds.size > 0;
+      if (!hasTypedNumeric && !enoughStated && !hasTimeDiff) {
         ctx.addIssue({
           code: "custom",
           path: ["fields"],
@@ -713,6 +746,13 @@ export const AppSpecSchema = z
         });
       }
       if (spec.jobs) {
+        if (spec.jobs.repeat !== "yearly" && spec.jobs.doneLabel === undefined) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["jobs", "doneLabel"],
+            message: 'required when kind is "jobs" unless repeat is "yearly"',
+          });
+        }
         const dueType = fieldMap.get(spec.jobs.due);
         if (!dueType) {
           ctx.addIssue({
@@ -876,15 +916,26 @@ export const AppSpecSchema = z
       // Validate `where`
       if (total.where) {
         const wf = total.where.field;
-        const isJobsDone = spec.kind === "jobs" && wf === "done";
+        const isYearlyJobs =
+          spec.kind === "jobs" && spec.jobs?.repeat === "yearly";
+        const isJobsDone = spec.kind === "jobs" && !isYearlyJobs && wf === "done";
         const isDueNow = hasDueNow && wf === "due_now";
-        if (!isJobsDone && !isDueNow) {
+        if (isYearlyJobs && wf === "done") {
+          ctx.addIssue({
+            code: "custom",
+            path: ["totals", i, "where", "field"],
+            message: '"done" is not allowed when jobs.repeat is "yearly"',
+          });
+        } else if (!isJobsDone && !isDueNow) {
           const wfType = fieldMap.get(wf);
           if (!wfType) {
             const validYesNo = spec.fields
               .filter((f) => f.type === "yesno")
               .map((f) => f.id);
-            if (spec.kind === "jobs") validYesNo.push("done", "due_now");
+            if (spec.kind === "jobs") {
+              if (!isYearlyJobs) validYesNo.push("done");
+              validYesNo.push("due_now");
+            }
             if (spec.kind === "cycle") validYesNo.push("due_now");
             const hint =
               validYesNo.length > 0
@@ -980,7 +1031,8 @@ export const AppSpecSchema = z
         total.op === "average" ||
         total.op === "max" ||
         total.op === "min" ||
-        total.op === "latest"
+        total.op === "latest" ||
+        total.op === "change"
       ) {
         forbidExtraKeys(["formula", "field", "unit", "yearly"]);
         if (total.plus.length !== 1) {
@@ -1016,6 +1068,37 @@ export const AppSpecSchema = z
             resolvedTotalUnit = resolvedType;
           }
         }
+      } else if (total.op === "streak") {
+        forbidExtraKeys(["formula", "field", "yearly"]);
+        if (total.plus.length > 0) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["totals", i, "plus"],
+            message: 'must be empty when op is "streak"',
+          });
+        }
+        if (total.minus.length > 0) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["totals", i, "minus"],
+            message: 'must be empty when op is "streak"',
+          });
+        }
+        if (total.period !== "all") {
+          ctx.addIssue({
+            code: "custom",
+            path: ["totals", i, "period"],
+            message: 'period must be "all" when op is "streak"',
+          });
+        }
+        if (total.unit !== undefined && total.unit !== "days") {
+          ctx.addIssue({
+            code: "custom",
+            path: ["totals", i, "unit"],
+            message: 'op "streak" only supports unit "days"',
+          });
+        }
+        resolvedTotalUnit = "number";
       } else if (total.op === "count") {
         forbidExtraKeys(["formula", "field", "unit", "yearly"]);
         if (total.plus.length > 0) {

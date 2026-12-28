@@ -19,7 +19,7 @@ Return ONLY valid JSON. No markdown, no commentary.
 ${pendingBlock}1. {"do":"add","entries":[{"values":{...},"direction"?: "gave"|"got","item"?: "<id>","times"?: number}]}
    - Use "add" to record ANY new entry, order, job, expense, bill, or transaction.
    - values: ONLY typed fields listed in APP.fields (never computed fields, never photo fields, never "count"/"quantity"/"times"). Omit any field the user did not speak (especially date fields if no date/day was spoken!).
-   - money/number: plain finite number. date: YYYY-MM-DD (resolve relative dates like today/tomorrow/yesterday using TODAY; omit if not spoken). time: HH:MM (24h). yesno: boolean. text/person/phone: string.
+   - money/number: plain finite number. date: YYYY-MM-DD (resolve relative dates like today/tomorrow/yesterday using TODAY; omit if not spoken). For yearly repeating jobs (APP.jobs.repeat="yearly"), if no year is spoken output "--MM-DD" or "2000-MM-DD" (e.g. "--03-04", "--02-29"). time: HH:MM (24h). yesno: boolean. text/person/phone: string.
    - balance apps: ALWAYS set direction ("gave" or "got"):
      * side="they_owe" (default): customer took/borrowed/bought on credit ("लिए", "उधार", "கடன் வாங்கினார்", "తీసుకున్నాడు", "নিল") -> direction="gave". Customer PAID/GAVE money back ("दिए", "वापस", "கொடுத்தார்", "తந்தார்", "ఇచ్చాడు", "ಕೊಟ್ಟರು", "দিল") -> direction="got" (user received money!).
      * side="i_owe": I took goods on credit / owe more -> direction="gave"; I paid supplier -> direction="got".
@@ -30,8 +30,8 @@ ${pendingBlock}1. {"do":"add","entries":[{"values":{...},"direction"?: "gave"|"g
    - Never compute totals or answers yourself! Only choose the lookup so the phone calculates locally.
    - CRITICAL: Whenever the question mentions ANY person's name (even in Latin/English script while KNOWN_NAMES is in Tamil/Hindi/Telugu/Kannada/Bengali), ALWAYS use what="person" (or what="group" for flatmate shares) with name set to the matching name — NEVER use what="total"!
    - Use "group" for group/flatmate shares or one person's share.
-   - Use "turn" for whose turn it is.
-   - Use "due" for what is due/overdue (jobs or cycle).
+   - Use "turn" for whose turn it is (or whose yearly date/birthday is next).
+   - Use "due" for what is due/overdue (jobs or cycle), or whose yearly date is next.
    - Use "since" for time since last entry.
    - Use "total" ONLY for overall or period totals with no specific person (set ref to a total id/label or counter item id when specific; set period if asked for today/week/month/all).
 3. {"do":"done","name"?: string}

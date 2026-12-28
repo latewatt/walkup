@@ -15,6 +15,7 @@ export {
   isRtlLang,
   isSameLocalDay,
   localDateKey,
+  nextYearlyOccurrence,
   normalizeLang,
   parseDecimalInput,
   parseLocalDateKey,

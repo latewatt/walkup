@@ -18,8 +18,8 @@ import {
   parseDecimalInput,
 } from "../format";
 import { UiIcon } from "../icons";
-import { getStrings } from "../strings";
-import { canSave, computeTotals, withComputed } from "../totals";
+import { formatLocalizedElapsed, getStrings } from "../strings";
+import { canSave, computeTotals, isHoursField, withComputed } from "../totals";
 import {
   explainMissingComputedField,
   findMissingFieldIds,
@@ -42,11 +42,14 @@ function buildInitialFormulaDraft(spec: AppSpec, now: Date): Record<string, stri
   const draft: Record<string, string | boolean> = {};
   const todayKey = localDateKey(now);
   const nowTime = formatTimeHHMM(now);
+  const typedTimeCount = spec.fields.filter(
+    (f) => f.formula === undefined && f.type === "time",
+  ).length;
   for (const field of spec.fields) {
     if (field.formula !== undefined) continue;
     if (field.type === "yesno") draft[field.id] = false;
     else if (field.type === "date") draft[field.id] = todayKey;
-    else if (field.type === "time") draft[field.id] = nowTime;
+    else if (field.type === "time") draft[field.id] = typedTimeCount === 1 ? nowTime : "";
     else draft[field.id] = "";
   }
   return draft;
@@ -73,11 +76,17 @@ function parseDraftValues(
   return out;
 }
 
-function formatComputedVal(field: SpecField, val: FieldValue): string {
+function formatComputedVal(
+  spec: AppSpec,
+  field: SpecField,
+  val: FieldValue,
+): string {
   if (typeof val !== "number" || !Number.isFinite(val)) return "-";
-  return field.type === "money"
-    ? formatMoney(val)
-    : formatIndianNumber(val, { maxDecimals: 3 });
+  if (field.type === "money") return formatMoney(val);
+  if (isHoursField(spec, field.id)) {
+    return formatLocalizedElapsed(Math.round(val * 60), spec.lang);
+  }
+  return formatIndianNumber(val, { maxDecimals: 3 });
 }
 
 export function FormulaView({
@@ -125,7 +134,7 @@ export function FormulaView({
     ? computedValues[primaryResultField.id]
     : null;
   const primaryResultText = primaryResultField
-    ? formatComputedVal(primaryResultField, primaryResultVal)
+    ? formatComputedVal(spec, primaryResultField, primaryResultVal)
     : "-";
   const primaryResultNull =
     typeof primaryResultVal !== "number" || !Number.isFinite(primaryResultVal);
@@ -198,7 +207,7 @@ export function FormulaView({
             return (
               <div key={cf.id} class="wu-hero-subitem">
                 <div class="wu-hero-sublabel">{cf.label}</div>
-                <div class="wu-hero-subval">{formatComputedVal(cf, v)}</div>
+                <div class="wu-hero-subval">{formatComputedVal(spec, cf, v)}</div>
                 {isNull && (
                   <div class="wu-hero-subreason">
                     {explainMissingComputedField(
@@ -384,7 +393,7 @@ export function FormulaView({
               {records.slice(0, 12).map((rec) => {
                 const live = withComputed(spec, rec.values, effSettings, { keepSaved: true });
                 const mainOut = primaryResultField
-                  ? formatComputedVal(primaryResultField, live[primaryResultField.id])
+                  ? formatComputedVal(spec, primaryResultField, live[primaryResultField.id])
                   : "-";
                 const inputsSummary = typedFields
                   .map((f) => {

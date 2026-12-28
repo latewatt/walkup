@@ -2,6 +2,7 @@ import type { AppSpec } from "../spec.js";
 import {
   evalFormula,
   evaluateFormulaString,
+  matchTimeDiffFormula,
   parseFormulaSyntax,
 } from "./formula.js";
 import {
@@ -15,6 +16,7 @@ import {
   formatTimeHHMM,
   fromPaise,
   localDateKey,
+  nextYearlyOccurrence,
   parseDecimalInput,
   parseLocalDateKey,
   startOfLocalDay,
@@ -235,6 +237,31 @@ export function missingSettings(
 }
 
 /**
+ * Returns true when `fieldId` is a computed "number" field whose formula is
+ * `<time field> - <time field>`, so its numeric value represents hours.
+ */
+export function isHoursField(
+  spec: AppSpec,
+  fieldId: string | undefined,
+): boolean {
+  if (!fieldId) return false;
+  const field = spec.fields.find((f) => f.id === fieldId);
+  if (!field || field.type !== "number" || !field.formula) return false;
+  const match = matchTimeDiffFormula(field.formula);
+  if (!match) return false;
+  const left = spec.fields.find((f) => f.id === match.leftId);
+  const right = spec.fields.find((f) => f.id === match.rightId);
+  return Boolean(
+    left &&
+      right &&
+      left.type === "time" &&
+      left.formula === undefined &&
+      right.type === "time" &&
+      right.formula === undefined,
+  );
+}
+
+/**
  * Returns a copy of `values` with all computed fields evaluated in order.
  * When `options.keepSaved` is true, computed fields that already have a finite
  * saved number on `values` keep their saved amount instead of being rewritten
@@ -278,6 +305,29 @@ export function withComputed(
         env.set(f.id, saved);
         continue;
       }
+    }
+    if (isHoursField(spec, f.id)) {
+      const td = matchTimeDiffFormula(f.formula)!;
+      const rawLeft = values[td.leftId];
+      const rawRight = values[td.rightId];
+      const leftHm =
+        typeof rawLeft === "string" ? parseClockTimeHHMM(rawLeft) : null;
+      const rightHm =
+        typeof rawRight === "string" ? parseClockTimeHHMM(rawRight) : null;
+      if (!leftHm || !rightHm) {
+        out[f.id] = null;
+        env.set(f.id, null);
+      } else {
+        let diffMins =
+          leftHm.hours * 60 +
+          leftHm.minutes -
+          (rightHm.hours * 60 + rightHm.minutes);
+        if (diffMins < 0) diffMins += 24 * 60;
+        const hours = cleanNumber(diffMins / 60);
+        out[f.id] = hours;
+        env.set(f.id, hours);
+      }
+      continue;
     }
     const parsed = parseFormulaSyntax(f.formula);
     if (!parsed.ok) {
@@ -400,8 +450,17 @@ export function canSave(
       .map((f) => f.id);
     const { typedFields } = collectFieldDependencies(spec, computedIds);
     if (typedFields.size === 0) return false;
+    const fieldById = new Map(spec.fields.map((f) => [f.id, f]));
     for (const id of typedFields) {
-      if (parseOptionalNumber(values[id]) === null) return false;
+      const field = fieldById.get(id);
+      if (field?.type === "time") {
+        const raw = values[id];
+        if (typeof raw !== "string" || parseClockTimeHHMM(raw) === null) {
+          return false;
+        }
+      } else if (parseOptionalNumber(values[id]) === null) {
+        return false;
+      }
     }
     return true;
   }
@@ -502,12 +561,14 @@ function isRecordDueNow(spec: AppSpec, record: AppRecord, now: Date): boolean {
   const today = startOfLocalDay(now);
 
   if (spec.kind === "jobs" && spec.jobs) {
-    if (record.done) return false;
+    const yearly = spec.jobs.repeat === "yearly";
+    if (!yearly && record.done) return false;
     const rawDue = record.values[spec.jobs.due];
     if (typeof rawDue !== "string") return false;
     const dueDate = parseLocalDateKey(rawDue);
     if (!dueDate) return false;
-    return calendarDayDiff(today, dueDate) <= 0;
+    const effectiveDue = yearly ? nextYearlyOccurrence(dueDate, today) : dueDate;
+    return calendarDayDiff(today, effectiveDue) <= 0;
   }
 
   if (spec.kind === "cycle" && spec.cycle) {
@@ -556,19 +617,7 @@ function daysUntilTargetDate(
   if (!yearly) {
     return calendarDayDiff(today, target);
   }
-  const month0 = target.getMonth();
-  const day = target.getDate();
-
-  const occurrenceInYear = (year: number): Date => {
-    const lastDayOfMonth = new Date(year, month0 + 1, 0).getDate();
-    return new Date(year, month0, Math.min(day, lastDayOfMonth));
-  };
-
-  let candidate = occurrenceInYear(today.getFullYear());
-  if (calendarDayDiff(today, candidate) < 0) {
-    candidate = occurrenceInYear(today.getFullYear() + 1);
-  }
-  return calendarDayDiff(today, candidate);
+  return calendarDayDiff(today, nextYearlyOccurrence(target, today));
 }
 
 /**
@@ -824,15 +873,57 @@ export function computeTotal(
     };
   }
 
-  // average, max, min, latest
+  if (total.op === "streak") {
+    const dayKeys = new Set<string>();
+    for (const r of matching) {
+      const moment = entryMoment(spec, r);
+      if (Number.isFinite(moment)) {
+        dayKeys.add(localDateKey(moment));
+      }
+    }
+    const today = startOfLocalDay(now);
+    const todayKey = localDateKey(today);
+    const yesterday = addLocalDays(today, -1);
+    const yesterdayKey = localDateKey(yesterday);
+
+    let cursor: Date | null = null;
+    if (dayKeys.has(todayKey)) {
+      cursor = today;
+    } else if (dayKeys.has(yesterdayKey)) {
+      cursor = yesterday;
+    }
+
+    let streak = 0;
+    while (cursor && dayKeys.has(localDateKey(cursor))) {
+      streak += 1;
+      cursor = addLocalDays(cursor, -1);
+    }
+
+    return {
+      ...(total.id ? { id: total.id } : {}),
+      label: total.label,
+      op: "streak",
+      unit: "days",
+      paise: 0,
+      value: streak,
+      formatted: formatDaysLabel(streak),
+      isOverpaid: false,
+    };
+  }
+
+  // average, max, min, latest, change
   if (
     total.op === "average" ||
     total.op === "max" ||
     total.op === "min" ||
-    total.op === "latest"
+    total.op === "latest" ||
+    total.op === "change"
   ) {
     const fieldId = total.plus[0];
-    const unit = resolveFieldUnit(spec, fieldId);
+    const hoursField = isHoursField(spec, fieldId);
+    const unit: ComputedTotal["unit"] = hoursField
+      ? "hours"
+      : resolveFieldUnit(spec, fieldId);
 
     const entries: Array<{ at: number; created: number; value: number }> = [];
     if (fieldId) {
@@ -843,6 +934,63 @@ export function computeTotal(
           entries.push({ at: entryMoment(spec, r), created: r.created, value: val });
         }
       }
+    }
+
+    if (total.op === "change") {
+      if (entries.length < 2) {
+        return {
+          ...(total.id ? { id: total.id } : {}),
+          label: total.label,
+          op: "change",
+          unit,
+          paise: 0,
+          value: null,
+          formatted: "-",
+          isOverpaid: false,
+        };
+      }
+      entries.sort((a, b) => a.at - b.at || a.created - b.created);
+      const newest = entries[entries.length - 1]!.value;
+      const prev = entries[entries.length - 2]!.value;
+
+      if (unit === "money") {
+        const diffPaise = toPaise(newest) - toPaise(prev);
+        return {
+          ...(total.id ? { id: total.id } : {}),
+          label: total.label,
+          op: "change",
+          unit: "money",
+          paise: diffPaise,
+          value: fromPaise(diffPaise),
+          formatted: formatMoneyPaise(diffPaise, { signed: true }),
+          isOverpaid: false,
+        };
+      }
+
+      const diff = cleanNumber(newest - prev);
+      if (unit === "hours") {
+        return {
+          ...(total.id ? { id: total.id } : {}),
+          label: total.label,
+          op: "change",
+          unit: "hours",
+          paise: 0,
+          value: diff,
+          formatted: formatElapsedMinutes(Math.round(diff * 60), { signed: true }),
+          isOverpaid: false,
+        };
+      }
+
+      return {
+        ...(total.id ? { id: total.id } : {}),
+        label: total.label,
+        op: "change",
+        unit: "number",
+        paise: 0,
+        value: diff,
+        formatted: formatIndianNumber(diff, { maxDecimals: 3, signed: true }),
+        isOverpaid: false,
+      };
     }
 
     if (entries.length === 0) {
@@ -914,6 +1062,18 @@ export function computeTotal(
       };
     }
     const val = cleanNumber(chosen);
+    if (unit === "hours") {
+      return {
+        ...(total.id ? { id: total.id } : {}),
+        label: total.label,
+        op: total.op,
+        unit: "hours",
+        paise: 0,
+        value: val,
+        formatted: formatElapsedMinutes(Math.round(val * 60)),
+        isOverpaid: false,
+      };
+    }
     return {
       ...(total.id ? { id: total.id } : {}),
       label: total.label,
@@ -927,8 +1087,12 @@ export function computeTotal(
   }
 
   // total.op === "sum"
-  const unit = resolveFieldUnit(spec, total.plus[0] ?? total.minus[0]);
-  const deps = collectFieldDependencies(spec, [...total.plus, ...total.minus]);
+  const sumRefs = [...total.plus, ...total.minus];
+  const allHours = sumRefs.length > 0 && sumRefs.every((id) => isHoursField(spec, id));
+  const unit: ComputedTotal["unit"] = allHours
+    ? "hours"
+    : resolveFieldUnit(spec, total.plus[0] ?? total.minus[0]);
+  const deps = collectFieldDependencies(spec, sumRefs);
   for (const sId of deps.settings) {
     if (effSettings[sId] === null) {
       return {
@@ -979,6 +1143,18 @@ export function computeTotal(
     }
   }
   const value = scaled / 10000;
+  if (unit === "hours") {
+    return {
+      ...(total.id ? { id: total.id } : {}),
+      label: total.label,
+      op: "sum",
+      unit: "hours",
+      paise: 0,
+      value,
+      formatted: formatElapsedMinutes(Math.round(value * 60)),
+      isOverpaid: false,
+    };
+  }
   return {
     ...(total.id ? { id: total.id } : {}),
     label: total.label,
@@ -1425,6 +1601,7 @@ export function dueList(
   }
 
   if (spec.kind === "jobs" && spec.jobs) {
+    const yearly = spec.jobs.repeat === "yearly";
     const nameFieldId = spec.fields[0]?.id;
     const dueId = spec.jobs.due;
     const items: DueItem[] = [];
@@ -1434,11 +1611,18 @@ export function dueList(
         ? String(r.values[nameFieldId] ?? "").trim()
         : r.id;
       const rawDue = r.values[dueId];
-      const dueObj = typeof rawDue === "string" ? parseLocalDateKey(rawDue) : null;
-      const done = Boolean(r.done);
+      const parsedDue =
+        typeof rawDue === "string" ? parseLocalDateKey(rawDue) : null;
+      const dueObj =
+        parsedDue && yearly ? nextYearlyOccurrence(parsedDue, today) : parsedDue;
+      const done = yearly ? false : Boolean(r.done);
       const dueDate = dueObj ? localDateKey(dueObj) : null;
       const daysUntil = dueObj ? calendarDayDiff(today, dueObj) : null;
       const dueNow = !done && daysUntil !== null && daysUntil <= 0;
+      const statusText =
+        yearly && daysUntil === 0
+          ? "today"
+          : formatDueStatus(daysUntil, done);
 
       items.push({
         recordId: r.id,
@@ -1447,7 +1631,7 @@ export function dueList(
         daysUntil,
         dueNow,
         done,
-        statusText: formatDueStatus(daysUntil, done),
+        statusText,
         record: r,
       });
     }
@@ -1685,13 +1869,17 @@ export function computeAll(
     for (const f of spec.fields) {
       if (f.formula === undefined) continue;
       const val = parseOptionalNumber(computed[f.id]);
-      const unit: FactUnit = f.type === "money" ? "money" : "number";
+      const hoursField = isHoursField(spec, f.id);
+      const unit: FactUnit =
+        f.type === "money" ? "money" : hoursField ? "hours" : "number";
       const text =
         val === null
           ? "-"
           : unit === "money"
             ? formatMoney(val)
-            : formatIndianNumber(val, { maxDecimals: 3 });
+            : unit === "hours"
+              ? formatElapsedMinutes(Math.round(val * 60))
+              : formatIndianNumber(val, { maxDecimals: 3 });
       facts.push({
         where: "result",
         label: f.label,
@@ -1724,9 +1912,11 @@ export function computeAll(
     const goalUnit: FactUnit =
       goalTotal?.unit === "money" || targetSetting?.type === "money"
         ? "money"
-        : goalTotal?.unit === "count"
-          ? "count"
-          : "number";
+        : goalTotal?.unit === "hours"
+          ? "hours"
+          : goalTotal?.unit === "count"
+            ? "count"
+            : "number";
 
     const targetLabel = targetSetting?.label ?? "Goal";
     if (goalTotal === undefined || goalTotal.value === null || targetVal === null || targetVal <= 0) {
@@ -1741,7 +1931,9 @@ export function computeAll(
       const formattedTarget =
         goalUnit === "money"
           ? formatMoney(targetVal)
-          : formatIndianNumber(targetVal, { maxDecimals: goalUnit === "count" ? 0 : 3 });
+          : goalUnit === "hours"
+            ? formatElapsedMinutes(Math.round(targetVal * 60))
+            : formatIndianNumber(targetVal, { maxDecimals: goalUnit === "count" ? 0 : 3 });
       facts.push({
         where: "goal",
         label: targetLabel,
@@ -1758,9 +1950,12 @@ export function computeAll(
         formattedRemaining = formatMoneyPaise(remPaise);
       } else {
         remaining = cleanNumber(Math.max(0, targetVal - goalTotal.value));
-        formattedRemaining = formatIndianNumber(remaining, {
-          maxDecimals: goalUnit === "count" ? 0 : 3,
-        });
+        formattedRemaining =
+          goalUnit === "hours"
+            ? formatElapsedMinutes(Math.round(remaining * 60))
+            : formatIndianNumber(remaining, {
+                maxDecimals: goalUnit === "count" ? 0 : 3,
+              });
       }
       facts.push({
         where: "goal",
@@ -1850,8 +2045,9 @@ export function computeAll(
 
   // 6. Due items (cycle & jobs)
   if (spec.kind === "cycle" || spec.kind === "jobs") {
+    const isYearlyJobs = spec.kind === "jobs" && spec.jobs?.repeat === "yearly";
     const items = dueList(spec, state, now);
-    if (!hasDueNowTotal(spec)) {
+    if (!hasDueNowTotal(spec) && !isYearlyJobs) {
       const dueNowCount = items.filter((i) => i.dueNow).length;
       facts.push({
         where: "total",
@@ -1870,7 +2066,7 @@ export function computeAll(
           unit: "name",
           text: item.statusText,
         });
-      } else if (spec.kind === "cycle") {
+      } else if (spec.kind === "cycle" || isYearlyJobs) {
         facts.push({
           where: "row",
           label: item.label,
@@ -1932,7 +2128,9 @@ export function computeAll(
       const vals = withComputed(spec, r.values, eff, { keepSaved: true });
       for (const f of computedFields) {
         const val = parseOptionalNumber(vals[f.id]);
-        const unit: FactUnit = f.type === "money" ? "money" : "number";
+        const hoursField = isHoursField(spec, f.id);
+        const unit: FactUnit =
+          f.type === "money" ? "money" : hoursField ? "hours" : "number";
         facts.push({
           where: "row",
           label: f.label,
@@ -1943,7 +2141,9 @@ export function computeAll(
               ? "-"
               : unit === "money"
                 ? formatMoney(val)
-                : formatIndianNumber(val, { maxDecimals: 3 }),
+                : unit === "hours"
+                  ? formatElapsedMinutes(Math.round(val * 60))
+                  : formatIndianNumber(val, { maxDecimals: 3 }),
         });
       }
     }
@@ -2037,11 +2237,18 @@ export function addEntry(
   const filled: Record<string, FieldValue> = { ...input.values };
   const todayKey = localDateKey(now);
   const nowTime = formatTimeHHMM(now);
+  const typedTimeCount = spec.fields.filter(
+    (f) => f.formula === undefined && f.type === "time",
+  ).length;
 
   for (const f of spec.fields) {
     if (f.formula !== undefined) continue;
     const cur = filled[f.id];
-    if (f.type === "time" && (cur === undefined || cur === null || cur === "")) {
+    if (
+      f.type === "time" &&
+      typedTimeCount === 1 &&
+      (cur === undefined || cur === null || cur === "")
+    ) {
       filled[f.id] = nowTime;
     } else if (
       spec.kind === "cycle" &&
@@ -2060,7 +2267,9 @@ export function addEntry(
     created: now.getTime(),
     values: computedValues,
     ...(spec.kind === "balance" ? { direction: input.direction ?? "gave" } : {}),
-    ...(spec.kind === "jobs" ? { done: false } : {}),
+    ...(spec.kind === "jobs" && spec.jobs?.repeat !== "yearly"
+      ? { done: false }
+      : {}),
     ...(input.billItems ? { billItems: input.billItems } : {}),
   };
 
@@ -2175,6 +2384,7 @@ export function markDone(
   }
 
   if (spec.kind === "jobs" && spec.jobs) {
+    if (spec.jobs.repeat === "yearly") return state;
     const nameFieldId = spec.fields[0]?.id;
     let targetRecordId: string | null = null;
 
@@ -2399,6 +2609,7 @@ export function sampleState(spec: AppSpec, now: Date): AppState {
 
   for (let i = 0; i < rowCount; i++) {
     const vals: Record<string, FieldValue> = {};
+    let timeIdx = 0;
     for (const f of spec.fields) {
       if (f.formula !== undefined) continue;
       if (f.type === "money") vals[f.id] = moneySamples[i % moneySamples.length]!;
@@ -2409,8 +2620,10 @@ export function sampleState(spec: AppSpec, now: Date): AppState {
       } else if (f.type === "phone") vals[f.id] = `980000000${i + 1}`;
       else if (f.type === "date") {
         vals[f.id] = localDateKey(addLocalDays(today, dateOffsets[i % dateOffsets.length]!));
-      } else if (f.type === "time") vals[f.id] = timeSamples[i % timeSamples.length]!;
-      else if (f.type === "yesno") vals[f.id] = i % 2 === 0;
+      } else if (f.type === "time") {
+        vals[f.id] = timeSamples[(i + timeIdx) % timeSamples.length]!;
+        timeIdx += 1;
+      } else if (f.type === "yesno") vals[f.id] = i % 2 === 0;
     }
     const ts =
       spec.kind === "formula"

@@ -10,8 +10,8 @@ import {
   heroSizeClass,
 } from "../format";
 import { UiIcon } from "../icons";
-import { getStrings } from "../strings";
-import { calculateBill, withComputed } from "../totals";
+import { formatLocalizedElapsed, getStrings } from "../strings";
+import { calculateBill, isHoursField, withComputed } from "../totals";
 
 export interface VoicePendingState {
   entries: UseEntry[];
@@ -106,7 +106,9 @@ export function VoiceConfirmOverlay({
       headlineText =
         primaryComputed.type === "money"
           ? formatMoney(val)
-          : formatIndianNumber(val, { maxDecimals: 3 });
+          : isHoursField(spec, primaryComputed.id)
+            ? formatLocalizedElapsed(Math.round(val * 60), spec.lang)
+            : formatIndianNumber(val, { maxDecimals: 3 });
       headlineLabel = primaryComputed.label;
     } else if (firstTypedMoneyOrNum) {
       const val = entry.values[firstTypedMoneyOrNum.id] as number;
@@ -174,10 +176,18 @@ export function VoiceConfirmOverlay({
       const isUncertain = Boolean(entry.uncertain?.[f.id]);
       let formatted: string;
       if (f.type === "money") formatted = formatMoney(Number(v));
-      else if (f.type === "number") formatted = formatIndianNumber(Number(v));
-      else if (f.type === "yesno") formatted = v ? strings.yes : strings.no;
-      else if (f.type === "date") formatted = formatShortDate(String(v), now, spec.lang);
-      else formatted = isUncertain ? `${String(v)}?` : String(v);
+      else if (f.type === "number") {
+        formatted = isHoursField(spec, f.id)
+          ? formatLocalizedElapsed(Math.round(Number(v) * 60), spec.lang)
+          : formatIndianNumber(Number(v));
+      } else if (f.type === "yesno") formatted = v ? strings.yes : strings.no;
+      else if (f.type === "date") {
+        const hideYear =
+          spec.kind === "jobs" &&
+          spec.jobs?.repeat === "yearly" &&
+          f.id === spec.jobs.due;
+        formatted = formatShortDate(String(v), now, spec.lang, { hideYear });
+      } else formatted = isUncertain ? `${String(v)}?` : String(v);
 
       detailLines.push({ label: f.label, value: formatted, fieldId: f.id });
     }

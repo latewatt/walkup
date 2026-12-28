@@ -342,10 +342,17 @@ export function AppView({ spec: propSpec, appId: propAppId, onAppChanged, demoBr
     ): Promise<AppRecord | null> => {
       const now = new Date();
       const filled: Record<string, FieldValue> = { ...result.values };
+      const typedTimeCount = spec.fields.filter(
+        (f) => f.formula === undefined && f.type === "time",
+      ).length;
       for (const f of spec.fields) {
         if (f.formula !== undefined) continue;
         const cur = filled[f.id];
-        if (f.type === "time" && (cur === undefined || cur === null || cur === "")) {
+        if (
+          f.type === "time" &&
+          typedTimeCount === 1 &&
+          (cur === undefined || cur === null || cur === "")
+        ) {
           filled[f.id] = formatTimeHHMM(now);
         } else if (
           spec.kind === "cycle" &&
@@ -362,7 +369,9 @@ export function AppView({ spec: propSpec, appId: propAppId, onAppChanged, demoBr
         created: now.getTime(),
         values: computed,
         ...(result.direction ? { direction: result.direction } : {}),
-        ...(spec.kind === "jobs" ? { done: false } : {}),
+        ...(spec.kind === "jobs" && spec.jobs?.repeat !== "yearly"
+          ? { done: false }
+          : {}),
         ...(opts?.sample ? { sample: true } : {}),
       };
       const ok = await upsertLocal(rec, true);
@@ -1070,6 +1079,7 @@ export function AppView({ spec: propSpec, appId: propAppId, onAppChanged, demoBr
         }
 
         if (spec.kind === "jobs" && spec.jobs) {
+          if (spec.jobs.repeat === "yearly") return;
           const open = recordsRef.current.filter((r) => !r.done);
           const nameField =
             spec.fields.find((f) => f.type === "person") ?? spec.fields[0];

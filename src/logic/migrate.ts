@@ -580,12 +580,29 @@ export function planChange(
       updated.push({ target: "balance_labels", label: newSpec.balance.side });
     }
   }
-  if (oldSpec.jobs && newSpec.jobs && oldSpec.jobs.doneLabel !== newSpec.jobs.doneLabel) {
-    renamed.push({
-      target: "done_label",
-      from: oldSpec.jobs.doneLabel,
-      to: newSpec.jobs.doneLabel,
-    });
+  if (oldSpec.jobs && newSpec.jobs) {
+    if (
+      oldSpec.jobs.doneLabel !== undefined &&
+      newSpec.jobs.doneLabel !== undefined &&
+      oldSpec.jobs.doneLabel !== newSpec.jobs.doneLabel
+    ) {
+      renamed.push({
+        target: "done_label",
+        from: oldSpec.jobs.doneLabel,
+        to: newSpec.jobs.doneLabel,
+      });
+    } else if (oldSpec.jobs.doneLabel !== newSpec.jobs.doneLabel) {
+      updated.push({
+        target: "done_label",
+        label: newSpec.jobs.doneLabel ?? oldSpec.jobs.doneLabel ?? newSpec.name,
+      });
+    }
+    if (oldSpec.jobs.repeat !== newSpec.jobs.repeat) {
+      updated.push({
+        target: "done_label",
+        label: newSpec.jobs.repeat ?? "once",
+      });
+    }
   }
   if (oldSpec.cycle && newSpec.cycle && oldSpec.cycle.doneLabel !== newSpec.cycle.doneLabel) {
     renamed.push({

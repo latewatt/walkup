@@ -41,7 +41,7 @@ export function groupIndianDigits(digits: string): string {
 
 export function formatIndianNumber(
   value: number,
-  options?: { minDecimals?: number; maxDecimals?: number },
+  options?: { minDecimals?: number; maxDecimals?: number; signed?: boolean },
 ): string {
   if (!Number.isFinite(value)) return "0";
   const maxDecimals = options?.maxDecimals ?? 3;
@@ -65,7 +65,7 @@ export function formatIndianNumber(
   }
 
   const grouped = groupIndianDigits(intPart);
-  const sign = negative ? "-" : "";
+  const sign = negative ? "-" : options?.signed ? "+" : "";
   return fracPart.length > 0 ? `${sign}${grouped}.${fracPart}` : `${sign}${grouped}`;
 }
 
@@ -74,23 +74,27 @@ export function formatIndianNumber(
  */
 export function formatMoneyPaise(
   paise: number,
-  options?: { abs?: boolean },
+  options?: { abs?: boolean; signed?: boolean },
 ): string {
   if (!Number.isFinite(paise)) return "₹0";
   const rounded = Math.round(paise);
   const negative = !options?.abs && rounded < 0;
+  const positiveSigned = !options?.abs && Boolean(options?.signed) && rounded > 0;
   const absPaise = Math.abs(rounded);
   const rupees = Math.floor(absPaise / 100);
   const remPaise = absPaise % 100;
   const grouped = groupIndianDigits(String(rupees));
-  const prefix = negative ? "-₹" : "₹";
+  const prefix = negative ? "-₹" : positiveSigned ? "+₹" : "₹";
   if (remPaise === 0) {
     return `${prefix}${grouped}`;
   }
   return `${prefix}${grouped}.${String(remPaise).padStart(2, "0")}`;
 }
 
-export function formatMoney(rupees: number, options?: { abs?: boolean }): string {
+export function formatMoney(
+  rupees: number,
+  options?: { abs?: boolean; signed?: boolean },
+): string {
   return formatMoneyPaise(toPaise(rupees), options);
 }
 
@@ -166,6 +170,27 @@ export function calendarDayDiff(from: Date, to: Date): number {
   return Math.round((b - a) / 86_400_000);
 }
 
+/**
+ * Returns the next local calendar date when `target`'s month and day occur on or after `today`.
+ * 29 Feb falls on 28 Feb in non-leap years.
+ */
+export function nextYearlyOccurrence(target: Date, today: Date): Date {
+  const baseToday = startOfLocalDay(today);
+  const month0 = target.getMonth();
+  const day = target.getDate();
+
+  const occurrenceInYear = (year: number): Date => {
+    const lastDayOfMonth = new Date(year, month0 + 1, 0).getDate();
+    return new Date(year, month0, Math.min(day, lastDayOfMonth));
+  };
+
+  let candidate = occurrenceInYear(baseToday.getFullYear());
+  if (calendarDayDiff(baseToday, candidate) < 0) {
+    candidate = occurrenceInYear(baseToday.getFullYear() + 1);
+  }
+  return candidate;
+}
+
 export function formatTimeHHMM(input: Date | number): string {
   const d = typeof input === "number" ? new Date(input) : input;
   const hh = String(d.getHours()).padStart(2, "0");
@@ -176,13 +201,16 @@ export function formatTimeHHMM(input: Date | number): string {
 /**
  * Formats an elapsed duration in minutes as "2 h 10 min", "2 h", "45 min", or "0 min".
  */
-export function formatElapsedMinutes(totalMinutes: number): string {
+export function formatElapsedMinutes(
+  totalMinutes: number,
+  options?: { signed?: boolean },
+): string {
   if (!Number.isFinite(totalMinutes)) return "-";
   const neg = totalMinutes < 0;
   const absMins = Math.floor(Math.abs(totalMinutes));
   const hours = Math.floor(absMins / 60);
   const mins = absMins % 60;
-  const sign = neg && absMins > 0 ? "-" : "";
+  const sign = absMins > 0 ? (neg ? "-" : options?.signed ? "+" : "") : "";
   if (hours > 0 && mins > 0) return `${sign}${hours} h ${mins} min`;
   if (hours > 0) return `${sign}${hours} h`;
   return `${sign}${mins} min`;
@@ -192,16 +220,18 @@ export function formatShortDate(
   dateKey: string,
   now: Date,
   lang: AppSpec["lang"] | string,
+  options?: { hideYear?: boolean },
 ): string {
   const d = parseLocalDateKey(dateKey);
   if (!d) return dateKey;
   const locale = normalizeLang(lang);
-  const sameYear = d.getFullYear() === now.getFullYear();
+  const omitYear =
+    Boolean(options?.hideYear) || d.getFullYear() === now.getFullYear();
   try {
     return new Intl.DateTimeFormat(locale, {
       day: "numeric",
       month: "short",
-      ...(sameYear ? {} : { year: "numeric" }),
+      ...(omitYear ? {} : { year: "numeric" }),
     }).format(d);
   } catch {
     return dateKey;

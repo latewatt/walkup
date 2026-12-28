@@ -4,15 +4,24 @@ import type { AppSpec } from "../../spec";
 import type { AppRecord, SettingValue, SpecField, SpecSetting } from "../types";
 import {
   addLocalDays,
+  calendarDayDiff,
   formatIndianNumber,
   formatMoney,
   formatShortDate,
   localDateKey,
+  nextYearlyOccurrence,
+  parseLocalDateKey,
   startOfLocalDay,
 } from "../format";
 import { AppIcon, UiIcon } from "../icons";
-import { getStrings } from "../strings";
-import { computeTotals, dueList, hasDueNowTotal, withComputed } from "../totals";
+import { formatInDays, formatLocalizedElapsed, getStrings } from "../strings";
+import {
+  computeTotals,
+  dueList,
+  hasDueNowTotal,
+  isHoursField,
+  withComputed,
+} from "../totals";
 import { EntrySheet, type EntrySheetResult } from "../components/EntrySheet";
 import { HeroHeader } from "../components/HeroHeader";
 
@@ -54,9 +63,11 @@ export function JobsView({
 }: JobsViewProps) {
   const strings = getStrings(spec.lang);
   const jobsBlock = spec.jobs!;
+  const isYearly = jobsBlock.repeat === "yearly";
   const now = new Date();
+  const today = startOfLocalDay(now);
   const todayKey = localDateKey(now);
-  const tomorrowKey = localDateKey(addLocalDays(startOfLocalDay(now), 1));
+  const tomorrowKey = localDateKey(addLocalDays(today, 1));
 
   const [sheetOpen, setSheetOpen] = useState(false);
   const [editing, setEditing] = useState<AppRecord | null>(null);
@@ -64,7 +75,7 @@ export function JobsView({
 
   const totals = useMemo(() => {
     const base = computeTotals(spec, records, now, effSettings);
-    if (hasDueNowTotal(spec)) return base;
+    if (hasDueNowTotal(spec) || isYearly) return base;
     const dueNowCount = dueList(
       spec,
       { records, settings: effSettings },
@@ -82,7 +93,7 @@ export function JobsView({
         isOverpaid: false,
       },
     ];
-  }, [spec, records, effSettings, strings.dueNow]);
+  }, [spec, records, effSettings, isYearly, strings.dueNow]);
   const headlineField = useMemo(() => getHeadlineField(spec), [spec]);
   const phoneField = useMemo(
     () => spec.fields.find((f) => f.type === "phone"),
@@ -113,6 +124,21 @@ export function JobsView({
   }, [spec.fields, records]);
 
   const { openJobs, doneJobs } = useMemo(() => {
+    if (isYearly) {
+      const daysUntilFor = (rec: AppRecord): number => {
+        const raw = String(rec.values[jobsBlock.due] ?? "").trim();
+        const parsed = parseLocalDateKey(raw);
+        if (!parsed) return Number.MAX_SAFE_INTEGER;
+        return calendarDayDiff(today, nextYearlyOccurrence(parsed, today));
+      };
+      const sorted = [...records].sort((a, b) => {
+        const da = daysUntilFor(a);
+        const db = daysUntilFor(b);
+        if (da !== db) return da - db;
+        return a.created - b.created;
+      });
+      return { openJobs: sorted, doneJobs: [] as AppRecord[] };
+    }
     const open: AppRecord[] = [];
     const done: AppRecord[] = [];
     for (const rec of records) {
@@ -127,10 +153,44 @@ export function JobsView({
     });
     done.sort((a, b) => (b.doneAt ?? b.created) - (a.doneAt ?? a.created));
     return { openJobs: open, doneJobs: done };
-  }, [records, jobsBlock.due]);
+  }, [records, jobsBlock.due, isYearly, todayKey]);
 
   const renderDueBadge = (dueRaw: string, isDone: boolean) => {
     if (!dueRaw) return null;
+    if (isYearly) {
+      const parsed = parseLocalDateKey(dueRaw);
+      if (!parsed) return null;
+      const nextObj = nextYearlyOccurrence(parsed, today);
+      const daysUntil = calendarDayDiff(today, nextObj);
+      const shortDate = formatShortDate(localDateKey(nextObj), now, spec.lang, {
+        hideYear: true,
+      });
+      if (daysUntil === 0) {
+        return (
+          <span class="wu-badge wu-badge--warn">
+            <span>
+              {strings.today} · {shortDate}
+            </span>
+          </span>
+        );
+      }
+      if (daysUntil === 1) {
+        return (
+          <span class="wu-badge wu-badge--accent">
+            <span>
+              {strings.tomorrow} · {shortDate}
+            </span>
+          </span>
+        );
+      }
+      return (
+        <span class="wu-badge wu-badge--neutral wu-num">
+          <span>
+            {shortDate} · {formatInDays(daysUntil, spec.lang)}
+          </span>
+        </span>
+      );
+    }
     if (isDone) {
       return (
         <span class="wu-badge wu-badge--ok">
@@ -195,7 +255,11 @@ export function JobsView({
         const v = liveVals[f.id];
         if (v === null || v === undefined || String(v).trim() === "") return null;
         if (f.type === "yesno") return `${f.label}: ${v ? strings.yes : strings.no}`;
-        if (f.type === "number") return `${f.label}: ${formatIndianNumber(Number(v))}`;
+        if (f.type === "number") {
+          return isHoursField(spec, f.id)
+            ? `${f.label}: ${formatLocalizedElapsed(Math.round(Number(v) * 60), spec.lang)}`
+            : `${f.label}: ${formatIndianNumber(Number(v))}`;
+        }
         if (f.type === "money") return `${f.label}: ${formatMoney(Number(v))}`;
         if (f.type === "date") return `${f.label}: ${formatShortDate(String(v), now, spec.lang)}`;
         return String(v);
@@ -242,38 +306,41 @@ export function JobsView({
           )}
         </button>
 
-        <div class="wu-job-actions">
-          {!isDone ? (
-            <button
-              type="button"
-              class="wu-job-done-btn"
-              onClick={() => onToggleDone(rec, true)}
-            >
-              <UiIcon name="check" size={20} />
-              <span>{jobsBlock.doneLabel}</span>
-            </button>
-          ) : (
-            <button
-              type="button"
-              class="wu-job-done-btn"
-              onClick={() => onToggleDone(rec, false)}
-            >
-              <UiIcon name="undo" size={18} />
-              <span>{strings.reopen}</span>
-            </button>
-          )}
+        {(!isYearly || phoneVal) && (
+          <div class="wu-job-actions">
+            {!isYearly &&
+              (!isDone ? (
+                <button
+                  type="button"
+                  class="wu-job-done-btn"
+                  onClick={() => onToggleDone(rec, true)}
+                >
+                  <UiIcon name="check" size={20} />
+                  <span>{jobsBlock.doneLabel ?? strings.done}</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  class="wu-job-done-btn"
+                  onClick={() => onToggleDone(rec, false)}
+                >
+                  <UiIcon name="undo" size={18} />
+                  <span>{strings.reopen}</span>
+                </button>
+              ))}
 
-          {phoneVal && (
-            <a
-              href={`tel:${phoneVal}`}
-              class="wu-job-call-link"
-              aria-label={`${strings.call} ${phoneVal}`}
-            >
-              <UiIcon name="phoneCall" size={20} />
-              <span>{strings.call}</span>
-            </a>
-          )}
-        </div>
+            {phoneVal && (
+              <a
+                href={`tel:${phoneVal}`}
+                class="wu-job-call-link"
+                aria-label={`${strings.call} ${phoneVal}`}
+              >
+                <UiIcon name="phoneCall" size={20} />
+                <span>{strings.call}</span>
+              </a>
+            )}
+          </div>
+        )}
       </article>
     );
   };

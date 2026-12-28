@@ -3,6 +3,7 @@ import type { AppSpec } from "../src/spec.js";
 import {
   formatIndianNumber,
   formatMoney,
+  formatShortDate,
   matchKnownName,
   parseLocalDateKey,
   phoneticKey,
@@ -139,9 +140,81 @@ function getTypedFieldMap(
   return map;
 }
 
+const MONTH_NAME_TO_NUM: Record<string, number> = {
+  jan: 1,
+  january: 1,
+  feb: 2,
+  february: 2,
+  mar: 3,
+  march: 3,
+  apr: 4,
+  april: 4,
+  may: 5,
+  jun: 6,
+  june: 6,
+  jul: 7,
+  july: 7,
+  aug: 8,
+  august: 8,
+  sep: 9,
+  sept: 9,
+  september: 9,
+  oct: 10,
+  october: 10,
+  nov: 11,
+  november: 11,
+  dec: 12,
+  december: 12,
+};
+
+/**
+ * Accepts a full YYYY-MM-DD date or a yearless month+day (e.g. "--03-04", "03-04",
+ * "0000-02-29", "XXXX-03-04", "2026-02-29", "4 March", "March 4", "29 Feb")
+ * and normalizes it to a valid YYYY-MM-DD string (using leap year 2000 when no year is given).
+ */
+export function coerceYearlyDateValue(raw: string): string | null {
+  const s = raw.trim();
+  if (!s) return null;
+  if (parseLocalDateKey(s) !== null) return s;
+
+  // Non-leap year with 29 Feb (e.g. "2026-02-29" when speaker said "29 Feb" with no year)
+  if (/^\d{4}-02-29$/.test(s)) {
+    return "2000-02-29";
+  }
+
+  const fromMonthDay = (month: number, day: number): string | null => {
+    if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+    const key = `2000-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+    return parseLocalDateKey(key) !== null ? key : null;
+  };
+
+  // "--MM-DD", "MM-DD", "MM/DD", "0000-MM-DD", "XXXX-MM-DD", "YYYY-MM-DD"
+  const numMatch = /^(?:--|0000-|XXXX-|YYYY-)?(\d{1,2})[-/](\d{1,2})$/i.exec(s);
+  if (numMatch) {
+    return fromMonthDay(Number(numMatch[1]), Number(numMatch[2]));
+  }
+
+  // "4 March", "4th Mar", "29 Feb"
+  const dayFirst = /^(\d{1,2})(?:st|nd|rd|th)?\s+([a-z]+)$/i.exec(s);
+  if (dayFirst) {
+    const month = MONTH_NAME_TO_NUM[dayFirst[2]!.toLowerCase()];
+    if (month) return fromMonthDay(month, Number(dayFirst[1]));
+  }
+
+  // "March 4", "Mar 4th", "Feb 29"
+  const monthFirst = /^([a-z]+)\s+(\d{1,2})(?:st|nd|rd|th)?$/i.exec(s);
+  if (monthFirst) {
+    const month = MONTH_NAME_TO_NUM[monthFirst[1]!.toLowerCase()];
+    if (month) return fromMonthDay(month, Number(monthFirst[2]));
+  }
+
+  return null;
+}
+
 function coerceFieldValue(
   field: AppSpec["fields"][number],
   raw: unknown,
+  spec?: AppSpec,
 ): { ok: true; value: string | number | boolean } | { ok: false; error: string } {
   if (raw === null || raw === undefined) {
     return { ok: false, error: `field "${field.id}" cannot be null` };
@@ -183,7 +256,27 @@ function coerceFieldValue(
   }
 
   if (field.type === "date") {
-    if (typeof raw !== "string" || parseLocalDateKey(raw.trim()) === null) {
+    if (typeof raw !== "string") {
+      return {
+        ok: false,
+        error: `field "${field.id}" must be a YYYY-MM-DD date`,
+      };
+    }
+    const isYearlyDate =
+      spec?.kind === "jobs" &&
+      spec.jobs?.repeat === "yearly" &&
+      spec.jobs.due === field.id;
+    if (isYearlyDate) {
+      const normalized = coerceYearlyDateValue(raw);
+      if (normalized === null) {
+        return {
+          ok: false,
+          error: `field "${field.id}" must be a valid date (YYYY-MM-DD or --MM-DD)`,
+        };
+      }
+      return { ok: true, value: normalized };
+    }
+    if (parseLocalDateKey(raw.trim()) === null) {
       return {
         ok: false,
         error: `field "${field.id}" must be a YYYY-MM-DD date`,
@@ -260,7 +353,7 @@ export function validatePendingInput(
     if (v === null || v === undefined || v === "") continue;
     const field = typedMap.get(k);
     if (!field) return { ok: false };
-    const check = coerceFieldValue(field, v);
+    const check = coerceFieldValue(field, v, spec);
     if (!check.ok) return { ok: false };
     cleanValues[k] = check.value;
   }
@@ -485,15 +578,19 @@ export function validateUseAction(
 
   if (doKind === "done") {
     if (
-      spec.kind !== "jobs" &&
-      spec.kind !== "cycle" &&
-      spec.kind !== "turns" &&
-      spec.kind !== "timer"
+      (spec.kind !== "jobs" &&
+        spec.kind !== "cycle" &&
+        spec.kind !== "turns" &&
+        spec.kind !== "timer") ||
+      (spec.kind === "jobs" && spec.jobs?.repeat === "yearly")
     ) {
       return {
         ok: false,
         code: "validation",
-        error: `action "done" is not supported for kind "${spec.kind}"`,
+        error:
+          spec.kind === "jobs" && spec.jobs?.repeat === "yearly"
+            ? 'action "done" is not supported when jobs.repeat is "yearly"'
+            : `action "done" is not supported for kind "${spec.kind}"`,
       };
     }
     if (obj.name !== undefined && obj.name !== null && String(obj.name).trim() !== "") {
@@ -622,7 +719,7 @@ export function validateUseAction(
           error: `unknown or non-typed field "${k}"`,
         };
       }
-      const coerced = coerceFieldValue(field, v);
+      const coerced = coerceFieldValue(field, v, spec);
       if (!coerced.ok) {
         return { ok: false, code: "validation", error: coerced.error };
       }
@@ -783,10 +880,18 @@ export function validateUseAction(
             error: `field "${k}" is not a typed field of this app (valid typed fields: ${Array.from(typedMap.keys()).join(", ") || "none"})`,
           };
         }
-        const coerced = coerceFieldValue(field, v);
+        const coerced = coerceFieldValue(field, v, spec);
         if (!coerced.ok) {
           // If an unspoken date field has a placeholder string, skip it instead of failing the entry
-          if (field.type === "date" && typeof v === "string" && !/\d{4}/.test(v)) {
+          const isYearlyDue =
+            spec.kind === "jobs" &&
+            spec.jobs?.repeat === "yearly" &&
+            spec.jobs.due === field.id;
+          if (
+            field.type === "date" &&
+            typeof v === "string" &&
+            (isYearlyDue ? !/\d/.test(v) : !/\d{4}/.test(v))
+          ) {
             continue;
           }
           return { ok: false, code: "validation", error: coerced.error };
@@ -1050,6 +1155,14 @@ export function buildReadbackText(
       parts.push(isUnsure ? `${String(v)}?` : String(v));
     } else if (f.type === "number" && typeof v === "number") {
       if (parts.length < 3) parts.push(formatIndianNumber(v));
+    } else if (
+      f.type === "date" &&
+      typeof v === "string" &&
+      spec.kind === "jobs" &&
+      spec.jobs?.repeat === "yearly" &&
+      f.id === spec.jobs.due
+    ) {
+      parts.push(formatShortDate(v, new Date(), spec.lang, { hideYear: true }));
     }
   }
 

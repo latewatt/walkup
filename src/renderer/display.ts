@@ -7,7 +7,7 @@ import type {
   SpecSetting,
   SpecTotal,
 } from "./types";
-import type { ComputedTotal } from "./totals";
+import { parseClockTimeHHMM, type ComputedTotal } from "./totals";
 import {
   formatIndianNumber,
   formatMoney,
@@ -31,7 +31,9 @@ export function formatComputedTotalValue(
     return formatLocalizedDays(total.value, lang);
   }
   if (total.unit === "hours") {
-    return formatLocalizedElapsed(Math.round(total.value * 60), lang);
+    return formatLocalizedElapsed(Math.round(total.value * 60), lang, {
+      signed: total.op === "change",
+    });
   }
   return total.formatted;
 }
@@ -120,7 +122,14 @@ export function explainMissingComputedField(
   }
 
   for (const fId of typedFields) {
+    const f = spec.fields.find((x) => x.id === fId);
     const raw = values[fId];
+    if (f?.type === "time") {
+      if (typeof raw !== "string" || parseClockTimeHHMM(raw) === null) {
+        return `${strings.fillMissing}: ${f.label}`;
+      }
+      continue;
+    }
     const num =
       typeof raw === "number"
         ? Number.isFinite(raw)
@@ -130,7 +139,6 @@ export function explainMissingComputedField(
           ? parseDecimalInput(raw)
           : null;
     if (num === null) {
-      const f = spec.fields.find((x) => x.id === fId);
       return f ? `${strings.fillMissing}: ${f.label}` : strings.requiredField;
     }
   }
@@ -296,6 +304,9 @@ export function findMissingFieldIds(
     if (field.type === "number" || field.type === "money") {
       const n = typeof v === "number" ? v : parseDecimalInput(String(v ?? ""));
       return n !== null && Number.isFinite(n);
+    }
+    if (field.type === "time") {
+      return typeof v === "string" && parseClockTimeHHMM(v) !== null;
     }
     if (field.type === "yesno") {
       return typeof v === "boolean";
