@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isTopic, squareWithWords, withoutUnsaidProduct } from "../server/settle";
+import { isTopic, sideSaid, squareWithWords, withoutUnsaidProduct } from "../server/settle";
 import type { AppDoc } from "../src/parts";
 import type { AppSpec } from "../src/spec";
 import type { TellRow } from "../src/tell-types";
@@ -58,5 +58,13 @@ describe("price times how many", () => {
     expect(flat.fields.map((f) => [f.id, f.formula])).toEqual([["who", undefined], ["qty", undefined], ["price", undefined]]);
     expect(flat.totals[0]!.plus).toEqual(["price"]);
     for (const t of ["2 blouses, 400 each", "2 लीटर, 60 रुपये लीटर", "ಪ್ರತಿ ಲೀಟರ್ 60"]) expect(withoutUnsaidProduct(order, t)).toBe(order);
+  });
+});
+
+describe("who owes whom, said outright", () => {
+  it("lent and borrowed are never mixed up", () => {
+    for (const t of ["ನಾನು ರಾಜುಗೆ 3000 ಸಾಲ ಕೊಟ್ಟೆ", "मैंने बबलू को 5000 उधार दिए थे", "I lent Raju 3000", "நான் ராஜுவுக்கு 500 கடன் கொடுத்தேன்"]) expect(sideSaid(t), t).toBe("they");
+    for (const t of ["ನಾನು 3000 ಸಾಲ ತಗೊಂಡೆ", "मैंने बबलू से 5000 उधार लिए", "I owe my supplier 12000", "நான் கடன் வாங்கினேன்"]) expect(sideSaid(t), t).toBe("me");
+    for (const t of ["Imran took goods for 640", "ಮಂಜು 500 ಸಾಲ ತಗೊಂಡ", "सुरेश ने 500 का सामान लिया"]) expect(sideSaid(t), t).toBeNull();
   });
 });

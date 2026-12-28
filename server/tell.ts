@@ -25,8 +25,9 @@ import {
   PLAN_SYSTEM_PROMPT,
   ROWS_SYSTEM_PROMPT,
 } from "./tell-prompt.js";
+import { plainList } from "./plain-list.js";
 import { withoutRecords } from "./redact.js";
-import { GROUP_RE, isTopic, squareWithWords, withoutUnsaidProduct } from "./settle.js";
+import { GROUP_RE, isTopic, sideSaid, squareWithWords, withoutUnsaidProduct } from "./settle.js";
 import { inferLangFromTranscript, isGenuineCannotRequest, textToReply, wholeSpokenNumbers } from "./understand.js";
 import { asHeard, extractJsonObject, pickTimerPreset, resolveNameWithSafety, textToUseAction, validateUseAction, wasTextSaid } from "./use.js";
 
@@ -376,7 +377,9 @@ export async function buildDoc(
           : s;
       let shape = "";
       /** One bill, or boxes named after people, can't hold what several people did */
-      const unfit = (s: AppSpec | null) => plan.records && (boxesForEachPerson(s!) || s!.kind === "calculator");
+      const unfit = (s: AppSpec) => plan.records && !isPage(opts.text) && (boxesForEachPerson(s) || s.kind === "calculator");
+      const said = !doc && w.money === "running" ? sideSaid(opts.text) : null;
+      const side = said === "me" ? "i_owe" : "they_owe";
       const design = async () => {
         // One thing said briefly: their own words hold items and prices a summary may lose
         const wish = !doc && wanted.length === 1 && opts.text.split(/\s+/).length <= 40 && !plan.records ? opts.text : w.need;
@@ -391,9 +394,16 @@ export async function buildDoc(
       };
       let res = await design();
       if (res.ok && res.reply.app && unfit(res.reply.app)) shape = LIST_SHAPE;
+      else if (said && res.ok && res.reply.app?.balance && res.reply.app.balance.side !== side) shape = ` (side "${side}")`;
       if (shape || !res.ok || !res.reply.app || (people && !withPersonBox(res.reply.app).fields.some((f) => f.type === "person")) || !keepsMoneyAs(res.reply.app, w.money) || (w.tick && w.money === "none" && !countsOpen(res.reply.app))) {
         const again = await design();
         if (again.ok && again.reply.app) res = again;
+      }
+      if (res.ok && res.reply.app) {
+        const got = res.reply.app;
+        const plain = unfit(got) ? plainList(w.name || got.name, doc?.lang ?? got.lang) : null;
+        if (plain) res = { ...res, reply: { ...res.reply, app: plain } };
+        else if (said && got.balance && got.balance.side !== side) res = { ...res, reply: { ...res.reply, app: { ...got, balance: { ...got.balance, side } } } };
       }
       if (!res.ok || !res.reply.app) {
         failed.push(w.name || w.need);
@@ -1254,6 +1264,9 @@ export function tidyRows(rows: readonly TellRow[], doc: AppDoc, pieces: readonly
   });
 }
 
+/** "I want to keep the committee account": the wish itself, which the app now is */
+const WISH_RE = /\b(?:want to|need to|keep|track|write down|make me|likhna|rakhna|hisab)\b|लिखना|रखना|हिसाब|बनाना|चाहिए|ठेवाय|लिहाय|রাখতে|লিখতে|હિસાબ|રાખવ|ਹਿਸਾਬ|ਰੱਖਣ|எழுதணும்|கணக்கு|வேணும்|రాయాలి|లెక్క|కావాలి|ಬರೆಯಬೇಕು|ಬರೆದುಕೊಳ್ಳ|ಲೆಕ್ಕ|ಬೇಕು|എഴുതണം|കണക്ക്|ହିସାବ|ଲେଖି/iu;
+
 const DAYS_RE = /\b(?:days?|times|leaves?|absen\w*)\b|दिन|बार|छुट्ट|दिवस|வேளை|நாள்|நாட்கள்|రోజు|ದಿನ|দিন|દિવસ|ਦਿਨ|ദിവസ|ଦିନ/iu;
 const NOBODY_RE = /^(?:i|me|my|mine|we|us|our|you|he|she|him|her|they|them|it|myself|मैं|मेरा|मेरी|मुझे|हम|वो|वह|वे|मी|मला|আমি|আমার|હું|મને|ਮੈਂ|ਮੈਨੂੰ|நான்|எனக்கு|నేను|నాకు|ನಾನು|ನನಗೆ|ഞാൻ|എനിക്ക്|ମୁଁ|ମୋର)$/iu;
 
@@ -1966,7 +1979,7 @@ export async function readRows(
     .sort((a, b) => a - b)
     .flatMap((n) => pieces[n - 1] ?? [])
     // Its number did reach a row
-    .filter((p) => (says(p) || read.cannot.some((n) => pieces[n - 1] === p && saysMore(p, rows)) || unheard.has(pieces.indexOf(p) + 1)) && !FILLER_RE.test(p) && !(page && isHeadOrTotal(p, pieces.indexOf(p) < 2, rows, namesIn())));
+    .filter((p) => (says(p) || read.cannot.some((n) => pieces[n - 1] === p && saysMore(p, rows)) || unheard.has(pieces.indexOf(p) + 1)) && !FILLER_RE.test(p) && !(pieces[0] === p && WISH_RE.test(p) && extractNumbersFromTranscript(p).size === 0) && !(page && isHeadOrTotal(p, pieces.indexOf(p) < 2, rows, namesIn())));
   return { rows, ask: answered ? "" : read.ask, unused };
 }
 
@@ -2174,7 +2187,7 @@ export async function tellFirst(
     const planned = () => tell({ ...base, doc: null, plan: { ...plan, command: "" } }).catch(() => null);
     // The simple design has no place for "still owes" when that is what they are talking about
     const need = plan.parts?.[0];
-    const otherSide = need?.money === "running" && simple.balance !== undefined && simple.balance.side !== (need.owes === "me" ? "i_owe" : "they_owe");
+    const otherSide = need?.money === "running" && simple.balance !== undefined && simple.balance.side !== ((sideSaid(opts.text) ?? need.owes) === "me" ? "i_owe" : "they_owe");
     const first = need && plan.records && (otherSide || boxesForEachPerson(simple) || !keepsMoneyAs(simple, need.money)) ? await planned() : null;
     if (first && first.rows.length > 0 && lost(first) === 0) return first;
     const res = await tell({ ...base, doc: simple, plan: { ...plan, command: "", parts: null, people: null, renames: [] } });

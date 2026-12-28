@@ -46,6 +46,15 @@ export function withoutUnsaidProduct(spec: AppSpec, text: string): AppSpec {
 const READY_RE = /\b(?:done|ready|finished|completed|ho gaya|ho gaye|taiyar)\b|हो गए|हो गया|हो गई|तैयार|झाले|झाला|হয়ে গে|તૈયાર|થઈ ગય|ਤਿਆਰ|ਹੋ ਗ|முடிஞ்ச|ரெடி|தயார்|అయిపో|రెడీ|సిద్ధ|ಆಗಿದೆ|ಆಯ್ತು|ರೆಡಿ|ಮುಗಿ|തയ്യാർ|കഴിഞ്ഞു|ହୋଇଗ|ପ୍ରସ୍ତୁତ/iu;
 const ALL_RE = /\b(?:everyone|everybody|all|both|each)\b|सबने|सभी|दोनों|सगळ|दोघ|সবাই|বਧાએ|બધા|બંને|ਸਾਰ|ਦੋਵ|எல்லா|ரெண்டு பேர|అందర|ఇద్దర|ಎಲ್ಲ|ಇಬ್ಬರ|എല്ലാ|രണ്ടുപേര|ସମସ୍ତ/iu;
 
+const I_LENT_RE = /\bi (?:have )?(?:lent|gave|given)\b|\bowes? me\b|मैंने[^।.]*(?:उधार|कर्ज़?)\s+(?:दि|दी)|(?:उधार|कर्ज़?)\s+दिल|கடன் (?:கொடுத்தேன்|குடுத்தேன்|கொடுத்திருக்கேன்|கொடுத்துருக்கேன்)|ಸಾಲ (?:ಕೊಟ್ಟೆ|ಕೊಟ್ಟಿದ್ದೇನೆ|ಕೊಟ್ಟಿದೀನಿ|ಕೊಟ್ಟಿದ್ದೀನಿ)|అప్పు ఇచ్చా(?:ను|న)|ধার দিয়েছি|ઉધાર આપ્|ਉਧਾਰ ਦਿੱਤ|കടം കൊടുത്തു|ଧାର ଦେଇଛି/iu;
+const I_BORROWED_RE = /\bi (?:still )?owe\b|\bi (?:have )?(?:borrowed|took|taken)\b|\bi (?:have to|need to|must) (?:pay|return|give)\b|मैंने[^।.]*(?:उधार|कर्ज़?)\s+(?:लि|ली)|मुझ पर|கடன் (?:வாங்கினேன்|வாங்கியிருக்கேன்|வாங்கிருக்கேன்)|ಸಾಲ (?:ತಗೊಂಡೆ|ತಗೊಂಡಿದ್ದೇನೆ|ತಗೊಂಡಿದೀನಿ|ತೆಗೆದುಕೊಂಡೆ)|అప్పు (?:తీసుకున్నాను|చేశాను)|ধার নিয়েছি|ઉધાર લીધ|ਉਧਾਰ ਲਿਆ|കടം വാങ്ങി|ଧାର ନେଇଛି/iu;
+/** Who owes whom, when they say it outright. "I lent Raju 3,000" can't become a debt to Raju. */
+export function sideSaid(text: string): "they" | "me" | null {
+  const lent = I_LENT_RE.test(text);
+  const borrowed = I_BORROWED_RE.test(text);
+  return lent === borrowed ? null : lent ? "they" : "me";
+}
+
 /** Words that head an account. Nobody is called that. */
 const NOT_A_NAME_RE =
   /(?<![\p{L}\p{M}])(?:tailor|taylor|maid|driver|teacher|milk|dairy|order|orders|दर्जी|टेलर|टेलरिंग|दूध|डेयरी|ड्राइवर|டெய்லர்|டைலர்|பால்|ಟೈಲರ್|ಹಾಲು|ಹಾಲಿನ|టైలర్|పాలు|দুধ|দর্জি|દૂધ|દરજી|ਦੁੱਧ|പാൽ|തയ്യൽ|society|building|apartments?|सोसाइटी|सोसायटी|accounts?|book|each|every|monthly|month|chit|fund|committee|rent|fees?|total|shop|tuition|maintenance|people|members?|tenants?|students?|customers?|everyone|हिसाब|खाता|किताब|हर|महीन\p{M}*|कमेटी|किराया|फीस|दुकान|उधार|कुल|सब|लोग|महिना|भाडे|हिशोब|হিসাব|প্রতি|মাস\p{M}*|ভাড়া|દર|મહિન\p{M}*|હિસાબ|ભાડું|ਹਿਸਾਬ|ਮਹੀਨ\p{M}*|ਹਰ|கணக்கு|கடை|சீட்டு|மாசம்|மாதம்|வாடகை|ஃபீஸ்|லெக்க|லெக்கம்|లెక్క|నెల|అద్దె|దుకాణం|చిట్|చీటీ|ಲೆಕ್ಕ|ತಿಂಗಳು|ಅಂಗಡಿ|ಬಾಡಿಗೆ|ಚೀಟಿ|ಫೀಸ್|കണക്ക്|മാസം|വാടക|ചിട്ടി|കട|ହିସାବ|ମାସ|ଭଡ଼ା)(?![\p{L}\p{M}])/iu;
@@ -134,12 +143,15 @@ export function squareWithWords(rows: TellRow[], doc: AppDoc, text: string): voi
         const before = own.slice(0, i).filter((o) => !drop.has(o) && o.direction === r.direction && o.values[amount] === n && (saidTimes(n, said) === 1 || Object.entries(r.values).every(([k, v]) => o.values[k] === undefined || o.values[k] === v)));
         if (before.length >= Math.max(1, saidTimes(n, said))) drop.add(r);
       });
+      // The amount is known, so one more row that has none adds only a question
+      if (balance && own.some((r) => !drop.has(r) && r.values[amount] !== undefined)) for (const r of own) if (r.values[amount] === undefined) drop.add(r);
       const paidWord = PAID_RE.test(said) || everybodyPaid;
 
       if (!balance) {
         // "Rekha's two blouses, 700 rupees, are ready": ready is not paid
         const box = spec.fields.find((f) => f.type === "yesno" && spec.totals.some((t) => t.where?.field === f.id && t.where.is === false && t.plus[0] === amount))?.id;
         if (!box) continue;
+        if (firstWord(said) !== null) for (const r of own) if (typeof r.values[box] === "boolean") known(r, box);
         if (!paidWord && READY_RE.test(said)) for (const r of own) if (r.values[box] === true) r.values[box] = false;
         // The same rent as paid and as not paid: their words say which
         for (const r of own) {

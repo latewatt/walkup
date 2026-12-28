@@ -440,7 +440,7 @@ describe("shop strips and say-back show what was really said", () => {
         did: [],
       };
       const sbEn = buildSayBack(balEn, dataEn, replyEn, NOW);
-      expect(sbEn.text).toBe("Ramesh settled. What is Anita's Amount?");
+      expect(sbEn.text).toBe("Ramesh settled. How much does Anita owe?");
       expect(sbEn.text).not.toContain("Ramesh and Anita settled");
       expect(sbEn.asks).toBe(true);
 
@@ -483,7 +483,7 @@ describe("shop strips and say-back show what was really said", () => {
         did: [],
       };
       const sbHi = buildSayBack(balHi, dataHi, replyHi, NOW);
-      expect(sbHi.text).toBe("रमेश का हिसाब बराबर हो गया। अनीता का रकम क्या है?");
+      expect(sbHi.text).toBe("रमेश का हिसाब बराबर हो गया। अनीता से कितने लेने हैं?");
       expect(sbHi.asks).toBe(true);
     });
   });
@@ -833,7 +833,7 @@ describe("shop strips and say-back show what was really said", () => {
         statedEnReply,
         NOW,
       );
-      expect(statedEnOut.text).toBe("Added ₹500 for Ramesh. Now ₹500 is pending. OK?");
+      expect(statedEnOut.text).toBe("Ramesh owes ₹500. OK?");
       expect(statedEnOut.asks).toBe(false);
     });
   });

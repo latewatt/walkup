@@ -990,6 +990,37 @@ function statementAlreadyStates(
   return false;
 }
 
+/** "How much does Anita owe?" */
+function askOwes(ui: UiLang, who: string, iOwe: boolean): string {
+  const they: Record<UiLang, string> = {
+    en: `How much does ${who} owe?`,
+    hi: `${who} से कितने लेने हैं?`,
+    mr: `${who} यांच्याकडून किती घ्यायचे आहेत?`,
+    bn: `${who}-এর কাছে কত পাওনা?`,
+    gu: `${who} પાસેથી કેટલા લેવાના છે?`,
+    pa: `${who} ਤੋਂ ਕਿੰਨੇ ਲੈਣੇ ਹਨ?`,
+    ta: `${who} எவ்வளவு தரணும்?`,
+    te: `${who} ఎంత ఇవ్వాలి?`,
+    kn: `${who} ಎಷ್ಟು ಕೊಡಬೇಕು?`,
+    ml: `${who} എത്ര തരാനുണ്ട്?`,
+    od: `${who} ଙ୍କ ଠାରୁ କେତେ ପାଇବାର ଅଛି?`,
+  };
+  const me: Record<UiLang, string> = {
+    en: `How much do you owe ${who}?`,
+    hi: `${who} को कितने देने हैं?`,
+    mr: `${who} यांना किती द्यायचे आहेत?`,
+    bn: `${who}-কে কত দিতে হবে?`,
+    gu: `${who} ને કેટલા આપવાના છે?`,
+    pa: `${who} ਨੂੰ ਕਿੰਨੇ ਦੇਣੇ ਹਨ?`,
+    ta: `${who} கிட்ட எவ்வளவு கொடுக்கணும்?`,
+    te: `${who} కి ఎంత ఇవ్వాలి?`,
+    kn: `${who} ಅವರಿಗೆ ಎಷ್ಟು ಕೊಡಬೇಕು?`,
+    ml: `${who} ന് എത്ര കൊടുക്കാനുണ്ട്?`,
+    od: `${who} ଙ୍କୁ କେତେ ଦେବାର ଅଛି?`,
+  };
+  return (iOwe ? me : they)[ui];
+}
+
 function buildClarifyingQuestion(
   doc: AppDoc,
   reply: TellReply,
@@ -1085,7 +1116,11 @@ function buildClarifyingQuestion(
           };
         }
         return {
-          question: cleanQuestion(copy.askMissingField(personForQ, label)),
+          question: cleanQuestion(
+            personForQ && spec?.balance?.amount === boxId && row.direction !== "got"
+              ? askOwes(resolveUiLang(doc.lang), personForQ, spec.balance.side === "i_owe")
+              : copy.askMissingField(personForQ, label),
+          ),
           person: personForQ,
         };
       }
@@ -1349,6 +1384,12 @@ function summarizeBalancePart(
     mentionedPeople.push(t.name);
     lastPerson = t.name;
 
+    const only = balanceInfoFor(t.name);
+    if (side === "they_owe" && t.gotPaise === 0 && t.gavePaise > 0 && only.paise === t.gavePaise) {
+      // All there is: "Suresh owes 500" says it in one go
+      mainSentences.push(copy.owesAmount(t.name, formatMoneyPaise(only.paise), false));
+      return { mainSentences, openClauses: [], mentionedPeople, lastPerson };
+    }
     if (t.gotPaise > 0) {
       mainSentences.push(
         copy.balanceGot(t.name, formatMoneyPaise(t.gotPaise), side),
@@ -2258,7 +2299,7 @@ export function buildSayBack(
     .map(cleanStatement)
     .filter(Boolean);
 
-  statements.push(...openClauses.map(cleanStatement).filter(Boolean).slice(0, 2));
+  statements.push(...[...new Set(openClauses.map(cleanStatement))].filter(Boolean).slice(0, 2));
 
   const maxBeforeUnused = unusedSentence ? 3 : 4;
   const trimmedStatements = statements.slice(0, maxBeforeUnused);
