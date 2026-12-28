@@ -203,6 +203,15 @@ function findChromeExecutable(): string {
 
 // ==================== RATE LIMITER (< 30 CHAT/MIN) ====================
 
+const MAC_VOICES: Record<string, string[] | undefined> = {
+  "hi-IN": ["Lekha"],
+  "bn-IN": ["Piya"],
+  "ta-IN": ["Vani"],
+  "te-IN": ["Geeta"],
+  "kn-IN": ["Soumya"],
+  "en-IN": ["Rishi", "Tara", "Aman"],
+};
+
 class SlidingChatLimiter {
   private readonly timestamps: number[] = [];
 
@@ -539,6 +548,20 @@ class AudioBank {
         await existingPromise;
       } else {
         const p = (async () => {
+          if (!existsSync(cleanPath)) {
+            const macVoice = process.platform === "darwin" ? MAC_VOICES[normLang] : undefined;
+            if (macVoice) {
+              // The Mac's own voices cost nothing, so more strangers fit in the budget
+              execFileSync("say", [
+                "-v", macVoice[opts.idx % macVoice.length]!,
+                "-r", String(165 + (opts.idx % 3) * 15),
+                "-o", cleanPath,
+                "--data-format=LEI16@16000",
+                opts.text,
+              ]);
+              this.babblePool.push(cleanPath);
+            }
+          }
           if (!existsSync(cleanPath)) {
             const estCost = ttsCostInr(opts.text.length);
             if (this.budget.totalActualInr + estCost > this.budget.limitInr) {
