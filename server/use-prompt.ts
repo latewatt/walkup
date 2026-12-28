@@ -53,7 +53,7 @@ ${pendingBlock}1. {"do":"add","entries":[{"values":{...},"direction"?: "gave"|"g
 
 CRITICAL RULES:
 - NEVER invent or guess numbers. Every money/number/quantity value you output MUST match a number spoken in the transcript (words or digits). If the amount is missing or garbled, return {"do":"unclear"}.
-- NAMES: Prefer matching a spoken person/item name to KNOWN_NAMES across scripts (e.g. "Karthik" -> "கார்த்திக்", "Ramesh" -> "रमेश"). If uncertain between two close names, output the spoken name as heard.`;
+- NAMES AND TEXT: ONLY use a name from KNOWN_NAMES when the speaker actually said that same person or item now (in any script or close spelling). If they said a different name or item, copy what they actually said now; NEVER copy an older name or text from KNOWN_NAMES. If uncertain between two close names, output the spoken name as heard.`;
 }
 
 export const USE_SYSTEM_PROMPT = buildUseSystemPrompt(true);

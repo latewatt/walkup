@@ -1839,6 +1839,10 @@ function blankUnstatedNames(reply: Reply, requestText: string): Reply {
   return copy;
 }
 
+export function isGenuineCannotRequest(text: string): boolean {
+  return GENUINE_CANNOT_RE.test(text);
+}
+
 const GENUINE_CANNOT_RE =
   /(?:\bquiz\b|\btrivia\b|\bgame\b|\bchess\b|\bscore(?:s)?\b.*\blive\b|\blive\b.*(?:score|cricket|ipl|weather|rain|train|pnr|stock|share\s*price|news|map|gps|location)|\bpnr\b|\bweather\b|\bforecast\b|\bbattery\b|\bwhatsapp\b|\bsms\b|लाइव|पीएनआर|मौसम|बैटरी|వాతావరణం|లైవ్|ব্যাটারি)/iu;
 

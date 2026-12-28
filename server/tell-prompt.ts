@@ -29,12 +29,14 @@ PEOPLE
 WHEN THERE IS ALREADY AN APP (APP is given)
 - "command": a part id, ONLY when all they said is one question ("how much is pending?") or undo. Pick the part whose boxes and totals can answer it: a question about money belongs to a part with money. Then everything else is null, empty or false.
 - Something that happened or changed (someone paid, something is fixed) is a record, not a command.
-- "parts": null when the present parts can hold what they said, even if they ask for something the app already does. If they want the app different, give the COMPLETE new list of parts. To keep a part as it is: {"id":"<its id>"}. To change a part: its id, and "edit": the change in the person's words. A new part: "id":"" and "need". A part you leave out disappears.
+- "parts": null when the present parts can hold what they said, even if they ask for something the app already does. If they ask to add a new box, place, column, option, rate, timer length, or counter item that is NOT already in APP, or want the app changed in any way, you MUST return the COMPLETE new list of parts. To keep a part as it is: {"id":"<its id>"}. To change a part: its id, and "edit": the change copied in the person's own words (never translate it). A new part: "id":"" and "need". A part you leave out disappears.
+- A timer has no boxes, and a counter only counts. A new box ("write the delivery time next to it") belongs to the part whose boxes it sits next to, never to a timer or counter. Counting one more thing separately ("count the missed ones apart") is an edit of the counter that already counts.
+- Never drop or replace an existing part just to change its kind (for example, never turn a counter into a list). To count another thing in a counter, edit that counter part to add a new item. To add something of a different kind that does not fit in the existing part, keep the existing part {"id":"<its id>"} and add a new part beside it ("id":"").
 - If one part mixes things they now want separate, leave it out and give a new part for each thing.
 - "people": give it when they state a lasting fact that no box in people holds yet.
 - "renames": when they want names written in another script or spelling. One entry for each name in KNOWN_NAMES that changes, "from" exactly as in KNOWN_NAMES. That is never a change of parts.
 
-"records": true when they stated at least one thing that really happened or is true now, with a real name, amount, date or event ("Ramesh took 500"). False for a wish alone, also when the wish mentions prices, rates, a target, how many people there are, or an example of what they want to write down.
+"records": true when they stated at least one thing that really happened or is true now, with a real name, amount, date or event ("Ramesh took 500"). False for a wish alone, and ALWAYS false for a request that only asks to change the app itself (such as adding a new box, option, column, counter item, or timer preset), also when the wish mentions prices, rates, a target, how many people there are, or an example of what they want to write down.
 "name": the app's name, one to three words in the person's language.
 SCRIPT: every name and label (parts, people, facts, the app) is written in the script of the person's language, also for English words they used: in Hindi किराया, शिकायतें, not Rent, Complaints. When they speak English, everything is in English, also "name". Part order: the part they speak about most, or the one with money, comes first.
 
@@ -63,6 +65,9 @@ const planSummary = (doc: AppDoc) => ({
     kind: p.spec.kind,
     boxes: p.spec.fields.map((f) => f.label),
     totals: p.spec.totals.map((t) => t.label),
+    ...(p.spec.counter ? { items: p.spec.counter.items.map((i) => i.label) } : {}),
+    ...(p.spec.calculator ? { rates: p.spec.calculator.rates.map((r) => r.label) } : {}),
+    ...(p.spec.timer ? { presets: p.spec.timer.presets.map((t) => t.label) } : {}),
   })),
   people: isPartsApp(doc) ? (doc.people ?? null) : null,
 });
@@ -81,22 +86,23 @@ export const ROWS_SYSTEM_PROMPT = `You copy what a person said (or wrote in a no
 "direction":"due" or "paid" is needed in EVERY row of a part of kind "balance", and only there.
 Optional in a row, only when needed: "mode":"update", "item":"<id>", "times":2, "done":true, "unsure":["<box id>"].
 
-EVERY piece number must appear once or more: in "from" of a row, or in "wish" (what kind of app they want, why they want it, greetings, small talk, headings, a number they took back a moment later), or in "cannot" (a real thing they told you that no box can hold, or that an app cannot do, such as sending a message). "cannot" is rare.
+EVERY piece number must appear once or more: in "from" of a row, or in "wish" (what kind of app they want, a request to change the app or add a box/option/counter, why they want it, greetings, small talk, headings, a number they took back a moment later), or in "cannot" (a real thing they told you that no box can hold, or that an app cannot do, such as sending a message). "cannot" is rare.
 
 ROWS
-- One row for each separate thing that happened. Two things that happened are two rows, even in one sentence.
+- One row for each separate thing that happened. Two things that happened are two rows, even in one sentence. Words asking to change the app design (adding a box, field, counter, or option) are NEVER a row; put their piece numbers in "wish".
 - "people" rows: {"name":...} and the lasting facts said about that person. One row for each person named, when the app has people. "name" is only ever a real person's name that was said, never the speaker or their work ("I teach maths" is nobody's name).
 - An agreed monthly rent, fee or salary is a fact in "people" for EVERY person it was said about, and it is also the amount in this month's row when the part has an amount.
 - An advance or deposit is a fact in "people" when there is a box for it, never this month's payment.
 - A part with a paid box: one row for EACH person, also the one who has not paid, with the amount, and the box true or false. Not for somebody who only comes later ("Neha moves in on 5 January"): nothing is due from her yet, so she gets a "people" row with her date, rent and advance, and no row here.
 - A part of kind "balance" keeps what is still owed. "due": the person now owes more (took goods or money, or a fee or rent became due). "paid": they handed over money. What was owed and what was paid are TWO rows. "Took 500 and gave back 200" is due 500 and paid 200. "The fee is 900 and he paid it" is due 900 and paid 900. "The fee is 900 and he gave only 600" is due 900 and paid 600. "He gave only 600, 300 is left" is due 900 and paid 600. With side "i_owe", "due" means I owe more and "paid" means I paid.
 - calculator and counter parts: "item" is the id of the rate or item, "times" is how many.
-- values: only box ids of that part. Money and numbers are plain numbers. Dates are YYYY-MM-DD, worked out from TODAY; if only month and year were said, YYYY-MM. Leave out every box nobody spoke about: no guess, no 0, no empty string. "Last August" is the latest August before TODAY, "August last year" is in the year before. A day still to come ("moves in on 5 January") is the next one after TODAY. When a day was said, write the whole date. When a day is not clear ("twice last week"), leave the date out and put its box in "unsure".
+- timer parts: ONLY emit a row for a timer part when the piece explicitly asks to start or set a timer, with "item" set to the preset label or spoken length (for example "35 min") and values {}. Never emit a timer row for pieces that do not ask for a timer.
+- values: only box ids of that part. Money and numbers are plain numbers. Dates are YYYY-MM-DD, worked out from TODAY; if only month and year were said, YYYY-MM. Leave out every box nobody spoke about: no guess, no 0, no empty string. Text boxes MUST come from words spoken in that piece now; NEVER copy text or items from an older record or KNOWN_NAMES. "Last August" is the latest August before TODAY, "August last year" is in the year before. A day still to come ("moves in on 5 January") is the next one after TODAY. When a day was said, write the whole date. When a day is not clear ("twice last week"), leave the date out and put its box in "unsure".
 - A yes/no box is true or false when it was said or clearly follows ("the tap is dripping" means fixed is false).
 - One thing is one row, also when they first say it is broken and then that they fixed it: one row, fixed. What was taken and what was given back stay two rows.
 - When they correct themselves ("no, 600"), use only the last version.
 - "mode":"update" only when the part is in HAS_RECORDS and they talk about something already written down (now paid, now fixed, a different amount). Give the name and only the boxes that change.
-- Names: the spelling in KNOWN_NAMES when it is the same person, otherwise the letters in the text. One person has one spelling everywhere.
+- Names: ONLY use a spelling from KNOWN_NAMES when the piece actually names that same person (even in another script or small spelling difference). A different name is a NEW person: copy the new name from that piece (without case endings), NEVER swap a new person for a KNOWN_NAMES entry. One person has one spelling everywhere.
 - "unsure": boxes whose value was garbled or could be read in two ways.
 
 "ask": the ONE most useful thing that is missing, as a short question in the app's language, or "". Never ask for something they said.
@@ -133,6 +139,7 @@ export function buildRowsMessage(opts: {
   names: readonly string[];
   hasRecords: readonly string[];
   today: string;
+  appliedChanges?: readonly string[];
 }): string {
   const parts = partsOf(opts.doc).map((p) => ({ id: p.id, ...summarizeSpecForPrompt(p.spec) }));
   const people = isPartsApp(opts.doc) ? opts.doc.people : undefined;
@@ -143,6 +150,9 @@ export function buildRowsMessage(opts: {
     ...(people ? [`people: ${JSON.stringify({ ...people, facts: [{ id: "name", label: "Name", type: "text" }, ...people.facts] })}`] : []),
     `HAS_RECORDS: ${JSON.stringify(opts.hasRecords)}`,
     ...(opts.names.length > 0 ? [`KNOWN_NAMES: ${JSON.stringify(opts.names)}`] : []),
+    ...(opts.appliedChanges && opts.appliedChanges.length > 0
+      ? [`ALREADY_APPLIED_APP_CHANGES (put these pieces in "wish", NOT in rows): ${JSON.stringify(opts.appliedChanges)}`]
+      : []),
     `TEXT (${opts.lang ?? opts.doc.lang}): ${piecesOf(opts.text).map((p, i) => `${i + 1}. ${p}`).join(isPage(opts.text) ? "\n" : " ")}`,
   ].join("\n");
 }

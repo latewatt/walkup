@@ -926,7 +926,7 @@ export const AppSpecSchema = z
             path: ["totals", i, "where", "field"],
             message: '"done" is not allowed when jobs.repeat is "yearly"',
           });
-        } else if (!isJobsDone && !isDueNow) {
+        } else if (!isJobsDone && !isDueNow && !(spec.kind === "counter" && spec.counter?.items.some((it) => it.id === wf))) {
           const wfType = fieldMap.get(wf);
           if (!wfType) {
             const validYesNo = spec.fields

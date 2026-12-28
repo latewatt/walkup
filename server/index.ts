@@ -1389,9 +1389,16 @@ export function createServerApp(options: ServerOptions = {}): Hono {
           checkMs = chatRes?.checkMs ?? 0;
           callsMade = chatRes?.calls ?? (page ? 0 : 1);
 
-          if (first && !told) {
+          if (first && !told && (!chatRes?.ok || (chatRes.reply.outcome !== "refuse" && chatRes.reply.outcome !== "unclear"))) {
             // the simple design still stands when this fails
-            told = await tellFirst({ ...tellOpts, plan: first }, chatRes?.ok ? chatRes.reply.app : null).catch(() => null);
+            told = await tellFirst(
+              {
+                ...tellOpts,
+                plan: first,
+                simpleOutcome: chatRes?.ok ? chatRes.reply.outcome : undefined,
+              },
+              chatRes?.ok ? chatRes.reply.app : null,
+            ).catch(() => null);
           }
           if (plan) {
             totalCostInr += planSpent.costInr + (told?.costInr ?? 0);

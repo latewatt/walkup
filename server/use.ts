@@ -445,17 +445,84 @@ export function extractJsonObject(raw: string): unknown {
   }
 }
 
+const TRAILING_VIRAMA_RE = /[\u094d\u09cd\u0a4d\u0acd\u0b4d\u0bcd\u0c4d\u0ccd\u0d4d]$/u;
+
+function consonantSkeleton(loose: string): string {
+  return loose.replace(/[aeiou]/g, "").replace(/(.)\1+/g, "$1");
+}
+
+/**
+ * True when at least one content word of `value` was actually spoken in `text`
+ * (same script, Indic case-inflected stem, or cross-script phonetic transliteration).
+ */
+export function wasTextSaid(value: string, text: string): boolean {
+  const tokenize = (s: string) =>
+    s
+      .split(/[^\p{L}\p{M}\p{N}]+/u)
+      .filter((w) => w.length > 1)
+      .map((w) => {
+        const raw = w.toLocaleLowerCase().replace(TRAILING_VIRAMA_RE, "");
+        const loose = loosePhoneticKey(w) || raw;
+        return {
+          raw,
+          loose,
+          cons: consonantSkeleton(loose),
+          nonLatin: /[^\u0000-\u024f]/.test(w),
+        };
+      });
+
+  const own = tokenize(value);
+  if (own.length === 0) return true;
+  const said = tokenize(text);
+  if (said.length === 0) return false;
+
+  return own.some((a) =>
+    said.some((b) => {
+      if (a.loose === b.loose) return true;
+      if (
+        a.raw.length >= 3 &&
+        b.raw.length >= 3 &&
+        (b.raw.startsWith(a.raw) || a.raw.startsWith(b.raw)) &&
+        Math.abs(b.raw.length - a.raw.length) <= 5
+      ) {
+        return true;
+      }
+      if (
+        a.loose.length >= 4 &&
+        b.loose.length >= 4 &&
+        (b.loose.startsWith(a.loose) || a.loose.startsWith(b.loose)) &&
+        Math.abs(b.loose.length - a.loose.length) <= 4
+      ) {
+        return true;
+      }
+      if (
+        a.nonLatin !== b.nonLatin &&
+        a.cons.length >= 2 &&
+        a.cons === b.cons
+      ) {
+        return true;
+      }
+      return false;
+    }),
+  );
+}
+
 /**
  * Finds the closest token or 2-word span in `transcript` to `targetName`
- * so we can catch when the LLM over-eagerly merged a close name (e.g. "Rakesh" -> "Ramesh").
+ * so we can catch when the LLM over-eagerly merged a close name (e.g. "Rakesh" -> "Ramesh")
+ * or copied a known name that was not spoken at all.
  */
-function findTranscriptNameToken(
+export function findTranscriptNameToken(
   targetName: string,
   transcript: string,
 ): { exactInTranscript: boolean; closestToken: string | null } {
   const targetKey = phoneticKey(targetName);
   const targetLoose = loosePhoneticKey(targetName);
   if (!targetKey) return { exactInTranscript: true, closestToken: null };
+  const targetRawStem = targetName
+    .trim()
+    .toLocaleLowerCase()
+    .replace(TRAILING_VIRAMA_RE, "");
 
   const words = transcript
     .replace(/[^\p{L}\p{M}\p{N}\s]/gu, " ")
@@ -471,6 +538,7 @@ function findTranscriptNameToken(
   }
 
   const targetFirst = targetKey.split(" ")[0]!;
+  const targetFirstLoose = loosePhoneticKey(targetFirst);
   let bestToken: string | null = null;
   let bestDist = Infinity;
 
@@ -480,11 +548,34 @@ function findTranscriptNameToken(
     if (sk === targetKey || sk === targetFirst) {
       return { exactInTranscript: true, closestToken: span };
     }
+    const spanRaw = span.toLocaleLowerCase();
+    if (
+      targetRawStem.length >= 3 &&
+      spanRaw.startsWith(targetRawStem) &&
+      spanRaw.length <= targetRawStem.length + 5
+    ) {
+      return { exactInTranscript: true, closestToken: span };
+    }
     const sl = loosePhoneticKey(span);
-    // Cross-script exact loose match (e.g. Tamil voicing)
+    // Inflected form in same or cross script (e.g. Gujarati "નિખિલને", Bengali "অমিতের", Tamil "ரமேஷுக்கு")
+    if (
+      targetKey.length >= 3 &&
+      sk.startsWith(targetKey) &&
+      sk.length <= targetKey.length + 4
+    ) {
+      return { exactInTranscript: true, closestToken: span };
+    }
+    // Cross-script exact loose match (e.g. Tamil voicing or inflected cross-script)
     const spanNonLatin = /[^\u0000-\u024f]/.test(span);
     const targetNonLatin = /[^\u0000-\u024f]/.test(targetName);
-    if (spanNonLatin !== targetNonLatin && (sl === targetLoose || sl === loosePhoneticKey(targetFirst))) {
+    if (
+      spanNonLatin !== targetNonLatin &&
+      (sl === targetLoose ||
+        sl === targetFirstLoose ||
+        (targetLoose.length >= 3 &&
+          sl.startsWith(targetLoose) &&
+          sl.length <= targetLoose.length + 4))
+    ) {
       return { exactInTranscript: true, closestToken: span };
     }
 
@@ -508,7 +599,7 @@ export function resolveNameWithSafety(
   rawName: string,
   knownNames: readonly string[],
   transcript: string,
-): { name: string; uncertain?: UncertainName } {
+): { name: string; uncertain?: UncertainName; notInTranscript?: boolean } {
   const trimmed = rawName.trim().replace(/\?+$/, "").trim();
   if (!trimmed || knownNames.length === 0) {
     return { name: trimmed || rawName.trim() };
@@ -517,16 +608,19 @@ export function resolveNameWithSafety(
   const match = matchKnownName(trimmed, knownNames);
 
   if (match.status === "exact") {
-    // Verify the transcript actually had this exact name, not a close-sounding different name
+    // Verify the transcript actually had this exact name, not a close-sounding different name or an unspoken swap
     const check = findTranscriptNameToken(match.name, transcript);
-    if (!check.exactInTranscript && check.closestToken) {
-      return {
-        name: match.name,
-        uncertain: {
-          candidate: match.name,
-          spoken: check.closestToken,
-        },
-      };
+    if (!check.exactInTranscript) {
+      if (check.closestToken) {
+        return {
+          name: match.name,
+          uncertain: {
+            candidate: match.name,
+            spoken: check.closestToken,
+          },
+        };
+      }
+      return { name: match.name, notInTranscript: true };
     }
     return { name: match.name };
   }
@@ -838,8 +932,35 @@ export function validateUseAction(
       }
       if (nameFieldIds.has(field.id) && typeof coerced.value === "string") {
         const resolved = resolveNameWithSafety(coerced.value, allNames, transcript);
+        if (resolved.notInTranscript) {
+          return {
+            ok: false,
+            code: "validation",
+            error: `"${resolved.name}" for field "${field.id}" was not spoken in the transcript. Never copy an older name or value from KNOWN_NAMES; use what was actually said now or omit "${field.id}".`,
+          };
+        }
+        if (
+          !resolved.uncertain &&
+          !allNames.includes(resolved.name) &&
+          !wasTextSaid(resolved.name, transcript)
+        ) {
+          return {
+            ok: false,
+            code: "validation",
+            error: `"${resolved.name}" for field "${field.id}" was not spoken in the transcript. Only use words from what was said now or omit "${field.id}".`,
+          };
+        }
         cleanValues[field.id] = resolved.name;
         if (resolved.uncertain) uncertain[field.id] = resolved.uncertain;
+      } else if (field.type === "text" && typeof coerced.value === "string") {
+        if (!wasTextSaid(coerced.value, transcript)) {
+          return {
+            ok: false,
+            code: "validation",
+            error: `"${coerced.value}" for field "${field.id}" was not spoken in the transcript. Only use words from what was said now or omit "${field.id}".`,
+          };
+        }
+        cleanValues[field.id] = coerced.value;
       } else {
         cleanValues[field.id] = coerced.value;
       }
@@ -1012,6 +1133,13 @@ export function validateUseAction(
 
         if (nameFieldIds.has(field.id) && typeof coerced.value === "string") {
           const resolved = resolveNameWithSafety(coerced.value, allNames, transcript);
+          if (resolved.notInTranscript) {
+            return {
+              ok: false,
+              code: "validation",
+              error: `"${resolved.name}" for field "${field.id}" was not spoken in the transcript. Never copy a name or item from KNOWN_NAMES or an older record unless the speaker actually said it now; copy what was said now for "${field.id}" or omit "${field.id}".`,
+            };
+          }
           const heard = allNames.includes(resolved.name)
             ? resolved.name
             : asHeard(resolved.name, transcript);
@@ -1022,8 +1150,28 @@ export function validateUseAction(
               error: `"${resolved.name}" is not written the way it was spoken. Copy the name letter for letter from the transcript.`,
             };
           }
+          if (
+            !resolved.uncertain &&
+            !allNames.includes(heard) &&
+            !wasTextSaid(heard, transcript)
+          ) {
+            return {
+              ok: false,
+              code: "validation",
+              error: `"${heard}" for field "${field.id}" was not spoken in the transcript. Only use words from what was said now or omit "${field.id}".`,
+            };
+          }
           cleanValues[field.id] = heard;
           if (resolved.uncertain) uncertain[field.id] = resolved.uncertain;
+        } else if (field.type === "text" && typeof coerced.value === "string") {
+          if (!wasTextSaid(coerced.value, transcript)) {
+            return {
+              ok: false,
+              code: "validation",
+              error: `"${coerced.value}" for field "${field.id}" was not spoken in the transcript. Only use words from what was said now or omit "${field.id}".`,
+            };
+          }
+          cleanValues[field.id] = coerced.value;
         } else {
           cleanValues[field.id] = coerced.value;
         }

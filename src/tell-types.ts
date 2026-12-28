@@ -15,6 +15,8 @@ export interface TellRow {
   direction?: "gave" | "got";
   item?: string;
   times?: number;
+  /** For timer parts: spoken or preset duration in seconds to start on Keep all (never saved as a record). */
+  seconds?: number;
   /**
    * A debt that was only worked out from a payment ("Ravi paid 300" as due 300 and paid 300).
    * The phone leaves it out when Ravi already owes that much.

@@ -9,7 +9,7 @@ import {
   type AppPart,
   type AppPeople,
 } from "../src/parts.js";
-import type { AppSpec } from "../src/spec.js";
+import type { AppSpec, Reply } from "../src/spec.js";
 import type { TellRename, TellReply, TellRow } from "../src/tell-types.js";
 import type { UncertainName, UseAction } from "../src/use-types.js";
 import { parseLocalDateKey } from "../src/logic/format.js";
@@ -26,8 +26,8 @@ import {
   ROWS_SYSTEM_PROMPT,
 } from "./tell-prompt.js";
 import { withoutRecords } from "./redact.js";
-import { inferLangFromTranscript, textToReply, wholeSpokenNumbers } from "./understand.js";
-import { asHeard, extractJsonObject, resolveNameWithSafety, textToUseAction, validateUseAction } from "./use.js";
+import { inferLangFromTranscript, isGenuineCannotRequest, textToReply, wholeSpokenNumbers } from "./understand.js";
+import { asHeard, extractJsonObject, pickTimerPreset, resolveNameWithSafety, textToUseAction, validateUseAction, wasTextSaid } from "./use.js";
 
 /** Two minutes of quick speech is about 2,000 characters. */
 export const MAX_TELL_CHARS = 4000;
@@ -162,6 +162,18 @@ function planProblems(plan: TellPlan, opts: { text: string; lang: string | null;
   if (lang !== "en-IN" && english.length > 0 && /[^\P{L}\p{Script=Latin}]/u.test(opts.text)) {
     out.push(`This is for somebody who reads ${lang}. ${english.map((l) => JSON.stringify(l)).join(", ")} must become words of ${lang} in its own letters (in Hindi "Tenants" is "किरायेदार", "Joined" is "कब से").`);
   }
+  if (
+    opts.doc !== null &&
+    !plan.command &&
+    !plan.parts &&
+    !plan.people &&
+    plan.renames.length === 0 &&
+    !plan.records
+  ) {
+    out.push(
+      'You returned no command, no parts change, and records: false. If they are asking to add a box, place, column, counter item, timer length, or option to the app, return the complete "parts" list with "edit" (in their own words) on the part to change and "records": false. If they stated something that happened, set "records": true.',
+    );
+  }
   return out;
 }
 
@@ -224,12 +236,13 @@ function withoutTwins(spec: AppSpec): AppSpec {
   return fields.length > 0 ? { ...spec, fields } : spec;
 }
 
-/** A change they asked for repeats their words. One the model thought of itself doesn't. */
+/** A change they asked for repeats their words (across scripts/inflections too). One the model invented doesn't. */
 function inTheirWords(edit: string, text: string): boolean {
   const words = (s: string) => s.toLocaleLowerCase().split(/[^\p{L}\p{M}\p{N}]+/u).filter((w) => w.length > 2);
-  const said = new Set(words(text));
   const own = words(edit);
-  return own.length > 0 && own.filter((w) => said.has(w)).length / own.length >= 0.5;
+  if (own.length === 0) return false;
+  const matched = own.filter((w) => wasSaid(w, text)).length;
+  return matched / own.length >= 0.4 || (own.length >= 3 && matched >= 2);
 }
 
 export interface BuiltDoc {
@@ -240,35 +253,62 @@ export interface BuiltDoc {
   failed: string[];
 }
 
+const KEEPS_BOXES = new Set<AppSpec["kind"]>(["list", "balance", "jobs"]);
+
 /** Turns the plan into a complete, checked design. Every part goes through the same path as a one-part app. */
 export async function buildDoc(
-  opts: { text: string; plan: TellPlan; lang: string | null; doc: AppDoc | null; client: SarvamClient },
+  opts: {
+    text: string;
+    plan: TellPlan;
+    lang: string | null;
+    doc: AppDoc | null;
+    hasRecords?: readonly string[];
+    client: SarvamClient;
+  },
   spent: Spent,
 ): Promise<BuiltDoc> {
   const { plan, doc, client } = opts;
+  const hasRecords = opts.hasRecords ?? [];
   const beforePeople = doc && isPartsApp(doc) ? doc.people : undefined;
   const people = cleanPeople(plan.people, beforePeople, opts.text);
   const paidPart = plan.parts?.find((p) => p.money === "paid_or_not");
   const before = doc ? partsOf(doc) : [];
   const wanted = plan.parts ?? before.map((p) => ({ id: p.id, name: "", need: "", edit: "", money: "none" as const, tick: false }));
+  const editedCount = wanted.filter((w) => w.id && w.edit).length;
   const changes: string[] = [];
   const failed: string[] = [];
+  const passedOn = new Map<string, string>();
 
   const made = await Promise.all(
     wanted.map(async (w): Promise<AppPart | null> => {
       const old = before.find((p) => p.id === w.id);
-      if (old && !(w.edit && inTheirWords(w.edit, opts.text))) return old;
+      const editAllowed = Boolean(w.edit && (inTheirWords(w.edit, opts.text) || !plan.records));
+      if (old && !editAllowed) return old;
       if (old) {
-        const res = await changeAppSpec(old.spec, w.edit.slice(0, 500), { client });
+        const editRequest =
+          !plan.records && editedCount === 1 && !inTheirWords(w.edit, opts.text)
+            ? opts.text.slice(0, 500)
+            : w.edit.slice(0, 500);
+        const res = await changeAppSpec(old.spec, editRequest, { client });
         spent.costInr += res.costInr;
         spent.calls += res.calls;
-        if (res.ok && res.reply.app) {
-          changes.push(w.edit);
+        if (res.ok && res.reply.app && res.reply.app.kind === old.spec.kind) {
+          changes.push(editRequest);
           return { id: old.id, spec: { ...res.reply.app, lang: old.spec.lang } };
         }
-        failed.push(w.edit);
+        // A timer can't hold a box: the part that keeps things written down can
+        if (!KEEPS_BOXES.has(old.spec.kind)) {
+          const beside = before.filter((p) => KEEPS_BOXES.has(p.spec.kind));
+          if (beside.length === 1 && !wanted.some((o) => o.id === beside[0]!.id && o.edit) && wanted.some((o) => o.id === beside[0]!.id)) {
+            passedOn.set(beside[0]!.id, editRequest);
+            return old;
+          }
+        }
+        failed.push(editRequest);
         return old;
       }
+      // A timer isn't a thing to tick off
+      if (TIMER_WORD_RE.test(`${w.name} ${w.need}`)) w.tick = false;
       const design = async () => {
         // One thing said briefly: their own words hold items and prices a summary may lose
         const wish = !doc && wanted.length === 1 && opts.text.split(/\s+/).length <= 40 && !plan.records ? opts.text : w.need;
@@ -298,10 +338,24 @@ export async function buildDoc(
   );
 
   const parts = made.filter((p): p is AppPart => p !== null);
-  // A part whose replacement failed must not vanish with its records
-  if (failed.length > 0) {
-    for (const old of before) {
-      if (parts.length < 3 && !parts.some((p) => p.id === old.id)) parts.push(old);
+  for (const [id, edit] of passedOn) {
+    const at = parts.findIndex((p) => p.id === id);
+    const res = await changeAppSpec(parts[at]!.spec, edit, { client });
+    spent.costInr += res.costInr;
+    spent.calls += res.calls;
+    if (res.ok && res.reply.app && res.reply.app.kind === parts[at]!.spec.kind) {
+      changes.push(edit);
+      parts[at] = { id, spec: { ...res.reply.app, lang: parts[at]!.spec.lang } };
+    } else failed.push(edit);
+  }
+  // A part whose replacement failed, or a part with records whose kind would be lost, must not vanish
+  for (const old of before) {
+    if (parts.some((p) => p.id === old.id)) continue;
+    const incompatibleDrop =
+      hasRecords.includes(old.id) &&
+      !parts.some((p) => p.spec.kind === old.spec.kind);
+    if ((failed.length > 0 || incompatibleDrop) && parts.length < 3) {
+      parts.unshift(old);
     }
   }
   if (parts.length === 0) return { doc, changes, failed };
@@ -390,6 +444,100 @@ function cleanFact(type: string, raw: unknown, text: string): string | number | 
   return s;
 }
 
+export interface SwappedValue {
+  pieces: number[];
+  fieldId: string;
+  badValue: string;
+}
+
+const TIMER_HOUR_RE =
+  /\b(?:hr|hrs|hour|hours)\b|घंट|तास|ঘণ্টা|ঘন্টা|કલાક|ઘંટ|ਘੰਟ|மணி|గంట|ಗಂಟೆ|മണിക്കൂർ|ଘଣ୍ଟା|گھنٹ/iu;
+const TIMER_MIN_RE =
+  /\b(?:min|mins|minute|minutes)\b|मिनट|मिनिट|মিনিট|મિનિટ|ਮਿੰਟ|நிமிட|நிமிஷ|నిమిష|ನಿಮಿಷ|മിനിറ്റ്|മിനിട്ട|ମିନିଟ|منٹ/iu;
+const TIMER_SEC_RE =
+  /\b(?:sec|secs|second|seconds)\b|सेकंड|सेकंद|সেকেন্ড|સેકન્ડ|ਸਕਿੰਟ|வினாடி|செகண்ட்|సెక|ಸೆಕೆಂಡ|സെക്കൻഡ്|ସେକେଣ୍ଡ|سیکنڈ/iu;
+const TIMER_WORD_RE =
+  /\b(?:timer|alarm|countdown|stopwatch)\b|टाइमर|टायमर|টাইমার|ટાઇમર|ટાયમર|ਟਾਈਮਰ|டைமர்|టైమర్|ಟೈಮರ್|ടൈമർ|ଟାଇମର|ٹائمر/iu;
+
+const TIMER_MIN_UNIT: Partial<Record<string, string>> = {
+  "en-IN": "min",
+  "hi-IN": "मिनट",
+  "mr-IN": "मिनिटे",
+  "bn-IN": "মিনিট",
+  "gu-IN": "મિનિટ",
+  "pa-IN": "ਮਿੰਟ",
+  "ta-IN": "நிமிடம்",
+  "te-IN": "నిమిషాలు",
+  "kn-IN": "ನಿಮಿಷ",
+  "ml-IN": "മിനിറ്റ്",
+  "od-IN": "ମିନିଟ୍",
+  "ur-IN": "منٹ",
+};
+
+const TIMER_SEC_UNIT: Partial<Record<string, string>> = {
+  "en-IN": "sec",
+  "hi-IN": "सेकंड",
+  "mr-IN": "सेकंद",
+  "bn-IN": "সেকেন্ড",
+  "gu-IN": "સેકન્ડ",
+  "pa-IN": "ਸਕਿੰਟ",
+  "ta-IN": "வினாடி",
+  "te-IN": "సెకన్లు",
+  "kn-IN": "ಸೆಕೆಂಡ್",
+  "ml-IN": "സെക്കൻഡ്",
+  "od-IN": "ସେକେଣ୍ଡ",
+  "ur-IN": "سیکنڈ",
+};
+
+/** Parses a spoken timer length (hours, minutes, seconds) in any of the 11 languages. */
+export function parseSpokenTimerSeconds(text: string): number | null {
+  const norm = normalizeIndicDigits(text);
+  let total = 0;
+  let found = false;
+  const hMatch = /(\d+(?:\.\d+)?)\s*(?:hrs?|hours?|घंट\p{L}*|तास|ঘণ্টা|ঘন্টা|કલાક|ઘંટ\p{L}*|ਘੰਟ\p{L}*|மணி|గంట\p{L}*|ಗಂಟೆ|മണിക്കൂർ|ଘଣ୍ଟା|گھنٹ\p{L}*)/iu.exec(norm);
+  if (hMatch) {
+    total += Math.round(Number(hMatch[1]) * 3600);
+    found = true;
+  }
+  const mMatch = /(\d+(?:\.\d+)?)\s*(?:mins?|minutes?|मिनट\p{L}*|मिनिट\p{L}*|মিনিট|મિનિટ|ਮਿੰਟ|நிமிட\p{L}*|நிமிஷ\p{L}*|నిమిష\p{L}*|ನಿಮಿಷ\p{L}*|മിനിറ്റ്|മിനിട്ട\p{L}*|ମିନିଟ\p{L}*|منٹ)/iu.exec(norm);
+  if (mMatch) {
+    total += Math.round(Number(mMatch[1]) * 60);
+    found = true;
+  }
+  const sMatch = /(\d+(?:\.\d+)?)\s*(?:secs?|seconds?|सेकंड\p{L}*|सेकंद\p{L}*|সেকেন্ড|સેકન્ડ|ਸਕਿੰਟ|வினாடி\p{L}*|செகண்ட்|సెక\p{L}*|ಸೆಕೆಂಡ\p{L}*|സെക്കൻഡ്|ସେକେଣ୍ଡ|سیکنڈ)/iu.exec(norm);
+  if (sMatch) {
+    total += Math.round(Number(sMatch[1]));
+    found = true;
+  }
+  if (!found) {
+    const nums = [...extractNumbersFromTranscript(text)].filter((n) => n > 0 && n <= 1440);
+    if (nums.length === 1) {
+      const n = nums[0]!;
+      if (TIMER_HOUR_RE.test(text)) {
+        total = Math.round(n * 3600);
+        found = true;
+      } else if (TIMER_MIN_RE.test(text)) {
+        total = Math.round(n * 60);
+        found = true;
+      } else if (TIMER_SEC_RE.test(text)) {
+        total = Math.round(n);
+        found = true;
+      }
+    }
+  }
+  if (!found || total < 1 || total > 86400) return null;
+  return total;
+}
+
+function formatTimerRowLabel(seconds: number, lang: string): string {
+  if (seconds >= 60 && seconds % 60 === 0) {
+    const unit = TIMER_MIN_UNIT[lang] ?? TIMER_MIN_UNIT["en-IN"]!;
+    return `${seconds / 60} ${unit}`;
+  }
+  const unit = TIMER_SEC_UNIT[lang] ?? TIMER_SEC_UNIT["en-IN"]!;
+  return `${seconds} ${unit}`;
+}
+
 /**
  * Checks every row against what was really said. A value that wasn't said is
  * taken out and its box is marked for the person to fill, never kept.
@@ -400,27 +548,59 @@ export function checkRows(
   text: string,
   names: readonly string[],
   hasRecords: readonly string[],
-): { rows: TellRow[]; ask: string; cannot: number[]; seen: Set<number>; used: Set<number> } {
+  appliedChanges: readonly string[] = [],
+): { rows: TellRow[]; ask: string; cannot: number[]; seen: Set<number>; used: Set<number>; swapped: SwappedValue[] } {
   const reply = RowsReplySchema.parse(raw);
   const parts = new Map(partsOf(doc).map((p) => [p.id, p.spec]));
   const people = isPartsApp(doc) ? doc.people : undefined;
   const rows: TellRow[] = [];
   const seen = new Set<number>([...reply.wish, ...reply.cannot]);
   const used = new Set<number>();
+  const swapped: SwappedValue[] = [];
   const pieces = piecesOf(text);
   const whoBox = (part: string) => (part === PEOPLE_PART ? "name" : (whoIn(doc, part) ?? ""));
   const everybody = [...new Set(reply.rows.map((r) => r?.values[whoBox(r.part)]).filter((v): v is string => typeof v === "string" && v !== ""))];
 
+  // Pieces that were already applied as an app-design change are not records
+  const changePieceSet = new Set<number>();
+  if (appliedChanges.length > 0) {
+    pieces.forEach((p, idx) => {
+      if (
+        extractNumbersFromTranscript(p).size === 0 &&
+        appliedChanges.some((c) => inTheirWords(p, c) || inTheirWords(c, p))
+      ) {
+        changePieceSet.add(idx + 1);
+        seen.add(idx + 1);
+      }
+    });
+  }
+
   for (const r of reply.rows.slice(0, MAX_TELL_ROWS)) {
     if (!r) continue;
+    if (
+      changePieceSet.size > 0 &&
+      r.from.length > 0 &&
+      r.from.every((n) => changePieceSet.has(n))
+    ) {
+      continue;
+    }
+    const own = r.from.length > 0 ? r.from.map((n) => pieces[n - 1] ?? "").join(" ").trim() : text;
+    // The model's piece numbers can be one off
+    const source = r.from.length > 0 ? r.from.map((n) => pieces.slice(Math.max(0, n - 2), n + 1).join(" ")).join(" ").trim() : text;
+    const earlier = r.from.length > 0 ? pieces.slice(0, Math.max(0, Math.min(...r.from) - 1)).join(" ").trim() : "";
+    const isPersonGrounded = (candidate: string): boolean => {
+      if (wasSaid(candidate, source || text)) return true;
+      if (earlier && wasSaid(candidate, earlier) && !everybody.some((n) => n !== candidate && wasSaid(n, own))) {
+        return true;
+      }
+      return false;
+    };
+
     // "Diya missed class on Monday" is no row for Meera
     const owner = r.values[whoBox(r.part)];
-    // The model's piece numbers can be one off
-    const source = r.from.map((n) => pieces.slice(Math.max(0, n - 2), n + 1).join(" ")).join(" ");
     if (r.part !== PEOPLE_PART && typeof owner === "string" && !wasSaid(owner, source) && everybody.some((n) => n !== owner && wasSaid(n, source))) continue;
     if (isPage(text)) {
       // "Lunch - Arjun paid": he didn't pay for the petrol two lines up
-      const own = r.from.map((n) => pieces[n - 1] ?? "").join(" ");
       const above = pieces.slice(0, Math.max(0, ...r.from)).filter((p) => missedNumbers(p, []).length === 0).join(" ");
       for (const f of parts.get(r.part)?.fields ?? []) {
         const v = r.values[f.id];
@@ -432,6 +612,16 @@ export function checkRows(
         ([, v]) => v !== null && v !== undefined && v !== "" && !(typeof v === "string" && /^(?:unknown|n\/?a|none|null|-)$/iu.test(v.trim())) && (v !== 0 || extractNumbersFromTranscript(text).has(0)),
       ),
     );
+    // Drop a row whose only text value just repeats an already-applied design change
+    if (appliedChanges.length > 0) {
+      const vals = Object.values(values);
+      if (
+        vals.length > 0 &&
+        vals.every((v) => typeof v === "string" && appliedChanges.some((c) => inTheirWords(v, c) || inTheirWords(c, v)))
+      ) {
+        continue;
+      }
+    }
     // A row that only repeats a name doesn't account for what was said about them
     const namesOnly = r.part === PEOPLE_PART && Object.keys(values).length < 2;
     if (!namesOnly) {
@@ -443,14 +633,22 @@ export function checkRows(
     const personBoxes = r.part === PEOPLE_PART ? ["name"] : (parts.get(r.part)?.fields ?? []).filter((f) => f.type === "person").map((f) => f.id);
     for (const id of personBoxes) {
       const v = values[id];
-      if (typeof v === "string" && !names.includes(v)) values[id] = inHeardLetters(v, text);
+      if (typeof v === "string" && !names.includes(v)) values[id] = inHeardLetters(v, source || text);
     }
     if (r.part === PEOPLE_PART) {
       if (!people || typeof values.name !== "string" || /^(?:a|an|the|one|another)\s/iu.test(values.name) || values.name.split(/\s+/).length > 3) continue;
       // "I teach maths", "five students"
       if (NOBODY_RE.test(values.name) || (!names.includes(values.name) && extractNumbersFromTranscript(values.name).size > 0 && !/\d/.test(values.name))) continue;
+      if (!isPersonGrounded(values.name)) {
+        swapped.push({ pieces: r.from, fieldId: "name", badValue: values.name });
+        continue;
+      }
       if (!names.includes(values.name) && !values.name.split(/\s+/).every((w) => wasSaid(w, text))) continue;
-      const known = resolveNameWithSafety(values.name, names, text);
+      const known = resolveNameWithSafety(values.name, names, source || text);
+      if (known.notInTranscript) {
+        swapped.push({ pieces: r.from, fieldId: "name", badValue: values.name });
+        continue;
+      }
       const clean: TellRow["values"] = { name: known.name };
       const unsure = r.unsure.filter((id) => people.facts.some((f) => f.id === id));
       for (const f of people.facts) {
@@ -476,9 +674,9 @@ export function checkRows(
     const part = parts.has(r.part) ? r.part : [...parts.keys()][0]!;
     // "Ravi has paid", with no amount: the phone knows what he still owes, and marks it to be checked
     const box = spec.balance?.amount;
-    if (box && r.direction === "got" && values[box] === undefined && hasRecords.includes(part) && typeof owner === "string" && missedNumbers(source || text, []).length === 0) {
-      const who = resolveNameWithSafety(owner, names, text);
-      if (names.includes(who.name)) {
+    if (box && r.direction === "got" && values[box] === undefined && hasRecords.includes(part) && typeof owner === "string" && isPersonGrounded(owner) && missedNumbers(source || text, []).length === 0) {
+      const who = resolveNameWithSafety(owner, names, source || text);
+      if (!who.notInTranscript && names.includes(who.name)) {
         rows.push({
           part,
           mode: "add",
@@ -490,7 +688,12 @@ export function checkRows(
         continue;
       }
     }
-    const checked = checkOne(spec, { ...r, values }, text, names);
+    const checked = checkOne(spec, { ...r, values }, text, names, {
+      pieceText: source || text,
+      ownText: own || text,
+      isPersonGrounded,
+      swapped,
+    });
     // "She was off on the 5th" is one day off. Left empty it would count as none.
     const count = spec.fields.filter((f) => f.type === "number" && f.formula === undefined && DAYS_RE.test(f.label));
     if (checked && count.length === 1 && checked.values[count[0]!.id] === undefined && spec.fields.some((f) => f.type === "date" && checked.values[f.id] !== undefined) && !spec.fields.some((f) => f.type === "money" && checked.values[f.id] !== undefined)) {
@@ -507,7 +710,7 @@ export function checkRows(
     });
   }
 
-  return { rows, ask: reply.ask, cannot: reply.cannot, seen, used };
+  return { rows, ask: reply.ask, cannot: reply.cannot, seen, used, swapped };
 }
 
 function onlyTicks(spec: AppSpec, values: TellRow["values"], names: readonly string[]): boolean {
@@ -538,11 +741,7 @@ function onlyPartOfANumber(n: number, text: string): boolean {
 
 /** At least one real word of it was spoken, in any script. */
 function wasSaid(value: string, text: string): boolean {
-  const keys = (s: string) => s.split(/[^\p{L}\p{M}\p{N}]+/u).filter((w) => w.length > 1).map((w) => loosePhoneticKey(w) || w.toLowerCase());
-  const own = keys(value);
-  if (own.length === 0) return true;
-  const said = new Set(keys(text));
-  return own.some((k) => said.has(k) || [...said].some((t) => k.length >= 4 && t.length >= 4 && (t.startsWith(k.slice(0, 4)) || k.startsWith(t.slice(0, 4)))));
+  return wasTextSaid(value, text);
 }
 
 /**
@@ -846,9 +1045,31 @@ export function tidyRows(rows: readonly TellRow[], doc: AppDoc, pieces: readonly
       const said = typeof n === "number" ? pieces.filter((p) => extractNumbersFromTranscript(p).has(n)).length : 2;
       if (said <= twins) continue;
     }
+    // One timer part can only start one timer at a time: keep the latest duration
+    if (spec?.kind === "timer") {
+      const prevIdx = out.findIndex((o) => o.part === row.part);
+      if (prevIdx >= 0) {
+        out[prevIdx] = row;
+        continue;
+      }
+    }
     out.push(row);
   }
-  return out.filter((row, i) => !isLeftover(row, i, out, specs, pieces) && (Object.keys(row.values).length > 0 || row.item !== undefined));
+  return out.filter((row, i) => {
+    if (isLeftover(row, i, out, specs, pieces)) return false;
+    const spec = specs.get(row.part);
+    if (spec?.kind === "timer") {
+      return row.item !== undefined || (typeof row.seconds === "number" && row.seconds > 0);
+    }
+    if (spec?.kind === "counter" || spec?.kind === "calculator") {
+      return row.item !== undefined || Object.keys(row.values).length > 0;
+    }
+    return (
+      Object.values(row.values).some(
+        (v) => v !== undefined && v !== null && String(v).trim() !== "",
+      ) || row.done === true
+    );
+  });
 }
 
 const DAYS_RE = /\b(?:days?|times|leaves?|absen\w*)\b|दिन|बार|छुट्ट|दिवस|வேளை|நாள்|நாட்கள்|రోజు|ದಿನ|দিন|દિવસ|ਦਿਨ|ദിവസ|ଦିନ/iu;
@@ -1028,7 +1249,36 @@ function checkOne(
   r: z.infer<typeof RowSchema>,
   text: string,
   names: readonly string[],
+  ctx?: {
+    pieceText: string;
+    ownText: string;
+    isPersonGrounded: (candidate: string) => boolean;
+    swapped: SwappedValue[];
+  },
 ): Omit<TellRow, "part" | "mode"> | null {
+  const pieceText = ctx?.pieceText ?? text;
+  const ownText = ctx?.ownText ?? pieceText;
+
+  // Timer parts never store records: extract the spoken or preset duration from the piece itself
+  if (spec.kind === "timer" && spec.timer) {
+    const spokenSec = parseSpokenTimerSeconds(ownText);
+    if (spokenSec !== null) {
+      const preset = spec.timer.presets.find((p) => p.seconds === spokenSec);
+      const label = preset?.label ?? formatTimerRowLabel(spokenSec, spec.lang);
+      return { values: {}, item: label, seconds: spokenSec };
+    }
+    const picked = pickTimerPreset(spec.timer.presets, r.item ?? "", ownText);
+    if (picked) {
+      const preset = spec.timer.presets.find(
+        (p) => p.label.toLocaleLowerCase() === picked.toLocaleLowerCase(),
+      );
+      if (preset && (TIMER_WORD_RE.test(ownText) || wasSaid(preset.label, ownText))) {
+        return { values: {}, item: preset.label, seconds: preset.seconds };
+      }
+    }
+    return null;
+  }
+
   const values: Record<string, unknown> = { ...r.values };
   // An empty box is only worth pointing at when something is missing without it
   const unsure = new Set(
@@ -1046,7 +1296,23 @@ function checkOne(
     }
     // Nobody says midnight without meaning it, but the reader fills it in when no time was given
     if (f.type === "time" && v === "00:00" && !extractNumbersFromTranscript(text).has(12) && !/midnight|आधी रात|मध्यरात्र|நள்ளிரவு|అర్ధరాత్రి|ಮಧ್ಯರಾತ್ರಿ|മধ্যরাত|অর্ধরাত্রি/iu.test(text)) delete values[f.id];
-    if (f.type === "text" && typeof values[f.id] === "string" && !wasSaid(values[f.id] as string, text)) delete values[f.id];
+    if (f.type === "person" && typeof values[f.id] === "string") {
+      const rawName = values[f.id] as string;
+      const grounded = ctx ? ctx.isPersonGrounded(rawName) : wasSaid(rawName, pieceText);
+      if (!grounded) {
+        const resName = resolveNameWithSafety(rawName, names, pieceText);
+        if (!resName.uncertain) {
+          ctx?.swapped.push({ pieces: r.from, fieldId: f.id, badValue: rawName });
+          delete values[f.id];
+          unsure.add(f.id);
+        }
+      }
+    }
+    if (f.type === "text" && typeof values[f.id] === "string" && !wasSaid(values[f.id] as string, pieceText)) {
+      ctx?.swapped.push({ pieces: r.from, fieldId: f.id, badValue: values[f.id] as string });
+      delete values[f.id];
+      unsure.add(f.id);
+    }
   }
   const attempt = (vals: Record<string, unknown>) =>
     validateUseAction(
@@ -1083,7 +1349,12 @@ function checkOne(
       const alone = field ? attempt({ [id]: v }) : null;
       const bad =
         !field ||
-        (alone !== null && !alone.ok && (alone.code === "amount_mismatch" || alone.error.includes(`"${id}"`) || alone.error.includes("letter for letter")));
+        (alone !== null &&
+          !alone.ok &&
+          !alone.error.includes("requires both") &&
+          (alone.code === "amount_mismatch" ||
+            alone.error.includes(`"${id}"`) ||
+            alone.error.includes("letter for letter")));
       if (!bad) continue;
       delete values[id];
       if (field) unsure.add(id);
@@ -1107,10 +1378,15 @@ function checkOne(
     }
     if (typeof v === "string" && f.type === "person") {
       const known = resolveNameWithSafety(v, names, text);
+      if (known.notInTranscript) {
+        unsure.add(f.id);
+        continue;
+      }
       clean[f.id] = known.name;
       if (known.uncertain) uncertain[f.id] = known.uncertain;
     } else if (typeof v === "string" || typeof v === "number" || typeof v === "boolean") clean[f.id] = v;
   }
+  if (Object.keys(clean).length === 0) return null;
   return {
     values: clean,
     ...(r.direction && spec.kind === "balance" ? { direction: r.direction } : {}),
@@ -1256,17 +1532,19 @@ export async function readRows(
     names: readonly string[];
     hasRecords: readonly string[];
     today: string;
+    appliedChanges?: readonly string[];
     client: SarvamClient;
   },
   spent: Spent,
 ): Promise<{ rows: TellRow[]; ask: string; unused: string[] }> {
   const pieces = piecesOf(opts.text);
+  const appliedChanges = opts.appliedChanges ?? [];
   const messages: ChatMessage[] = [
     { role: "system", content: ROWS_SYSTEM_PROMPT },
     { role: "user", content: buildRowsMessage(opts) },
   ];
   const first = await askJson(opts.client, messages, 4000, spent);
-  const read = checkRows(first.value, opts.doc, opts.text, opts.names, opts.hasRecords);
+  const read = checkRows(first.value, opts.doc, opts.text, opts.names, opts.hasRecords, appliedChanges);
   const rows = [...read.rows];
   const cannot = new Set(read.cannot);
   const seen = new Set(read.seen);
@@ -1288,8 +1566,14 @@ export async function readRows(
     );
   };
   const namesIn = () => [...new Set(rows.map((r) => (r.part === PEOPLE_PART ? r.values.name : r.values[whoIn(opts.doc, r.part) ?? ""])))].filter((v): v is string => typeof v === "string" && v !== "");
+  const swappedPieces = [...new Set(read.swapped.flatMap((s) => (s.pieces.length > 0 ? s.pieces : [1])))];
   // "Rahul and Vishal": both are in rows already, so there's nothing to ask again
-  const left = open().filter((n) => !onlyNames(pieces[n - 1]!, namesIn()) || missedNumbers(pieces[n - 1]!, []).length > 0);
+  const left = [
+    ...new Set([
+      ...open().filter((n) => !onlyNames(pieces[n - 1]!, namesIn()) || missedNumbers(pieces[n - 1]!, []).length > 0),
+      ...swappedPieces,
+    ]),
+  ].sort((a, b) => a - b);
   if (left.length > 0) {
     const months = missedMonths(opts.text, rows);
     const late = left.filter((n) => missedMonths(pieces[n - 1]!, []).some((m) => months.includes(m)));
@@ -1297,19 +1581,36 @@ export async function readRows(
     const hint = late.length > 0
       ? ` The month said in ${late.join(", ")} was left out: write it as YYYY-MM${dates.length > 0 ? `, for a lasting fact in a "people" row with the name and ${dates.join(" or ")}` : " in the date box it belongs to"}.`
       : "";
+    const swapHint =
+      read.swapped.length > 0
+        ? ` Value(s) ${read.swapped.map((s) => `"${s.badValue}" for "${s.fieldId}"`).join(", ")} were NOT spoken in the text. NEVER copy a name or text from KNOWN_NAMES or an older record; return the corrected row(s) using ONLY the name/words spoken in those pieces.`
+        : "";
     messages.push(
       { role: "assistant", content: first.raw },
       {
         role: "user",
-        content: `Something in ${left.length === 1 ? "piece" : "pieces"} ${left.join(", ")} is in no row yet. Return the same JSON shape with ONLY the rows that are still missing for ${left.length === 1 ? "it" : "them"} (never repeat a row you already gave), or list the number in "wish" (nothing to write down, or corrected later) or "cannot".${hint}`,
+        content: `Something in ${left.length === 1 ? "piece" : "pieces"} ${left.join(", ")} is missing or had an unspoken value. Return the same JSON shape with ONLY the missing or corrected rows for ${left.length === 1 ? "it" : "them"} (never repeat an already-good row), or list the number in "wish" (nothing to write down, or corrected later) or "cannot".${hint}${swapHint}`,
       },
     );
     try {
       const second = await askJson(opts.client, messages, 2000, spent);
-      const more = checkRows(second.value, opts.doc, opts.text, opts.names, opts.hasRecords);
+      const more = checkRows(second.value, opts.doc, opts.text, opts.names, opts.hasRecords, appliedChanges);
       for (const row of more.rows) {
         const twin = row.part === PEOPLE_PART ? rows.find((o) => o.part === PEOPLE_PART && o.values.name === row.values.name) : undefined;
-        if (twin) mergeFacts(twin.values, row.values);
+        if (twin) {
+          mergeFacts(twin.values, row.values);
+          continue;
+        }
+        // Replace an earlier row that was missing an unsure field now fixed by the retry
+        const fixIdx = rows.findIndex(
+          (o) =>
+            o.part === row.part &&
+            o.direction === row.direction &&
+            (o.unsure?.length ?? 0) > 0 &&
+            o.unsure!.some((id) => o.values[id] === undefined && row.values[id] !== undefined) &&
+            Object.entries(o.values).every(([k, v]) => row.values[k] === v),
+        );
+        if (fixIdx >= 0) rows[fixIdx] = row;
         else if (!rows.some((o) => sameRow(o, row))) rows.push(row);
       }
       for (const n of more.seen) seen.add(n);
@@ -1477,8 +1778,21 @@ export async function tell(opts: {
     if (res.ok && ["ask", "undo"].includes(res.action.do)) {
       return { rows: [], renames: [], did: [], command: { part: asked.id, action: res.action }, ...spent };
     }
-    // It was something that happened, not a question
-    plan.records = true;
+    if (res.ok && res.action.do === "change") {
+      // It was a change request for this part, not a record
+      plan.parts = partsOf(opts.doc!).map((p) => ({
+        id: p.id,
+        name: "",
+        need: "",
+        edit: p.id === asked.id ? opts.text : "",
+        money: "none" as const,
+        tick: false,
+      }));
+      plan.records = false;
+    } else {
+      // It was something that happened, not a question
+      plan.records = true;
+    }
   }
   const renames: TellRename[] = plan.renames.filter(
     (r) => r.from !== r.to && opts.names.includes(r.from),
@@ -1486,22 +1800,43 @@ export async function tell(opts: {
   const built =
     opts.doc && !plan.parts && !plan.people
       ? { doc: opts.doc, changes: [], failed: [] }
-      : await buildDoc({ text: opts.text, plan, lang: opts.lang, doc: opts.doc, client: opts.client }, spent);
+      : await buildDoc(
+          {
+            text: opts.text,
+            plan,
+            lang: opts.lang,
+            doc: opts.doc,
+            hasRecords: opts.hasRecords,
+            client: opts.client,
+          },
+          spent,
+        );
   if (!built.doc) {
     return { rows: [], renames, did: [], unused: built.failed, nothing: true, ...spent };
   }
   const changed = built.doc !== opts.doc;
-  const read = plan.records
-    ? await readRows(
-        {
-          ...opts,
-          doc: built.doc,
-          names: opts.names,
-        },
-        spent,
-        // The reader failed twice: their words are shown, never dropped
-      ).catch(() => ({ rows: [], ask: "", unused: piecesOf(opts.text) }))
-    : { rows: [], ask: "", unused: [] };
+  // Words that only ask to change an existing app are never saved as a record
+  const pieces = piecesOf(opts.text);
+  const changeOnly =
+    changed &&
+    opts.doc !== null &&
+    built.changes.length > 0 &&
+    pieces.length <= 2 &&
+    extractNumbersFromTranscript(opts.text).size === 0 &&
+    pieces.every((p) => built.changes.some((c) => inTheirWords(p, c) || inTheirWords(c, p)));
+  const read =
+    plan.records && !changeOnly
+      ? await readRows(
+          {
+            ...opts,
+            doc: built.doc,
+            names: opts.names,
+            appliedChanges: changed && opts.doc !== null ? built.changes : [],
+          },
+          spent,
+          // The reader failed twice: their words are shown, never dropped
+        ).catch(() => ({ rows: [], ask: "", unused: piecesOf(opts.text) }))
+      : { rows: [], ask: "", unused: [] };
   const unused = [...read.unused, ...built.failed];
   return {
     rows: read.rows,
@@ -1535,7 +1870,14 @@ const ONE_SUM_RE = /\bminus\b|\bprofit\b|\bnet\b|घटा|मुनाफ|ब�
  * kinds of things, or records said along with the wish, become a filled-in app.
  */
 export async function tellFirst(
-  opts: { text: string; lang: string | null; today: string; client: SarvamClient; plan: TellPlan | null },
+  opts: {
+    text: string;
+    lang: string | null;
+    today: string;
+    client: SarvamClient;
+    plan: TellPlan | null;
+    simpleOutcome?: Reply["outcome"];
+  },
   simple: AppSpec | null,
 ): Promise<TellResult | null> {
   const { plan } = opts;
@@ -1545,8 +1887,15 @@ export async function tellFirst(
     plan.command = "";
   }
   if (!plan || (!plan.records && (plan.parts?.length ?? 0) < 2)) return null;
-  // An honest "I can't do that" stays one: two lists wouldn't make it true
-  if (!simple && !plan.records) return null;
+  // A refusal whose only reason is "that is two apps" becomes an app with parts;
+  // genuine impossibilities (WhatsApp, live feeds, quizzes) and refusals stay as they are.
+  const twoPartsRefused =
+    !simple &&
+    !plan.records &&
+    (plan.parts?.length ?? 0) >= 2 &&
+    (opts.simpleOutcome === undefined || opts.simpleOutcome === "cannot") &&
+    !isGenuineCannotRequest(opts.text);
+  if (!simple && !plan.records && !twoPartsRefused) return null;
   // Profit out of income and expenses, days to an exam, a target: apart, those sums are lost
   const oneSum = simple && (simple.goal || simple.totals.some((t) => t.op === "formula" || t.op === "until") || simple.fields.some((f) => f.formula !== undefined));
   if ((oneSum || (simple && ONE_SUM_RE.test(opts.text))) && !plan.records && !plan.people) return null;
@@ -1560,5 +1909,10 @@ export async function tellFirst(
     return { ...res, newDoc: withoutRecords(simple, names, amounts), nothing: false };
   }
   const res = await tell({ ...base, doc: null, plan });
+  if (twoPartsRefused) {
+    return res.newDoc && isPartsApp(res.newDoc) && res.newDoc.parts.length >= 2 && !(res.unused?.length)
+      ? res
+      : null;
+  }
   return res.newDoc ? res : null;
 }

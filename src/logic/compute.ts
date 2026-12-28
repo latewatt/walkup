@@ -633,6 +633,11 @@ export function matchesWhere(
   if ((spec.kind === "jobs" || spec.kind === "cycle") && where.field === "due_now") {
     return isRecordDueNow(spec, record, now) === where.is;
   }
+  // "Total calls" stays the calls when "Missed calls" is counted beside them
+  if (spec.kind === "counter" && spec.counter) {
+    const item = record.counterItemId ?? spec.counter.items[0]?.id;
+    return (item === where.field) === where.is;
+  }
   return Boolean(record.values[where.field]) === where.is;
 }
 

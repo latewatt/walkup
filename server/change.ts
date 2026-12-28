@@ -97,12 +97,13 @@ Apply ONLY the requested change to OLD_APP and return the complete updated Reply
 MANDATORY PRESERVATION RULES:
 1. KEEP EVERY EXISTING ID: For every field, setting, total, calculator rate, and counter item that still means the same thing, KEEP ITS EXACT SAME "id"!
    - If the user renames something ("call it chai instead of tea", "चाय की जगह कॉफ़ी लिखो"), keep the exact same "id" (e.g. "tea") and change ONLY "label" (e.g. "Chai"). Never invent a new id for a renamed item, because existing phone records are keyed by id!
-2. MINIMAL DIFF ONLY: Do NOT remove, rename, reorder, or alter any unrelated field, setting, total, rate, counter item, preset, goal, group, icon, name, action, kind, or lang.
-3. KEEP LANGUAGE: Keep "lang" identical to OLD_APP.lang unless the user explicitly asked to switch the app's language. Write all new or renamed labels in OLD_APP.lang's language and native script (keeping everyday English loanwords the speaker used).
+2. MINIMAL DIFF ONLY: Do NOT remove, rename, reorder, or alter any unrelated field, setting, total, rate, counter item, preset, goal, group, icon, name, action, kind, or lang. NEVER change "kind" (for example, NEVER turn a "counter" into a "list") because existing saved records are keyed to the current kind and will break or lose their numbers.
+3. KEEP LANGUAGE: Keep "lang" identical to OLD_APP.lang unless the user explicitly asked to switch the app's language. Write all new or renamed labels in OLD_APP.lang's language and native script (words the speaker themselves said are fine, but NEVER invent new English labels like "Missed Call" in a non-English app).
 4. ADDING A FIELD OR ITEM:
+   - In a "list", "balance", "jobs", or "cycle" app, adding a new box/place/option (such as a rate, price, delivery time, note, or yes/no mark) adds a new field to "fields" (required: false) with an appropriate type ("money", "time", "date", "text", "number", "yesno", "phone") while keeping "kind" and all existing fields intact.
    - In a "list" app with an earnings-minus-expenses sum total, if the user adds a new expense money field (like diesel/petrol/toll/rent), add the new field AND include its id in "minus" of the net total (or in "plus" if it is an income/expense-only list).
    - In a "calculator" app, adding an item adds a rate object to "calculator.rates" (price: null if no price was stated).
-   - In a "counter" app, adding an item adds an item object to "counter.items" (step: 1, price: null if no price was stated).
+   - In a "counter" app, adding another thing to count (such as missed calls, returns, or another item) adds a new item object to "counter.items" (step: 1, price: null if no price was stated) and keeps kind "counter". NEVER turn a counter into a list.
    - In a "turns" app, adding a person appends their exact name to the "names" setting array, keeping all existing names intact.
 5. CHANGING A TARGET / SETTING / PRICE:
    - If a matching setting already exists (e.g. target/goal/rate), update ONLY its "value" (keeping its "id" and "label").
@@ -201,9 +202,49 @@ function collectSpecNamesLower(spec: AppSpec): Set<string> {
   return names;
 }
 
+function collectSpecLabels(spec: AppSpec): string[] {
+  const out: string[] = [spec.name, spec.action.label];
+  for (const f of spec.fields) out.push(f.label);
+  for (const t of spec.totals) out.push(t.label);
+  for (const s of spec.settings) out.push(s.label);
+  if (spec.counter) for (const it of spec.counter.items) out.push(it.label);
+  if (spec.calculator) for (const r of spec.calculator.rates) out.push(r.label);
+  if (spec.timer) for (const p of spec.timer.presets) out.push(p.label);
+  if (spec.balance) out.push(spec.balance.gave, spec.balance.got);
+  if (spec.jobs?.doneLabel) out.push(spec.jobs.doneLabel);
+  if (spec.turns?.doneLabel) out.push(spec.turns.doneLabel);
+  if (spec.cycle?.doneLabel) out.push(spec.cycle.doneLabel);
+  return out.map((s) => s.trim()).filter(Boolean);
+}
+
+/** A second thing to count must not slip into the total of the first: "Total calls" stays the calls. */
+export function keepCounterTotals(oldSpec: AppSpec, newSpec: AppSpec): AppSpec {
+  const first = oldSpec.counter?.items.length === 1 ? oldSpec.counter.items[0]!.id : undefined;
+  if (!first || !newSpec.counter || newSpec.counter.items.length < 2 || !newSpec.counter.items.some((it) => it.id === first)) return newSpec;
+  // "Total tea and coffee" says itself that both count
+  const before = new Set(oldSpec.totals.map((t) => t.label));
+  return {
+    ...newSpec,
+    totals: newSpec.totals.map((t) =>
+      before.has(t.label) && !t.where && ["sum", "count"].includes(t.op) ? { ...t, where: { field: first, is: true } } : t,
+    ),
+  };
+}
+
+function collectSpokenLatinWords(text: string): Set<string> {
+  const out = new Set<string>();
+  for (const m of text.match(/[A-Za-z]{2,}/g) ?? []) {
+    const w = m.toLowerCase();
+    out.add(w);
+    if (w.endsWith("s") && w.length > 3) out.add(w.slice(0, -1));
+    if (w.endsWith("es") && w.length > 4) out.add(w.slice(0, -2));
+  }
+  return out;
+}
+
 /**
  * Filters findFreeCheckErrors for edit context so unchanged numbers/names from oldSpec
- * don't cause false failures, and adds change-specific checks (lang preservation, id preservation on rename).
+ * don't cause false failures, and adds change-specific checks (kind preservation, lang & label script preservation, id preservation on rename).
  */
 export function findChangeCheckErrors(
   oldSpec: AppSpec,
@@ -228,6 +269,12 @@ export function findChangeCheckErrors(
     );
   const errors: string[] = [];
 
+  if (newSpec.kind !== oldSpec.kind) {
+    errors.push(
+      `app.kind: changed from "${oldSpec.kind}" to "${newSpec.kind}". NEVER change app.kind because existing records are stored for kind "${oldSpec.kind}" and will break or lose their numbers. Keep kind "${oldSpec.kind}" (for a counter, add a new item in counter.items; for list/balance/jobs, add a field). If this genuinely cannot fit in kind "${oldSpec.kind}", return outcome "cannot".`,
+    );
+  }
+
   for (const err of rawFreeErrors) {
     const numMatch = /^missing stated number (\d+(?:\.\d+)?):/.exec(err);
     if (numMatch) {
@@ -247,6 +294,38 @@ export function findChangeCheckErrors(
     errors.push(
       `app.lang: changed from "${oldSpec.lang}" to "${newSpec.lang}", but the user did not ask to change the app language; keep lang "${oldSpec.lang}" and write labels in that language.`,
     );
+  }
+
+  // New or changed labels in a non-English app must stay in the app's language (words the person said themselves are fine)
+  if (
+    oldSpec.lang !== "en-IN" &&
+    !(newSpec.lang === "en-IN" && EXPLICIT_LANG_SWITCH_RE.test(requestText))
+  ) {
+    const oldLabels = new Set(collectSpecLabels(oldSpec));
+    const spokenLatin = collectSpokenLatinWords(requestText);
+    const isPureLatin = (s: string) =>
+      /\p{Script=Latin}/u.test(s) && !/[^\P{L}\p{Script=Latin}]/u.test(s);
+    const badLabels: string[] = [];
+    for (const label of collectSpecLabels(newSpec)) {
+      if (oldLabels.has(label) || !isPureLatin(label)) continue;
+      const latinWords = label.match(/[A-Za-z]{2,}/g) ?? [];
+      const invented = latinWords.filter((w) => {
+        const lw = w.toLowerCase();
+        return (
+          !spokenLatin.has(lw) &&
+          !(lw.endsWith("s") && spokenLatin.has(lw.slice(0, -1))) &&
+          !(lw.endsWith("es") && spokenLatin.has(lw.slice(0, -2)))
+        );
+      });
+      if (invented.length > 0 && !badLabels.includes(label)) {
+        badLabels.push(label);
+      }
+    }
+    if (badLabels.length > 0) {
+      errors.push(
+        `labels ${badLabels.map((l) => JSON.stringify(l)).join(", ")} are in English instead of ${oldSpec.lang}. Write new labels in ${oldSpec.lang} and its native script (words the person actually said are fine, but do not invent English labels).`,
+      );
+    }
   }
 
   // Ensure every total's label still honestly matches its period and record filter
@@ -488,7 +567,14 @@ export async function changeAppSpec(
       if (attempt === 1) {
         messages.push(
           { role: "assistant", content: chatRes.content },
-          { role: "user", content: buildChangeRetryMessage(validated.errors) },
+          {
+            role: "user",
+            content: buildChangeRetryMessage(
+              oldSpec.kind === "counter"
+                ? [...validated.errors, 'A counter has no fields. To count another thing separately, keep "fields" empty and add one more item to "counter.items" (new id, label, "step": 1, "price": null). That is possible, so do not answer "cannot".']
+                : validated.errors,
+            ),
+          },
         );
         continue;
       }
@@ -534,7 +620,7 @@ export async function changeAppSpec(
 
     return {
       ok: true,
-      reply: redactReply(candidate),
+      reply: redactReply(candidate.app ? { ...candidate, app: keepCounterTotals(oldSpec, candidate.app) } : candidate),
       costInr: totalCostInr,
       durationMs: Math.round(performance.now() - start),
       calls: totalCalls,

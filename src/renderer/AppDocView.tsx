@@ -16,6 +16,11 @@ import {
   undoTellFromStore,
   type TellCommitSnapshot,
 } from "../lib/applyTell";
+import {
+  partitionTellForKeep,
+  sanitizeTellReply,
+  startTimersFromTellRows,
+} from "../lib/timerTell";
 import { hearAudio, tellApp } from "../lib/api";
 import { speechCallbacks, type LongSpeechSession } from "../lib/longSpeech";
 import { revokePhotoUrl } from "../lib/photo";
@@ -121,7 +126,7 @@ export function AppDocView({
   } | null>(() =>
     initialTell
       ? {
-          reply: initialTell,
+          reply: sanitizeTellReply(propDoc, initialTell),
           extraUnused: [],
           knownNames: [],
           effSettingsByPart: {},
@@ -172,7 +177,7 @@ export function AppDocView({
       }
       pendingPhotoUrlRef.current = nextUrl;
       setPendingTell({
-        reply: initialTell,
+        reply: sanitizeTellReply(activeRef.current.doc, initialTell),
         extraUnused: [],
         knownNames: [],
         effSettingsByPart: {},
@@ -301,13 +306,18 @@ export function AppDocView({
         extraUnused.push(...preview.unusedLines);
       }
 
+      const sanitized = sanitizeTellReply(
+        cur.doc,
+        fillStillOwed(cur.doc, data, res),
+      );
+
       // If /api/tell returned nothing actionable and no question/unused, tell user gently
       const nothingReturned =
-        !res.design &&
-        res.rows.length === 0 &&
-        res.renames.length === 0 &&
-        !res.ask &&
-        (res.unused?.length ?? 0) === 0 &&
+        !sanitized.design &&
+        sanitized.rows.length === 0 &&
+        sanitized.renames.length === 0 &&
+        !sanitized.ask &&
+        (sanitized.unused?.length ?? 0) === 0 &&
         extraUnused.length === 0;
       if (nothingReturned) {
         showToast(curStrings.didNotCatch);
@@ -323,7 +333,7 @@ export function AppDocView({
 
       releasePendingPhoto();
       setPendingTell({
-        reply: fillStillOwed(cur.doc, data, res),
+        reply: sanitized,
         extraUnused,
         knownNames: names,
         effSettingsByPart,
@@ -395,7 +405,7 @@ export function AppDocView({
           releasePendingPhoto();
           pendingPhotoUrlRef.current = photoUrl;
           setPendingTell({
-            reply: fillStillOwed(cur.doc, data, res),
+            reply: sanitizeTellReply(cur.doc, fillStillOwed(cur.doc, data, res)),
             extraUnused,
             knownNames: names,
             effSettingsByPart,
@@ -534,13 +544,32 @@ export function AppDocView({
         (editedReply.design?.spec ?? cur.doc).lang,
       );
       try {
+        const { storeReply, timerRows } = partitionTellForKeep(
+          cur.doc,
+          editedReply,
+        );
         const { snapshot, result } = await commitTellToStore(
           cur.appId,
           cur.doc,
-          editedReply,
+          storeReply,
           new Date(),
           demoSampleCommit ? { sample: true } : undefined,
         );
+        if (timerRows.length > 0) {
+          const started = await startTimersFromTellRows(
+            snapshot,
+            timerRows,
+          );
+          for (const { partId, state } of started) {
+            if (!result.data[partId]) {
+              result.data[partId] = { records: [], meta: {} };
+            }
+            result.data[partId]!.meta = {
+              ...result.data[partId]!.meta,
+              timer: state,
+            };
+          }
+        }
         releasePendingPhoto();
         setDemoKeepPressed(false);
         setPendingTell(null);
