@@ -557,6 +557,32 @@ function findUpdateKeyFieldId(spec: AppSpec): string | null {
   return firstText?.id ?? spec.fields[0]?.id ?? null;
 }
 
+const isEmpty = (v: FieldValue | undefined) => v === undefined || v === null || v === "";
+
+/**
+ * Which of a person's records is meant: the one about the same thing ("the tap"),
+ * then one that is still open, then the newest.
+ */
+function pickUpdated(
+  spec: AppSpec,
+  own: readonly AppRecord[],
+  row: TellRow,
+): AppRecord | undefined {
+  const words = (v: unknown) =>
+    typeof v === "string"
+      ? v.toLocaleLowerCase().split(/[^\p{L}\p{M}\p{N}]+/u).filter((w) => w.length > 1)
+      : [];
+  const ticks = spec.fields.filter((f) => f.type === "yesno" && row.values[f.id] === true);
+  const texts = spec.fields.filter((f) => f.type === "text");
+  const said = new Set(texts.flatMap((f) => words(row.values[f.id])));
+  const score = (r: AppRecord) =>
+    (texts.some((f) => words(r.values[f.id]).some((w) => said.has(w))) ? 2 : 0) +
+    (ticks.length > 0 && ticks.some((f) => r.values[f.id] !== true) ? 1 : 0);
+  let best: AppRecord | undefined;
+  for (const r of own) if (!best || score(r) > score(best)) best = r;
+  return best;
+}
+
 function applyRowToPartPure(
   part: AppPart,
   bucket: PartData,
@@ -638,13 +664,18 @@ function applyRowToPartPure(
       const sortedNewest = [...bucket.records].sort(
         (a, b) => b.created - a.created,
       );
-      const target = sortedNewest.find((r) => {
+      const own = sortedNewest.filter((r) => {
         const rv = r.values[keyFieldId];
         return typeof rv === "string" && namesMatchExact(rv, keyStr);
       });
+      const target = pickUpdated(spec, own, row);
       if (target) {
         const merged: Record<string, FieldValue> = { ...target.values };
+        const ticks = spec.fields.some((f) => f.type === "yesno" && row.values[f.id] === true);
         for (const [k, v] of Object.entries(row.values)) {
+          const type = spec.fields.find((f) => f.id === k)?.type;
+          // "The tap is fixed" doesn't shorten what was written about the tap, or move its day
+          if (ticks && (type === "text" || type === "date") && !isEmpty(merged[k])) continue;
           merged[k] = v;
         }
         target.values = withComputed(spec, merged, effSettings);

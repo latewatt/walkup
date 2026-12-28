@@ -12,7 +12,7 @@ An app has 1 to 3 PARTS. A part is one list or tool with its own boxes, total an
 PARTS
 - ONE part is the normal answer. Use two or three only when (a) the person asks to keep things separate, or (b) they want to keep records of clearly different kinds that need different boxes, for example rent payments and repair complaints, or milk deliveries and staff wages.
 - Never split what is worked out together: income and expenses (profit needs both), a target or an exam date and what is done towards it, many items on one bill, orders or repair jobs and what customers owe for them, taken and paid back. All of that is ONE part. If you are not sure, it is ONE part.
-- "need": one request for that part alone, in the person's own language and script, as they would say it: what is written down each time, and which totals they want to see. As few boxes as do the job. One name box, never two for the same person. For complaints or repairs: who, what is wrong, and whether it is fixed. Name the things they sell or count, with their prices, when they gave a list. Never put people's names, or amounts and dates of what happened, in "need", and nothing that is in "people". When there is "people", ask only for totals over everybody: each person's own total is shown on their page by itself.
+- "need": one request for that part alone, in the person's own language and script, as they would say it: what is written down each time, and which totals they want to see. As few boxes as do the job. Never a box for the month: every record keeps its own date. One name box, never two for the same person. For complaints or repairs: who, what is wrong, and whether it is fixed. Name the things they sell or count, with their prices, when they gave a list. Never put people's names, or amounts and dates of what happened, in "need", and nothing that is in "people". When there is "people", ask only for totals over everybody: each person's own total is shown on their page by itself.
 - "money": how money works in that part.
   "running": people take and pay back again and again (shop credit, loans, advances), or anybody in what they said gave LESS than the full amount ("she gave only 600 of it").
   "paid_or_not": each amount is either fully paid or not paid (rent, a monthly fee, a bill), and nobody paid only a part.
@@ -22,7 +22,8 @@ PARTS
 
 PEOPLE
 - Only when the person states or asks for lasting facts about each person (since when they live or work there, monthly rent, fee or salary agreed), or when two parts are about the same people. Otherwise null. Shop credit alone: null.
-- A fact is ONE box that every person has, never a fact about one named person, never a person's name. Only facts they stated or asked for, often []. Never add a phone on your own.
+- When a part holds rent, a fee or a wage these people pay each month, the agreed amount is always a fact of type money ("Monthly rent"), and an advance or deposit somebody gave is one too ("Advance").
+- A fact is ONE box that every person has, never a fact about one named person, never a person's name, also not in its "id". Only facts they stated or asked for, often []. Never add a phone on your own.
 - "label" is what these people are called: Tenants, Students, Workers.
 
 WHEN THERE IS ALREADY AN APP (APP is given)
@@ -35,7 +36,7 @@ WHEN THERE IS ALREADY AN APP (APP is given)
 
 "records": true when they stated at least one thing that really happened or is true now, with a real name, amount, date or event ("Ramesh took 500"). False for a wish alone, also when the wish mentions prices, rates, a target, how many people there are, or an example of what they want to write down.
 "name": the app's name, one to three words in the person's language.
-SCRIPT: every name and label (parts, people, facts, the app) is written in the script of the person's language, also for English words they used: in Hindi किराया, शिकायतें, not Rent, Complaints. Part order: the part they speak about most, or the one with money, comes first.
+SCRIPT: every name and label (parts, people, facts, the app) is written in the script of the person's language, also for English words they used: in Hindi किराया, शिकायतें, not Rent, Complaints. When they speak English, everything is in English, also "name". Part order: the part they speak about most, or the one with money, comes first.
 
 EXAMPLE
 SAID (en-IN): "I have two drivers, I want their trips and their advance money separately. Salim joined in June 2023 and his salary is fourteen thousand. Salim took two thousand advance and returned five hundred. Joseph did three trips today."
@@ -82,12 +83,14 @@ EVERY piece number must appear once or more: in "from" of a row, or in "wish" (w
 ROWS
 - One row for each separate thing that happened. Two things that happened are two rows, even in one sentence.
 - "people" rows: {"name":...} and the lasting facts said about that person. One row for each person named, when the app has people. "name" is only ever a real person's name that was said, never the speaker or their work ("I teach maths" is nobody's name).
-- An agreed monthly rent, fee or salary is a fact in "people", and it is also the amount in this month's row when the part has an amount.
-- A part with a paid box: one row for EACH person, also the one who has not paid, with the amount, and the box true or false.
+- An agreed monthly rent, fee or salary is a fact in "people" for EVERY person it was said about, and it is also the amount in this month's row when the part has an amount.
+- An advance or deposit is a fact in "people" when there is a box for it, never this month's payment.
+- A part with a paid box: one row for EACH person, also the one who has not paid, with the amount, and the box true or false. Not for somebody who only comes later ("Neha moves in on 5 January"): nothing is due from her yet, so she gets a "people" row with her date, rent and advance, and no row here.
 - A part of kind "balance" keeps what is still owed. "due": the person now owes more (took goods or money, or a fee or rent became due). "paid": they handed over money. What was owed and what was paid are TWO rows. "Took 500 and gave back 200" is due 500 and paid 200. "The fee is 900 and he paid it" is due 900 and paid 900. "The fee is 900 and he gave only 600" is due 900 and paid 600. "He gave only 600, 300 is left" is due 900 and paid 600. With side "i_owe", "due" means I owe more and "paid" means I paid.
 - calculator and counter parts: "item" is the id of the rate or item, "times" is how many.
-- values: only box ids of that part. Money and numbers are plain numbers. Dates are YYYY-MM-DD, worked out from TODAY; if only month and year were said, YYYY-MM. Leave out every box nobody spoke about: no guess, no 0, no empty string. When a day is not clear ("twice last week"), leave the date out and put its box in "unsure".
+- values: only box ids of that part. Money and numbers are plain numbers. Dates are YYYY-MM-DD, worked out from TODAY; if only month and year were said, YYYY-MM. Leave out every box nobody spoke about: no guess, no 0, no empty string. "Last August" is the latest August before TODAY, "August last year" is in the year before. A day still to come ("moves in on 5 January") is the next one after TODAY. When a day was said, write the whole date. When a day is not clear ("twice last week"), leave the date out and put its box in "unsure".
 - A yes/no box is true or false when it was said or clearly follows ("the tap is dripping" means fixed is false).
+- One thing is one row, also when they first say it is broken and then that they fixed it: one row, fixed. What was taken and what was given back stay two rows.
 - When they correct themselves ("no, 600"), use only the last version.
 - "mode":"update" only when the part is in HAS_RECORDS and they talk about something already written down (now paid, now fixed, a different amount). Give the name and only the boxes that change.
 - Names: the spelling in KNOWN_NAMES when it is the same person, otherwise the letters in the text. One person has one spelling everywhere.
