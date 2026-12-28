@@ -406,7 +406,7 @@ export function checkRows(
     if (r.part !== PEOPLE_PART && typeof owner === "string" && !wasSaid(owner, source) && everybody.some((n) => n !== owner && wasSaid(n, source))) continue;
     const values = Object.fromEntries(
       Object.entries(r.values).filter(
-        ([, v]) => v !== null && v !== undefined && v !== "" && (v !== 0 || extractNumbersFromTranscript(text).has(0)),
+        ([, v]) => v !== null && v !== undefined && v !== "" && !(typeof v === "string" && /^(?:unknown|n\/?a|none|null|-)$/iu.test(v.trim())) && (v !== 0 || extractNumbersFromTranscript(text).has(0)),
       ),
     );
     // A row that only repeats a name doesn't account for what was said about them
@@ -584,6 +584,13 @@ export function completeFromAgreed(rows: TellRow[], doc: AppDoc, today: string):
     const boxes = paidBoxes(spec);
     if (!boxes) continue;
     const { paid, amount } = boxes;
+    // "Paid this month", said right after the one person it can be about
+    const nobody = here.filter((r) => r.values[who] === undefined && r.values[amount] === undefined);
+    const without = [...agreed.keys()].filter((name) => !later.has(name) && !here.some((r) => r.values[who] === name));
+    if (nobody.length === 1 && without.length === 1) {
+      nobody[0]!.values[who] = without[0] as string;
+      nobody[0]!.unsure = [...new Set([...(nobody[0]!.unsure ?? []), who])];
+    }
     for (const [name, full] of agreed) {
       if (later.has(name)) continue;
       const own = here.filter((r) => r.values[who] === name);
@@ -662,6 +669,8 @@ export function joinSameThing(rows: readonly TellRow[], doc: AppDoc): TellRow[] 
     const match = (o: TellRow) => {
       const there = texts.flatMap((id) => [...words(o.values[id])]);
       if (said.size > 0 && there.length > 0) return there.some((w) => said.has(w)) ? 2 : 0;
+      // "It's fixed now", and there is only one thing it can be
+      if (Object.entries(row.values).every(([id, v]) => ticks.includes(id) || v === false)) return 1;
       // Two payments of the same amount are two payments, unless they say it was that one
       return row.mode === "update" && who !== undefined && row.values[who] !== undefined && o.values[who] === row.values[who] ? 1 : 0;
     };
@@ -704,6 +713,21 @@ export function tidyRows(rows: readonly TellRow[], doc: AppDoc, pieces: readonly
       const unsure = [...new Set([...(last.unsure ?? []), ...(row.unsure ?? [])])].filter((id) => values[id] === undefined);
       out[out.length - 1] = { ...last, values, unsure };
       if (unsure.length === 0) delete out[out.length - 1]!.unsure;
+      continue;
+    }
+    // "Flat 101, Joshi. He gave two thousand." came back as a name without money and money without a name
+    const who = spec?.fields.find((f) => f.type === "person")?.id;
+    const money = spec?.balance?.amount ?? spec?.fields.find((f) => f.type === "money" && f.formula === undefined)?.id;
+    if (
+      last && who && money && last.part === row.part && last.mode === "add" && row.mode === "add" &&
+      last.values[who] !== undefined && last.values[money] === undefined &&
+      row.values[who] === undefined && row.values[money] !== undefined &&
+      Object.keys(row.values).every((k) => last.values[k] === undefined)
+    ) {
+      const unsure = [...new Set([...(last.unsure ?? []), ...(row.unsure ?? [])])].filter((id) => id !== money);
+      out[out.length - 1] = { ...last, ...row, values: { ...last.values, ...row.values } };
+      if (unsure.length > 0) out[out.length - 1]!.unsure = unsure;
+      else delete out[out.length - 1]!.unsure;
       continue;
     }
     const twins = out.filter((o) => sameRow(o, row)).length;
