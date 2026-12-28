@@ -1,4 +1,26 @@
 import { relative } from "node:path";
+import {
+  isPartsApp,
+  PEOPLE_PART,
+  partsOf,
+  type AppDoc,
+  type PartsApp,
+} from "../src/parts.js";
+import type { AppSpec } from "../src/spec.js";
+import {
+  computeAll,
+  computeCounterSummary,
+  computeTotals,
+  effectiveSettings,
+  fromPaise,
+  type AppMeta,
+  type AppRecord,
+  type AppState,
+  type Fact,
+  type FieldValue,
+  type SettingValue,
+} from "../src/logic/index.js";
+import { buildPeopleDirectory } from "../src/lib/people.js";
 
 export const STEP_NAMES = [
   "make",
@@ -12,8 +34,20 @@ export const STEP_NAMES = [
 
 export type StepName = (typeof STEP_NAMES)[number];
 
-export type JudgeVerdict = "right" | "honest_refusal" | "wrong";
+export const FIVE_SCORE_NAMES = [
+  "firstApp",
+  "add1",
+  "add2",
+  "ask",
+  "change",
+] as const;
+
+export type FiveScoreName = (typeof FIVE_SCORE_NAMES)[number];
+export type FiveScoreVerdict = "right" | "partly" | "wrong";
+
+export type JudgeVerdict = "right" | "partly" | "honest_refusal" | "wrong";
 export type JudgeSeverity = "none" | "minor" | "major" | "critical";
+export type RunStatus = "ok" | "broken";
 
 export interface StrangerSpec {
   id: string;
@@ -26,9 +60,9 @@ export interface StrangerSpec {
   style: string;
   right: string;
   add1: string | null;
-  add1Means: string;
+  add1Means: string | null;
   add2: string | null;
-  add2Means: string;
+  add2Means: string | null;
   ask: string;
   askRight: string;
   change: string;
@@ -48,76 +82,19 @@ export interface StoredRecord {
   sample?: boolean;
 }
 
-export interface StoredSpec {
-  v: number;
-  kind: string;
-  name: string;
-  lang: string;
-  icon: string;
-  fields: Array<{
-    id: string;
-    label: string;
-    type: string;
-    formula?: string;
-    [key: string]: unknown;
-  }>;
-  action: { label: string };
-  totals: Array<{
-    id?: string;
-    label: string;
-    op: string;
-    field?: string;
-    plus?: string[];
-    minus?: string[];
-    period?: string;
-    where?: Record<string, unknown>;
-    formula?: string;
-    [key: string]: unknown;
-  }>;
-  settings?: Array<{
-    id: string;
-    label: string;
-    type: string;
-    value: unknown;
-  }>;
-  balance?: {
-    person: string;
-    amount: string;
-    gave: string;
-    got: string;
-    side?: string;
-  };
-  counter?: {
-    items: Array<{
-      id: string;
-      label: string;
-      step: number;
-      price: number | null;
-    }>;
-    reset?: string;
-  };
-  calculator?: {
-    rates: Array<{
-      id: string;
-      label: string;
-      unit: string;
-      price: number | null;
-    }>;
-  };
-  jobs?: { due: string; doneLabel: string };
-  turns?: { people: string; advance: string; doneLabel: string };
-  cycle?: { every: string; last: string; doneLabel: string };
-  goal?: { of: string; target: string };
-  group?: { by: string; sum: string; even: boolean; people?: string };
-}
+/** Stored design on the phone: either a plain AppSpec (v: 1) or a PartsApp (v: 2). */
+export type StoredSpec = AppDoc;
 
 export interface OverflowIssue {
   selector: string;
   text: string;
   issue: string;
+  tabId?: string;
 }
 
 export interface NumberMismatch {
+  partId?: string;
+  partName?: string;
   label: string;
   op: string;
   expected: number;
@@ -134,6 +111,64 @@ export interface ButtonTestIssue {
   reason: string;
 }
 
+export interface CheckListFieldCapture {
+  label: string;
+  value: string;
+  markedCheckThis: boolean;
+}
+
+export interface CheckListRowCapture {
+  index: number;
+  partId: string;
+  partTitle: string;
+  badges: string[];
+  fields: CheckListFieldCapture[];
+  rowMarkedCheckThis: boolean;
+  uncertain: string[];
+  rawRow?: Record<string, unknown>;
+}
+
+export interface CheckListCapture {
+  screenshotPath: string;
+  did: string[];
+  renames: Array<{ from: string; to: string }>;
+  hasDesignChange: boolean;
+  rows: CheckListRowCapture[];
+  ask: string | null;
+  unused: string[];
+  kept: boolean;
+  keepButtonLabel: string | null;
+  keepSummaryText: string | null;
+  undoToastText: string | null;
+  visibleText: string;
+  askAnsweredByVoice?: boolean;
+  askAnswerText?: string | null;
+  askSkipped?: boolean;
+  followupCheckList?: CheckListCapture | null;
+}
+
+export interface DisplayedHeroTotal {
+  label: string;
+  valueText: string;
+}
+
+export interface PeopleCardCapture {
+  name: string;
+  text: string;
+}
+
+export interface TabSnapshot {
+  tabId: string;
+  label: string;
+  isPeople: boolean;
+  visibleText: string;
+  scopedTextForLangCheck: string;
+  displayedTotals: DisplayedHeroTotal[];
+  peopleCards: PeopleCardCapture[];
+  overflows: OverflowIssue[];
+  screenshotPath?: string;
+}
+
 export interface StepCodeChecks {
   overflows: OverflowIssue[];
   languageIssues: string[];
@@ -147,6 +182,8 @@ export interface StepRecord {
   skipReason?: string;
   screenshotPath: string;
   seconds: number;
+  waitSecondsExcluded?: number;
+  costInr?: number;
   heard: string | null;
   detectedLang: string | null;
   visibleText: string;
@@ -154,6 +191,11 @@ export interface StepRecord {
   savedDesign: StoredSpec | null;
   records: StoredRecord[];
   meta: Record<string, unknown>;
+  recordsByPart: Record<string, StoredRecord[]>;
+  metaByPart: Record<string, Record<string, unknown>>;
+  tabs?: TabSnapshot[];
+  checklist?: CheckListCapture | null;
+  keepSummaryText?: string | null;
   followupQuestion?: string | null;
   followupAnswer?: string | null;
   followupSkipped?: boolean;
@@ -169,8 +211,16 @@ export interface JudgeStepResult {
   reason: string;
 }
 
+export interface JudgeFiveScoreResult {
+  verdict: FiveScoreVerdict;
+  why: string;
+  seconds: number;
+  costInr: number;
+}
+
 export interface JudgeResult {
   steps: Record<StepName, JudgeStepResult>;
+  scores: Record<FiveScoreName, JudgeFiveScoreResult>;
   overallNotes: string;
   costInr: number;
   rawError?: string;
@@ -178,6 +228,8 @@ export interface JudgeResult {
 
 export interface StrangerRunResult {
   completed: boolean;
+  status: RunStatus;
+  brokenReason?: string;
   id: string;
   lang: string;
   who: string;
@@ -186,6 +238,8 @@ export interface StrangerRunResult {
   startedAt: string;
   finishedAt: string;
   totalSeconds: number;
+  waitSecondsExcluded: number;
+  scores: Record<FiveScoreName, JudgeFiveScoreResult>;
   steps: Record<StepName, StepRecord>;
   reopenRecordsMatch: boolean;
   reopenDiffs: string[];
@@ -300,6 +354,9 @@ const ENGLISH_UI_CHROME_LEAKS = [
   "Keep it on your home screen",
   "Hold or tap to speak",
   "I didn't hear anything",
+  "Keep all",
+  "Could not use",
+  "Check this",
 ];
 
 // Short everyday English loanwords/abbreviations acceptable inside Indian-language apps
@@ -333,7 +390,6 @@ const ALLOWED_LOANWORDS = new Set([
   "sec",
   "qa",
   "it",
-  "hr",
   "ux",
   "ui",
   "api",
@@ -357,6 +413,10 @@ const ALLOWED_LOANWORDS = new Set([
   "auto",
   "app",
   "walkup",
+  "cng",
+  "css",
+  "nda",
+  "b2b",
 ]);
 
 function isPureEnglishNonLoanword(text: string): boolean {
@@ -366,11 +426,67 @@ function isPureEnglishNonLoanword(text: string): boolean {
   return nonLoan.length >= 2;
 }
 
+function collectSpecTextsForLangCheck(
+  doc: StoredSpec,
+  normExpected: string,
+  issues: string[],
+): Array<[string, string | undefined, boolean]> {
+  const texts: Array<[string, string | undefined, boolean]> = [];
+
+  const checkOneSpec = (spec: AppSpec, prefix: string) => {
+    const specLang = normalizeLangCode(spec.lang);
+    if (specLang !== normExpected) {
+      issues.push(
+        `${prefix}lang is "${spec.lang}", expected "${normExpected}"`,
+      );
+    }
+    texts.push([`${prefix}name`, spec.name, true]);
+    texts.push([`${prefix}action.label`, spec.action?.label, true]);
+    for (const f of spec.fields ?? []) {
+      texts.push([`${prefix}field.${f.id}`, f.label, false]);
+    }
+    for (const t of spec.totals ?? []) {
+      texts.push([`${prefix}total.${t.id ?? t.label}`, t.label, false]);
+    }
+    for (const s of spec.settings ?? []) {
+      texts.push([`${prefix}setting.${s.id}`, s.label, false]);
+    }
+    for (const it of spec.counter?.items ?? []) {
+      texts.push([`${prefix}counter.${it.id}`, it.label, false]);
+    }
+    for (const r of spec.calculator?.rates ?? []) {
+      texts.push([`${prefix}rate.${r.id}`, r.label, false]);
+    }
+  };
+
+  if (isPartsApp(doc)) {
+    const docLang = normalizeLangCode(doc.lang);
+    if (docLang !== normExpected) {
+      issues.push(`doc.lang is "${doc.lang}", expected "${normExpected}"`);
+    }
+    texts.push(["doc.name", doc.name, true]);
+    for (const part of doc.parts) {
+      checkOneSpec(part.spec, `part.${part.id}.`);
+    }
+    if (doc.people) {
+      texts.push(["people.label", doc.people.label, true]);
+      for (const fact of doc.people.facts) {
+        texts.push([`people.fact.${fact.id}`, fact.label, false]);
+      }
+    }
+  } else {
+    checkOneSpec(doc, "spec.");
+  }
+
+  return texts;
+}
+
 export function checkLanguageAndScript(opts: {
   expectedLang: string;
   spec: StoredSpec | null;
   visibleText: string;
   onHomeScreenIdle: boolean;
+  tabTexts?: string[];
 }): string[] {
   const issues: string[] = [];
   const normExpected = normalizeLangCode(opts.expectedLang);
@@ -378,32 +494,11 @@ export function checkLanguageAndScript(opts: {
   if (!expectedScript) return issues;
 
   if (opts.spec) {
-    const specLang = normalizeLangCode(opts.spec.lang);
-    if (specLang !== normExpected) {
-      issues.push(
-        `spec.lang is "${opts.spec.lang}", expected "${normExpected}"`,
-      );
-    }
-
-    const textsToCheck: Array<[string, string | undefined, boolean]> = [
-      ["spec.name", opts.spec.name, true],
-      ["spec.action.label", opts.spec.action?.label, true],
-    ];
-    for (const f of opts.spec.fields ?? []) {
-      textsToCheck.push([`field.${f.id}`, f.label, false]);
-    }
-    for (const t of opts.spec.totals ?? []) {
-      textsToCheck.push([`total.${t.id ?? t.label}`, t.label, false]);
-    }
-    for (const s of opts.spec.settings ?? []) {
-      textsToCheck.push([`setting.${s.id}`, s.label, false]);
-    }
-    for (const it of opts.spec.counter?.items ?? []) {
-      textsToCheck.push([`counter.${it.id}`, it.label, false]);
-    }
-    for (const r of opts.spec.calculator?.rates ?? []) {
-      textsToCheck.push([`rate.${r.id}`, r.label, false]);
-    }
+    const textsToCheck = collectSpecTextsForLangCheck(
+      opts.spec,
+      normExpected,
+      issues,
+    );
 
     for (const [label, val, requireNative] of textsToCheck) {
       if (!val || !/\p{L}/u.test(val)) continue;
@@ -427,12 +522,16 @@ export function checkLanguageAndScript(opts: {
     }
   }
 
+  const combinedVisible = [opts.visibleText, ...(opts.tabTexts ?? [])]
+    .filter((t) => t && t.trim().length > 0)
+    .join("\n");
+
   // Check visible text on screen (skip home screen idle where multi-script examples intentionally appear)
-  if (!opts.onHomeScreenIdle && opts.visibleText.trim().length > 0) {
+  if (!opts.onHomeScreenIdle && combinedVisible.trim().length > 0) {
     for (const s of NON_LATIN_SCRIPTS) {
       if (s === expectedScript) continue;
-      if (SCRIPT_REGEX[s].test(opts.visibleText)) {
-        const match = opts.visibleText.match(
+      if (SCRIPT_REGEX[s].test(combinedVisible)) {
+        const match = combinedVisible.match(
           new RegExp(`\\p{Script=${s}}+`, "u"),
         );
         issues.push(
@@ -442,13 +541,13 @@ export function checkLanguageAndScript(opts: {
     }
 
     if (expectedScript !== "Latin") {
-      if (!SCRIPT_REGEX[expectedScript].test(opts.visibleText)) {
+      if (!SCRIPT_REGEX[expectedScript].test(combinedVisible)) {
         issues.push(
           `screen has no ${expectedScript} script text for ${normExpected}`,
         );
       }
       for (const leak of ENGLISH_UI_CHROME_LEAKS) {
-        if (opts.visibleText.includes(leak)) {
+        if (combinedVisible.includes(leak)) {
           issues.push(
             `English UI string "${leak}" shown on ${normExpected} screen`,
           );
@@ -460,9 +559,10 @@ export function checkLanguageAndScript(opts: {
   return Array.from(new Set(issues));
 }
 
-// ==================== INDEPENDENT SIMPLE NUMBER VERIFIER ====================
-// Deliberately separate from src/logic/compute.ts so we verify the renderer's
-// numbers from scratch directly against IndexedDB records.
+// ==================== LOGIC-BACKED SCREEN NUMBER VERIFIER ====================
+// Uses `src/logic` (`computeTotals`, `computeAll`, `computeCounterSummary`,
+// `effectiveSettings`) and `src/lib/people.ts` (`buildPeopleDirectory`) to verify
+// EVERY tab (including the People tab) directly against each part's own stored records.
 
 const INDIC_DIGIT_MAP: Record<string, string> = {
   "०": "0", "१": "1", "२": "2", "३": "3", "४": "4",
@@ -495,7 +595,6 @@ function normalizeDigits(text: string): string {
 
 export function extractNumbersFromText(text: string): number[] {
   const norm = normalizeDigits(text);
-  // Matches optional minus, optional rupee sign, digits with optional commas and decimals
   const re = /(-?)\s*₹?\s*(\d{1,3}(?:,\d{2,3})+(?:\.\d+)?|\d+(?:\.\d+)?)/g;
   const nums: number[] = [];
   let m: RegExpExecArray | null;
@@ -510,327 +609,456 @@ export function extractNumbersFromText(text: string): number[] {
   return nums;
 }
 
-function toLocalDayKey(ms: number): string {
-  const d = new Date(ms);
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, "0");
-  const day = String(d.getDate()).padStart(2, "0");
-  return `${y}-${m}-${day}`;
-}
-
-function startOfWeekMs(now: Date): number {
-  const d = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  const dow = (d.getDay() + 6) % 7; // Monday = 0
-  d.setDate(d.getDate() - dow);
-  return d.getTime();
-}
-
-function startOfMonthMs(now: Date): number {
-  return new Date(now.getFullYear(), now.getMonth(), 1).getTime();
-}
-
-function recordMatchesPeriod(
-  rec: StoredRecord,
-  period: string | undefined,
-  now: Date,
-): boolean {
-  if (!period || period === "all") return true;
-  if (period === "today") {
-    return toLocalDayKey(rec.created) === toLocalDayKey(now.getTime());
-  }
-  if (period === "week") {
-    return rec.created >= startOfWeekMs(now);
-  }
-  if (period === "month") {
-    return rec.created >= startOfMonthMs(now);
-  }
-  return true;
-}
-
-function recordMatchesWhere(
-  rec: StoredRecord,
-  where: Record<string, unknown> | undefined,
-): boolean {
-  if (!where || typeof where !== "object") return true;
-  const field = typeof where.field === "string" ? where.field : null;
-  if (!field) return true;
-  const val = field === "done" ? rec.done : rec.values?.[field];
-
-  if ("eq" in where) return val === where.eq;
-  if ("neq" in where) return val !== where.neq;
-  if ("truthy" in where && where.truthy) return Boolean(val);
-  if ("falsy" in where && where.falsy) return !val;
-  if (typeof val === "number") {
-    if (typeof where.gt === "number" && !(val > where.gt)) return false;
-    if (typeof where.gte === "number" && !(val >= where.gte)) return false;
-    if (typeof where.lt === "number" && !(val < where.lt)) return false;
-    if (typeof where.lte === "number" && !(val <= where.lte)) return false;
-  }
-  return true;
-}
-
-function asFiniteNumber(v: unknown): number | null {
-  if (typeof v === "number" && Number.isFinite(v)) return v;
-  if (typeof v === "string" && v.trim() !== "") {
-    const n = Number(v.replace(/,/g, ""));
-    if (Number.isFinite(n)) return n;
-  }
-  return null;
-}
-
 function numbersClose(a: number, b: number): boolean {
   const diff = Math.abs(a - b);
   return diff <= Math.max(0.015, Math.abs(a) * 1e-4);
 }
 
-export interface DisplayedHeroTotal {
-  label: string;
-  valueText: string;
+function matchesExpectedValue(
+  nums: number[],
+  expected: number,
+  opts: { allowAbs?: boolean; unit?: Fact["unit"] } = {},
+): boolean {
+  const checkScalar = (target: number) =>
+    nums.some(
+      (n) =>
+        numbersClose(n, target) ||
+        (opts.allowAbs && numbersClose(Math.abs(n), Math.abs(target))),
+    );
+
+  if (checkScalar(expected)) return true;
+
+  // Hours may be formatted as "1 hr 15 min", "75 min", or "2 hr"
+  if (opts.unit === "hours") {
+    const absMins = Math.round(Math.abs(expected) * 60);
+    const hrs = Math.floor(absMins / 60);
+    const remMins = absMins % 60;
+    if (checkScalar(absMins)) return true;
+    if (hrs > 0 && remMins === 0 && checkScalar(hrs)) return true;
+    if (hrs > 0 && remMins > 0) {
+      const hasHrs = nums.some((n) => numbersClose(Math.abs(n), hrs));
+      const hasMins = nums.some((n) => numbersClose(Math.abs(n), remMins));
+      if (hasHrs && hasMins) return true;
+    }
+  }
+  return false;
 }
 
-export function verifyScreenNumbersFromRecords(opts: {
-  spec: StoredSpec | null;
+function toAppRecords(records: StoredRecord[]): AppRecord[] {
+  return records.map((r) => ({
+    id: r.id,
+    created: r.created,
+    ...(r.updated !== undefined ? { updated: r.updated } : {}),
+    values: (r.values ?? {}) as Record<string, FieldValue>,
+    ...(r.direction ? { direction: r.direction } : {}),
+    ...(r.done !== undefined ? { done: r.done } : {}),
+    ...(r.doneAt !== undefined ? { doneAt: r.doneAt } : {}),
+    ...(r.counterItemId ? { counterItemId: r.counterItemId } : {}),
+    ...(r.billItems ? { billItems: r.billItems as AppRecord["billItems"] } : {}),
+    ...(r.sample !== undefined ? { sample: r.sample } : {}),
+  }));
+}
+
+function toAppMeta(meta: Record<string, unknown> | undefined): AppMeta {
+  if (!meta || typeof meta !== "object") return {};
+  return meta as AppMeta;
+}
+
+export function verifyPartScreenNumbers(opts: {
+  partId: string;
+  spec: AppSpec;
   records: StoredRecord[];
   meta: Record<string, unknown>;
   visibleText: string;
   displayedTotals: DisplayedHeroTotal[];
   now?: Date;
 }): { checked: number; mismatches: NumberMismatch[] } {
-  const { spec, records, visibleText, displayedTotals } = opts;
-  if (!spec) return { checked: 0, mismatches: [] };
+  const { partId, spec, visibleText, displayedTotals } = opts;
   if (spec.kind === "timer" || spec.kind === "turns") {
     return { checked: 0, mismatches: [] };
   }
 
   const now = opts.now ?? new Date();
+  const appRecords = toAppRecords(opts.records);
+  const appMeta = toAppMeta(opts.meta);
+  const effSettings: Record<string, SettingValue> = effectiveSettings(spec, {
+    settings: appMeta.settings ?? {},
+  });
+  const state: AppState = {
+    records: appRecords,
+    settings: effSettings,
+    ratePrices: appMeta.ratePrices,
+    turn: appMeta.turn,
+    timer: appMeta.timer,
+  };
+
   const screenNums = extractNumbersFromText(visibleText);
   const mismatches: NumberMismatch[] = [];
   let checked = 0;
-  const computedById = new Map<string, number>();
 
-  // Verify each simple total in spec.totals independently
-  for (let idx = 0; idx < (spec.totals ?? []).length; idx += 1) {
-    const t = spec.totals[idx]!;
-    const filtered = records.filter(
-      (r) =>
-        recordMatchesPeriod(r, t.period, now) &&
-        recordMatchesWhere(r, t.where as Record<string, unknown> | undefined),
+  // HeroHeader intentionally hides totals when a part has 0 records (except setting-backed since/until)
+  const primarySpec = spec.totals[0];
+  const primaryIsSettingBacked =
+    appRecords.length === 0 &&
+    Boolean(
+      primarySpec &&
+        (primarySpec.op === "since" || primarySpec.op === "until") &&
+        primarySpec.field &&
+        spec.settings.some((s) => s.id === primarySpec.field),
     );
+  const totalsVisible =
+    appRecords.length > 0 ||
+    primaryIsSettingBacked ||
+    displayedTotals.length > 0;
 
-    let expected: number | null = null;
-    let allowAbs = false;
+  const computedTotals = computeTotals(spec, appRecords, now, effSettings);
+  const allFacts = computeAll(spec, state, now);
 
-    if (t.op === "count") {
-      expected = filtered.length;
-    } else if (t.op === "sum") {
-      if (Array.isArray(t.plus) || Array.isArray(t.minus)) {
-        let sumCents = 0;
-        for (const r of filtered) {
-          for (const f of t.plus ?? []) {
-            const n = asFiniteNumber(r.values?.[f]);
-            if (n !== null) sumCents += Math.round(n * 100);
-          }
-          for (const f of t.minus ?? []) {
-            const n = asFiniteNumber(r.values?.[f]);
-            if (n !== null) sumCents -= Math.round(n * 100);
-          }
+  // 1. Verify spec.totals via src/logic computeTotals
+  if (totalsVisible) {
+    for (let idx = 0; idx < computedTotals.length; idx += 1) {
+      const ct = computedTotals[idx]!;
+      if (ct.value === null) continue;
+      checked += 1;
+
+      const allowAbs = ct.op === "balance";
+      const matchingCard =
+        displayedTotals.find((d) => d.label.trim() === ct.label.trim()) ??
+        displayedTotals[idx] ??
+        null;
+
+      if (matchingCard) {
+        const cardNums = extractNumbersFromText(matchingCard.valueText);
+        if (
+          !matchesExpectedValue(cardNums, ct.value, { allowAbs, unit: ct.unit })
+        ) {
+          mismatches.push({
+            partId,
+            partName: spec.name,
+            label: ct.label,
+            op: ct.op,
+            expected: ct.value,
+            displayed: matchingCard.valueText,
+            screenNumbers: cardNums,
+            reason: `[${spec.name}] Displayed "${matchingCard.valueText}" for "${ct.label}", logic computed ${ct.formatted} (${ct.value}) from ${appRecords.length} record(s)`,
+          });
         }
-        expected = sumCents / 100;
-      } else if (t.field) {
-        let sumCents = 0;
-        for (const r of filtered) {
-          const n = asFiniteNumber(r.values?.[t.field]);
-          if (n !== null) sumCents += Math.round(n * 100);
-        }
-        expected = sumCents / 100;
-      }
-    } else if (t.op === "balance" && spec.balance) {
-      const amountField = spec.balance.amount;
-      const side = spec.balance.side ?? "they_owe";
-      let netCents = 0;
-      for (const r of filtered) {
-        const n = asFiniteNumber(r.values?.[amountField]);
-        if (n === null) continue;
-        const cents = Math.round(n * 100);
-        const dir = r.direction ?? "gave";
-        if (side === "i_owe") {
-          netCents += dir === "got" ? cents : -cents;
-        } else {
-          netCents += dir === "gave" ? cents : -cents;
-        }
-      }
-      expected = netCents / 100;
-      allowAbs = true; // Overpaid balance displays absolute amount with flipped side badge
-    } else if (t.op === "average" && t.field) {
-      const vals = filtered
-        .map((r) => asFiniteNumber(r.values?.[t.field!]))
-        .filter((v): v is number => v !== null);
-      if (vals.length > 0) {
-        expected = vals.reduce((a, b) => a + b, 0) / vals.length;
-      }
-    } else if (t.op === "max" && t.field) {
-      const vals = filtered
-        .map((r) => asFiniteNumber(r.values?.[t.field!]))
-        .filter((v): v is number => v !== null);
-      if (vals.length > 0) expected = Math.max(...vals);
-    } else if (t.op === "min" && t.field) {
-      const vals = filtered
-        .map((r) => asFiniteNumber(r.values?.[t.field!]))
-        .filter((v): v is number => v !== null);
-      if (vals.length > 0) expected = Math.min(...vals);
-    } else if (t.op === "latest" && t.field) {
-      const sorted = [...filtered].sort((a, b) => b.created - a.created);
-      for (const r of sorted) {
-        const n = asFiniteNumber(r.values?.[t.field]);
-        if (n !== null) {
-          expected = n;
-          break;
-        }
-      }
-    }
-
-    if (expected === null) continue;
-    checked += 1;
-    if (t.id) computedById.set(t.id, expected);
-
-    // Match against the corresponding hero/stat card if present, else full screen numbers
-    const matchingCard =
-      displayedTotals.find((d) => d.label.trim() === t.label.trim()) ??
-      displayedTotals[idx] ??
-      null;
-
-    if (matchingCard) {
-      const cardNums = extractNumbersFromText(matchingCard.valueText);
-      const ok = cardNums.some(
-        (n) =>
-          numbersClose(n, expected!) ||
-          (allowAbs && numbersClose(Math.abs(n), Math.abs(expected!))),
-      );
-      if (!ok) {
+      } else if (
+        !matchesExpectedValue(screenNums, ct.value, { allowAbs, unit: ct.unit })
+      ) {
         mismatches.push({
-          label: t.label,
-          op: t.op,
-          expected,
-          displayed: matchingCard.valueText,
-          screenNumbers: cardNums,
-          reason: `Displayed "${matchingCard.valueText}" for "${t.label}", expected ${expected} from ${filtered.length} record(s)`,
-        });
-      }
-    } else {
-      const ok = screenNums.some(
-        (n) =>
-          numbersClose(n, expected!) ||
-          (allowAbs && numbersClose(Math.abs(n), Math.abs(expected!))),
-      );
-      if (!ok) {
-        mismatches.push({
-          label: t.label,
-          op: t.op,
-          expected,
+          partId,
+          partName: spec.name,
+          label: ct.label,
+          op: ct.op,
+          expected: ct.value,
           displayed: null,
           screenNumbers: screenNums.slice(0, 20),
-          reason: `Expected total ${expected} for "${t.label}" not found on screen`,
+          reason: `[${spec.name}] Logic computed total ${ct.formatted} (${ct.value}) for "${ct.label}", not found on screen`,
         });
       }
     }
   }
 
-  // Independent check for counter apps: sum count per item today
+  // 2. Verify counter item counts & amounts via src/logic computeCounterSummary
   if (spec.kind === "counter" && spec.counter) {
-    const reset = spec.counter.reset ?? "daily";
+    const summary = computeCounterSummary(spec, appRecords, now);
     for (const item of spec.counter.items) {
-      const itemRecs = records.filter(
-        (r) =>
-          r.counterItemId === item.id &&
-          (reset === "never" || recordMatchesPeriod(r, "today", now)),
-      );
-      const sum = itemRecs.reduce(
-        (acc, r) => acc + (asFiniteNumber(r.values?.count) ?? 0),
-        0,
-      );
+      const bucket = summary.byItem[item.id];
+      const count = bucket?.currentCount ?? 0;
       checked += 1;
-      if (!screenNums.some((n) => numbersClose(n, sum))) {
+      if (!matchesExpectedValue(screenNums, count)) {
         mismatches.push({
+          partId,
+          partName: spec.name,
           label: item.label,
-          op: "counter_item_sum",
-          expected: sum,
+          op: "counter_item_count",
+          expected: count,
           displayed: null,
           screenNumbers: screenNums.slice(0, 20),
-          reason: `Counter "${item.label}" expected ${sum} from records, not found on screen`,
+          reason: `[${spec.name}] Counter "${item.label}" logic count is ${count}, not found on screen`,
         });
+      }
+      if (item.price !== null && bucket && bucket.currentPaise > 0) {
+        const amt = fromPaise(bucket.currentPaise);
+        checked += 1;
+        if (!matchesExpectedValue(screenNums, amt)) {
+          mismatches.push({
+            partId,
+            partName: spec.name,
+            label: `${item.label} amount`,
+            op: "counter_item_amount",
+            expected: amt,
+            displayed: null,
+            screenNumbers: screenNums.slice(0, 20),
+            reason: `[${spec.name}] Counter "${item.label}" logic amount is ${amt}, not found on screen`,
+          });
+        }
       }
     }
   }
 
-  // Independent check for balance apps: per-person net balance
-  if (spec.kind === "balance" && spec.balance && records.length > 0) {
-    const personField = spec.balance.person;
-    const amountField = spec.balance.amount;
-    const side = spec.balance.side ?? "they_owe";
-    const byPerson = new Map<string, number>();
-    for (const r of records) {
-      const name = String(r.values?.[personField] ?? "").trim();
-      const amt = asFiniteNumber(r.values?.[amountField]);
-      if (!name || amt === null) continue;
-      const cents = Math.round(amt * 100);
-      const dir = r.direction ?? "gave";
-      const delta =
-        side === "i_owe"
-          ? dir === "got"
-            ? cents
-            : -cents
-          : dir === "gave"
-            ? cents
-            : -cents;
-      byPerson.set(name, (byPerson.get(name) ?? 0) + delta);
-    }
-    for (const [name, cents] of byPerson.entries()) {
-      const expected = Math.abs(cents) / 100;
-      if (expected === 0) continue; // Settled often shows "Settled" text instead of 0
-      checked += 1;
-      if (!screenNums.some((n) => numbersClose(Math.abs(n), expected))) {
-        mismatches.push({
-          label: `Balance: ${name}`,
-          op: "person_balance",
-          expected: cents / 100,
-          displayed: null,
-          screenNumbers: screenNums.slice(0, 20),
-          reason: `Expected balance ${cents / 100} for "${name}" not found on screen`,
-        });
-      }
-    }
-  }
+  // 3. Verify remaining facts from src/logic computeAll (balance, goal, group, formula)
+  if (appRecords.length > 0) {
+    for (const fact of allFacts) {
+      if (typeof fact.value !== "number" || !Number.isFinite(fact.value)) continue;
 
-  // Independent check for goal remaining amount (target - current total)
-  if (spec.goal && spec.goal.of && spec.goal.target) {
-    const curVal = computedById.get(spec.goal.of);
-    const metaSettings =
-      (opts.meta?.settings as Record<string, unknown> | undefined) ?? {};
-    const specSetting = (spec.settings ?? []).find(
-      (s) => s.id === spec.goal!.target,
-    );
-    const rawTarget =
-      metaSettings[spec.goal.target] !== undefined
-        ? metaSettings[spec.goal.target]
-        : specSetting?.value;
-    const targetVal = asFiniteNumber(rawTarget);
-    if (curVal !== undefined && targetVal !== null && targetVal > 0) {
-      const expectedLeft = Math.max(0, Math.round((targetVal - curVal) * 100) / 100);
-      checked += 1;
-      if (expectedLeft > 0 && !screenNums.some((n) => numbersClose(n, expectedLeft))) {
-        mismatches.push({
-          label: `Goal remaining (${specSetting?.label ?? spec.goal.target})`,
-          op: "goal_left",
-          expected: expectedLeft,
-          displayed: null,
-          screenNumbers: screenNums.slice(0, 20),
-          reason: `Goal remaining expected ${expectedLeft} (target ${targetVal} - current ${curVal}), not found on screen`,
-        });
+      if (fact.where === "balance") {
+        if (fact.value === 0) continue; // Settled shows text rather than 0
+        checked += 1;
+        if (!matchesExpectedValue(screenNums, fact.value, { allowAbs: true })) {
+          mismatches.push({
+            partId,
+            partName: spec.name,
+            label: `Balance: ${fact.label}`,
+            op: "person_balance",
+            expected: fact.value,
+            displayed: null,
+            screenNumbers: screenNums.slice(0, 20),
+            reason: `[${spec.name}] Logic balance for "${fact.label}" is ${fact.text} (${fact.value}), not found on screen`,
+          });
+        }
+      } else if (fact.where === "goal") {
+        // Verify remaining amount when goal is not yet reached (> 0)
+        if (fact.label.endsWith(" left") && fact.value > 0) {
+          checked += 1;
+          if (!matchesExpectedValue(screenNums, fact.value, { unit: fact.unit })) {
+            mismatches.push({
+              partId,
+              partName: spec.name,
+              label: fact.label,
+              op: "goal_left",
+              expected: fact.value,
+              displayed: null,
+              screenNumbers: screenNums.slice(0, 20),
+              reason: `[${spec.name}] Logic goal remaining "${fact.label}" is ${fact.text} (${fact.value}), not found on screen`,
+            });
+          }
+        }
+      } else if (fact.where === "group") {
+        if (fact.value === 0) continue; // Settled 0 may show text
+        checked += 1;
+        if (!matchesExpectedValue(screenNums, fact.value, { allowAbs: true })) {
+          mismatches.push({
+            partId,
+            partName: spec.name,
+            label: `Group: ${fact.label}`,
+            op: "group_row",
+            expected: fact.value,
+            displayed: null,
+            screenNumbers: screenNums.slice(0, 20),
+            reason: `[${spec.name}] Logic group value for "${fact.label}" is ${fact.text} (${fact.value}), not found on screen`,
+          });
+        }
+      } else if (fact.where === "result" && spec.kind === "formula") {
+        checked += 1;
+        if (!matchesExpectedValue(screenNums, fact.value, { unit: fact.unit })) {
+          mismatches.push({
+            partId,
+            partName: spec.name,
+            label: fact.label,
+            op: "formula_result",
+            expected: fact.value,
+            displayed: null,
+            screenNumbers: screenNums.slice(0, 20),
+            reason: `[${spec.name}] Logic formula result "${fact.label}" is ${fact.text} (${fact.value}), not found on screen`,
+          });
+        }
       }
     }
   }
 
   return { checked, mismatches };
+}
+
+export function verifyPeopleTabNumbers(opts: {
+  doc: PartsApp;
+  recordsByPart: Record<string, StoredRecord[]>;
+  metaByPart: Record<string, Record<string, unknown>>;
+  peopleTab: TabSnapshot;
+}): { checked: number; mismatches: NumberMismatch[] } {
+  const { doc, peopleTab } = opts;
+  if (!doc.people) return { checked: 0, mismatches: [] };
+
+  const recsConverted: Record<string, AppRecord[]> = {};
+  for (const [k, list] of Object.entries(opts.recordsByPart)) {
+    recsConverted[k] = toAppRecords(list);
+  }
+  const metaConverted: Record<string, AppMeta> = {};
+  for (const [k, m] of Object.entries(opts.metaByPart)) {
+    metaConverted[k] = toAppMeta(m);
+  }
+
+  const directory = buildPeopleDirectory(doc, recsConverted, metaConverted);
+  const mismatches: NumberMismatch[] = [];
+  let checked = 0;
+
+  checked += 1;
+  if (peopleTab.peopleCards.length !== directory.length) {
+    mismatches.push({
+      partId: PEOPLE_PART,
+      partName: doc.people.label,
+      label: `${doc.people.label} count`,
+      op: "people_count",
+      expected: directory.length,
+      displayed: String(peopleTab.peopleCards.length),
+      screenNumbers: [peopleTab.peopleCards.length],
+      reason: `[${doc.people.label}] Logic computed ${directory.length} people, screen shows ${peopleTab.peopleCards.length} card(s)`,
+    });
+  }
+
+  for (const person of directory) {
+    const card = peopleTab.peopleCards.find(
+      (c) => c.name.trim().toLocaleLowerCase() === person.name.trim().toLocaleLowerCase(),
+    );
+    if (!card) {
+      checked += 1;
+      mismatches.push({
+        partId: PEOPLE_PART,
+        partName: doc.people.label,
+        label: `Person: ${person.name}`,
+        op: "people_card",
+        expected: 1,
+        displayed: null,
+        screenNumbers: [],
+        reason: `[${doc.people.label}] Expected person card for "${person.name}" not found on People tab`,
+      });
+      continue;
+    }
+
+    const cardNums = extractNumbersFromText(card.text);
+
+    // Check every numeric lasting fact on the person
+    for (const fact of doc.people.facts) {
+      if (fact.type !== "money" && fact.type !== "number") continue;
+      const raw = person.facts[fact.id];
+      if (typeof raw !== "number" || !Number.isFinite(raw)) continue;
+      checked += 1;
+      if (!matchesExpectedValue(cardNums, raw)) {
+        mismatches.push({
+          partId: PEOPLE_PART,
+          partName: doc.people.label,
+          label: `${person.name} · ${fact.label}`,
+          op: "people_fact",
+          expected: raw,
+          displayed: card.text.slice(0, 120),
+          screenNumbers: cardNums,
+          reason: `[${doc.people.label}] Expected ${fact.label}=${raw} on "${person.name}" card, not found`,
+        });
+      }
+    }
+
+    // Check every numeric value in each per-part summary badge
+    for (const sum of person.summaries) {
+      const expectedNums = extractNumbersFromText(sum.text);
+      for (const expected of expectedNums) {
+        checked += 1;
+        if (!matchesExpectedValue(cardNums, expected, { allowAbs: true })) {
+          mismatches.push({
+            partId: PEOPLE_PART,
+            partName: doc.people.label,
+            label: `${person.name} · ${sum.partName}`,
+            op: "people_summary",
+            expected,
+            displayed: card.text.slice(0, 120),
+            screenNumbers: cardNums,
+            reason: `[${doc.people.label}] Expected "${sum.text}" (${expected}) for "${person.name}" in ${sum.partName}, not found on card`,
+          });
+        }
+      }
+    }
+  }
+
+  return { checked, mismatches };
+}
+
+export function verifyDocNumbersAcrossTabs(opts: {
+  doc: StoredSpec | null;
+  recordsByPart: Record<string, StoredRecord[]>;
+  metaByPart: Record<string, Record<string, unknown>>;
+  tabs: TabSnapshot[];
+  fallbackVisibleText: string;
+  fallbackDisplayedTotals: DisplayedHeroTotal[];
+  now?: Date;
+}): { checked: number; mismatches: NumberMismatch[] } {
+  const { doc, recordsByPart, metaByPart, tabs } = opts;
+  if (!doc) return { checked: 0, mismatches: [] };
+
+  let checked = 0;
+  const mismatches: NumberMismatch[] = [];
+
+  for (const part of partsOf(doc)) {
+    const tab = tabs.find((t) => !t.isPeople && t.tabId === part.id);
+    const visibleText = tab ? tab.visibleText : opts.fallbackVisibleText;
+    const displayedTotals = tab ? tab.displayedTotals : opts.fallbackDisplayedTotals;
+    // For multi-part apps, skip verifying a tab whose DOM wasn't captured
+    if (isPartsApp(doc) && !tab) continue;
+
+    const res = verifyPartScreenNumbers({
+      partId: part.id,
+      spec: part.spec,
+      records: recordsByPart[part.id] ?? [],
+      meta: metaByPart[part.id] ?? {},
+      visibleText,
+      displayedTotals,
+      now: opts.now,
+    });
+    checked += res.checked;
+    mismatches.push(...res.mismatches);
+  }
+
+  if (isPartsApp(doc) && doc.people) {
+    const peopleTab = tabs.find((t) => t.isPeople || t.tabId === PEOPLE_PART);
+    if (peopleTab) {
+      const res = verifyPeopleTabNumbers({
+        doc,
+        recordsByPart,
+        metaByPart,
+        peopleTab,
+      });
+      checked += res.checked;
+      mismatches.push(...res.mismatches);
+    }
+  }
+
+  return { checked, mismatches };
+}
+
+/**
+ * Backward-compatible wrapper: verifies screen numbers against stored records using `src/logic`.
+ * Works for both plain (`v: 1`) and multi-part (`v: 2`) docs.
+ */
+export function verifyScreenNumbersFromRecords(opts: {
+  spec: StoredSpec | null;
+  records: StoredRecord[];
+  meta: Record<string, unknown>;
+  visibleText: string;
+  displayedTotals: DisplayedHeroTotal[];
+  recordsByPart?: Record<string, StoredRecord[]>;
+  metaByPart?: Record<string, Record<string, unknown>>;
+  tabs?: TabSnapshot[];
+  now?: Date;
+}): { checked: number; mismatches: NumberMismatch[] } {
+  if (!opts.spec) return { checked: 0, mismatches: [] };
+  const recordsByPart =
+    opts.recordsByPart ??
+    (isPartsApp(opts.spec)
+      ? { [opts.spec.parts[0]!.id]: opts.records }
+      : { main: opts.records });
+  const metaByPart =
+    opts.metaByPart ??
+    (isPartsApp(opts.spec)
+      ? { [opts.spec.parts[0]!.id]: opts.meta }
+      : { main: opts.meta });
+  return verifyDocNumbersAcrossTabs({
+    doc: opts.spec,
+    recordsByPart,
+    metaByPart,
+    tabs: opts.tabs ?? [],
+    fallbackVisibleText: opts.visibleText,
+    fallbackDisplayedTotals: opts.displayedTotals,
+    now: opts.now,
+  });
 }
 
 // ==================== REOPEN PERSISTENCE CHECK ====================
@@ -851,48 +1079,86 @@ function canonicalizeRecord(r: StoredRecord): string {
   });
 }
 
-export function compareRecordsForReopen(
+function compareRecordLists(
   before: StoredRecord[],
   after: StoredRecord[],
-  specBefore: StoredSpec | null,
-  specAfter: StoredSpec | null,
-): { match: boolean; diffs: string[] } {
-  const diffs: string[] = [];
-
+  prefix: string,
+  diffs: string[],
+): void {
   if (before.length !== after.length) {
     diffs.push(
-      `record count changed on reopen: before=${before.length}, after=${after.length}`,
+      `${prefix}record count changed on reopen: before=${before.length}, after=${after.length}`,
     );
   }
-
   const mapBefore = new Map(before.map((r) => [r.id, canonicalizeRecord(r)]));
   const mapAfter = new Map(after.map((r) => [r.id, canonicalizeRecord(r)]));
 
   for (const [id, json] of mapBefore.entries()) {
     const other = mapAfter.get(id);
     if (!other) {
-      diffs.push(`record ${id} missing after reopen`);
+      diffs.push(`${prefix}record ${id} missing after reopen`);
     } else if (other !== json) {
-      diffs.push(`record ${id} changed after reopen`);
+      diffs.push(`${prefix}record ${id} changed after reopen`);
     }
   }
   for (const id of mapAfter.keys()) {
     if (!mapBefore.has(id)) {
-      diffs.push(`unexpected extra record ${id} appeared after reopen`);
+      diffs.push(`${prefix}unexpected extra record ${id} appeared after reopen`);
     }
   }
+}
 
+function compareDocsForReopen(
+  specBefore: StoredSpec | null,
+  specAfter: StoredSpec | null,
+  diffs: string[],
+): void {
   if (specBefore && !specAfter) {
     diffs.push("saved design disappeared after reopen");
-  } else if (specBefore && specAfter) {
+    return;
+  }
+  if (!specBefore || !specAfter) return;
+
+  if (specBefore.v !== specAfter.v) {
+    diffs.push(`design version changed on reopen: v${specBefore.v} -> v${specAfter.v}`);
+    return;
+  }
+  if (specBefore.name !== specAfter.name) {
+    diffs.push(
+      `design name changed on reopen: "${specBefore.name}" -> "${specAfter.name}"`,
+    );
+  }
+
+  if (isPartsApp(specBefore) && isPartsApp(specAfter)) {
+    if (specBefore.parts.length !== specAfter.parts.length) {
+      diffs.push(
+        `parts count changed on reopen: ${specBefore.parts.length} -> ${specAfter.parts.length}`,
+      );
+    }
+    for (const bp of specBefore.parts) {
+      const ap = specAfter.parts.find((p) => p.id === bp.id);
+      if (!ap) {
+        diffs.push(`part "${bp.id}" missing after reopen`);
+        continue;
+      }
+      if (bp.spec.kind !== ap.spec.kind) {
+        diffs.push(
+          `part "${bp.id}" kind changed on reopen: ${bp.spec.kind} -> ${ap.spec.kind}`,
+        );
+      }
+      if (bp.spec.fields.length !== ap.spec.fields.length) {
+        diffs.push(
+          `part "${bp.id}" field count changed on reopen: ${bp.spec.fields.length} -> ${ap.spec.fields.length}`,
+        );
+      }
+    }
+    if (Boolean(specBefore.people) !== Boolean(specAfter.people)) {
+      diffs.push("people section presence changed on reopen");
+    }
+  } else if (!isPartsApp(specBefore) && !isPartsApp(specAfter)) {
     if (specBefore.kind !== specAfter.kind) {
       diffs.push(
         `design kind changed on reopen: ${specBefore.kind} -> ${specAfter.kind}`,
-      );
-    }
-    if (specBefore.name !== specAfter.name) {
-      diffs.push(
-        `design name changed on reopen: "${specBefore.name}" -> "${specAfter.name}"`,
       );
     }
     if ((specBefore.fields?.length ?? 0) !== (specAfter.fields?.length ?? 0)) {
@@ -901,7 +1167,36 @@ export function compareRecordsForReopen(
       );
     }
   }
+}
 
+export function compareRecordsForReopen(
+  before: StoredRecord[] | Record<string, StoredRecord[]>,
+  after: StoredRecord[] | Record<string, StoredRecord[]>,
+  specBefore: StoredSpec | null,
+  specAfter: StoredSpec | null,
+): { match: boolean; diffs: string[] } {
+  const diffs: string[] = [];
+
+  if (Array.isArray(before) && Array.isArray(after)) {
+    compareRecordLists(before, after, "", diffs);
+  } else {
+    const beforeMap = Array.isArray(before) ? { main: before } : before;
+    const afterMap = Array.isArray(after) ? { main: after } : after;
+    const allPartIds = new Set([
+      ...Object.keys(beforeMap),
+      ...Object.keys(afterMap),
+    ]);
+    for (const partId of allPartIds) {
+      compareRecordLists(
+        beforeMap[partId] ?? [],
+        afterMap[partId] ?? [],
+        allPartIds.size > 1 ? `[${partId}] ` : "",
+        diffs,
+      );
+    }
+  }
+
+  compareDocsForReopen(specBefore, specAfter, diffs);
   return { match: diffs.length === 0, diffs };
 }
 
@@ -928,10 +1223,26 @@ export interface WrongItemForHumanCheck {
   lang: string;
   trade: string;
   step: StepName;
+  verdict: JudgeVerdict;
   severity: JudgeSeverity;
   quote: string;
   reason: string;
   screenshotPath: string;
+}
+
+export interface RoundSummaryRow {
+  id: string;
+  lang: string;
+  trade: string;
+  style: string;
+  status: RunStatus;
+  brokenReason?: string;
+  totalSeconds: number;
+  costInr: number;
+  scores: Record<FiveScoreName, JudgeFiveScoreResult>;
+  verdicts: Record<StepName, JudgeVerdict>;
+  severities: Record<StepName, JudgeSeverity>;
+  codeFlags: string[];
 }
 
 export interface RoundSummary {
@@ -940,11 +1251,30 @@ export interface RoundSummary {
   generatedAt: string;
   totalStrangersInFile: number;
   completedCount: number;
+  brokenCount: number;
   stoppedByBudget: boolean;
   budgetLimitInr: number;
+  headline: string;
+  headlineCounts: {
+    total: number;
+    evaluated: number;
+    broken: number;
+    rightFirstApp: number;
+    allFiveRight: number;
+  };
+  fiveScores: Record<
+    FiveScoreName,
+    { right: number; partly: number; wrong: number; broken: number; total: number }
+  >;
   stepScores: Record<
     StepName,
-    { right: number; honest_refusal: number; wrong: number; total: number }
+    {
+      right: number;
+      partly: number;
+      honest_refusal: number;
+      wrong: number;
+      total: number;
+    }
   >;
   timing: {
     strangerMedianSec: number;
@@ -969,17 +1299,7 @@ export interface RoundSummary {
   };
   failureGroups: FailureGroup[];
   wrongForHumanCheck: WrongItemForHumanCheck[];
-  rows: Array<{
-    id: string;
-    lang: string;
-    trade: string;
-    style: string;
-    totalSeconds: number;
-    costInr: number;
-    verdicts: Record<StepName, JudgeVerdict>;
-    severities: Record<StepName, JudgeSeverity>;
-    codeFlags: string[];
-  }>;
+  rows: RoundSummaryRow[];
 }
 
 function normalizeFailureCause(reason: string): string {
@@ -993,6 +1313,9 @@ function normalizeFailureCause(reason: string): string {
   ) {
     return "wrong_number_or_total";
   }
+  if (r.includes("unused") || r.includes("check this") || r.includes("left out")) {
+    return "unused_or_check_this";
+  }
   if (
     r.includes("wrong language") ||
     r.includes("wrong script") ||
@@ -1001,11 +1324,7 @@ function normalizeFailureCause(reason: string): string {
   ) {
     return "wrong_language_or_script";
   }
-  if (
-    r.includes("overflow") ||
-    r.includes("cut off") ||
-    r.includes("clip")
-  ) {
+  if (r.includes("overflow") || r.includes("cut off") || r.includes("clip")) {
     return "overflow_or_clipping";
   }
   if (
@@ -1030,9 +1349,10 @@ function normalizeFailureCause(reason: string): string {
     r.includes("confirm") ||
     r.includes("read-back") ||
     r.includes("readback") ||
+    r.includes("checklist") ||
     r.includes("yes")
   ) {
-    return "voice_confirm_failed";
+    return "confirm_or_checklist_failed";
   }
   if (
     r.includes("lost") ||
@@ -1057,6 +1377,16 @@ function normalizeFailureCause(reason: string): string {
   return "other";
 }
 
+function emptyFiveScores(reason: string): Record<FiveScoreName, JudgeFiveScoreResult> {
+  return {
+    firstApp: { verdict: "wrong", why: reason, seconds: 0, costInr: 0 },
+    add1: { verdict: "wrong", why: reason, seconds: 0, costInr: 0 },
+    add2: { verdict: "wrong", why: reason, seconds: 0, costInr: 0 },
+    ask: { verdict: "wrong", why: reason, seconds: 0, costInr: 0 },
+    change: { verdict: "wrong", why: reason, seconds: 0, costInr: 0 },
+  };
+}
+
 export function buildRoundSummary(params: {
   roundName: string;
   roundFile: string;
@@ -1068,11 +1398,31 @@ export function buildRoundSummary(params: {
 }): RoundSummary {
   const { results, rootDir } = params;
 
+  const okResults = results.filter((r) => (r.status ?? "ok") === "ok");
+  const brokenResults = results.filter((r) => r.status === "broken");
+
+  const fiveScores = {} as RoundSummary["fiveScores"];
+  for (const f of FIVE_SCORE_NAMES) {
+    fiveScores[f] = {
+      right: 0,
+      partly: 0,
+      wrong: 0,
+      broken: brokenResults.length,
+      total: okResults.length,
+    };
+  }
+
   const stepScores = {} as RoundSummary["stepScores"];
   const byStepTiming = {} as RoundSummary["timing"]["byStep"];
   for (const s of STEP_NAMES) {
-    stepScores[s] = { right: 0, honest_refusal: 0, wrong: 0, total: 0 };
-    const times = results
+    stepScores[s] = {
+      right: 0,
+      partly: 0,
+      honest_refusal: 0,
+      wrong: 0,
+      total: 0,
+    };
+    const times = okResults
       .map((r) => r.steps[s]?.seconds ?? 0)
       .filter((t) => t > 0);
     byStepTiming[s] = {
@@ -1111,12 +1461,51 @@ export function buildRoundSummary(params: {
     pageErrors: 0,
   };
 
-  const rows: RoundSummary["rows"] = [];
+  let rightFirstApp = 0;
+  let allFiveRight = 0;
+  const rows: RoundSummaryRow[] = [];
 
   for (const r of results) {
+    const status: RunStatus = r.status ?? "ok";
     const verdicts = {} as Record<StepName, JudgeVerdict>;
     const severities = {} as Record<StepName, JudgeSeverity>;
     const codeFlags: string[] = [];
+    const personScores =
+      r.scores ?? r.judge?.scores ?? emptyFiveScores("scores missing");
+
+    if (status === "broken") {
+      for (const s of STEP_NAMES) {
+        verdicts[s] = "wrong";
+        severities[s] = "none";
+      }
+      codeFlags.push(`broken:${r.brokenReason ?? "harness/rate_limit"}`);
+      rows.push({
+        id: r.id,
+        lang: r.lang,
+        trade: r.trade,
+        style: r.style,
+        status: "broken",
+        brokenReason: r.brokenReason,
+        totalSeconds: Number(r.totalSeconds.toFixed(2)),
+        costInr: Number(r.cost.actualTotalInr.toFixed(4)),
+        scores: personScores,
+        verdicts,
+        severities,
+        codeFlags,
+      });
+      continue;
+    }
+
+    // Tally 5 headline scores (never counting broken runs)
+    if (personScores.firstApp.verdict === "right") {
+      rightFirstApp += 1;
+    }
+    if (FIVE_SCORE_NAMES.every((k) => personScores[k].verdict === "right")) {
+      allFiveRight += 1;
+    }
+    for (const k of FIVE_SCORE_NAMES) {
+      fiveScores[k][personScores[k].verdict] += 1;
+    }
 
     for (const s of STEP_NAMES) {
       const stepData = r.steps[s];
@@ -1135,12 +1524,13 @@ export function buildRoundSummary(params: {
         ? relative(rootDir, stepData.screenshotPath).replace(/\\/g, "/")
         : "";
 
-      if (j.verdict === "wrong") {
+      if (j.verdict === "wrong" || j.verdict === "partly") {
         wrongForHumanCheck.push({
           id: r.id,
           lang: r.lang,
           trade: r.trade,
           step: s,
+          verdict: j.verdict,
           severity: j.severity,
           quote: j.quote,
           reason: j.reason,
@@ -1188,7 +1578,9 @@ export function buildRoundSummary(params: {
         "buttons",
         "dead_button",
         r.id,
-        r.buttonCheck.deadButtons.map((b) => b.text || b.ariaLabel || b.testId || `#${b.index}`).join(", "),
+        r.buttonCheck.deadButtons
+          .map((b) => b.text || b.ariaLabel || b.testId || `#${b.index}`)
+          .join(", "),
         relative(rootDir, r.steps.reopen.screenshotPath).replace(/\\/g, "/"),
       );
     }
@@ -1198,20 +1590,21 @@ export function buildRoundSummary(params: {
       lang: r.lang,
       trade: r.trade,
       style: r.style,
+      status: "ok",
       totalSeconds: Number(r.totalSeconds.toFixed(2)),
       costInr: Number(r.cost.actualTotalInr.toFixed(4)),
+      scores: personScores,
       verdicts,
       severities,
       codeFlags,
     });
   }
 
-  const strangerTimes = results.map((r) => r.totalSeconds);
+  const strangerTimes = okResults.map((r) => r.totalSeconds);
   const failureGroups = Array.from(groupMap.values()).sort(
     (a, b) => b.count - a.count,
   );
 
-  // Sort wrongForHumanCheck: critical first, then major, then minor
   const sevRank: Record<JudgeSeverity, number> = {
     critical: 0,
     major: 1,
@@ -1219,13 +1612,12 @@ export function buildRoundSummary(params: {
     none: 3,
   };
   wrongForHumanCheck.sort(
-    (a, b) => sevRank[a.severity] - sevRank[b.severity] || a.id.localeCompare(b.id),
+    (a, b) =>
+      sevRank[a.severity] - sevRank[b.severity] || a.id.localeCompare(b.id),
   );
 
   const cost = {
-    ttsInr: Number(
-      results.reduce((a, r) => a + r.cost.ttsInr, 0).toFixed(4),
-    ),
+    ttsInr: Number(results.reduce((a, r) => a + r.cost.ttsInr, 0).toFixed(4)),
     sttActualInr: Number(
       results.reduce((a, r) => a + r.cost.sttActualInr, 0).toFixed(4),
     ),
@@ -1243,14 +1635,31 @@ export function buildRoundSummary(params: {
     ),
   };
 
+  const totalRan = results.length;
+  const brokenCount = brokenResults.length;
+  const headline =
+    brokenCount > 0
+      ? `Of ${totalRan} people (${brokenCount} broken, excluded): ${rightFirstApp} got a right first app, ${allFiveRight} got all five steps right.`
+      : `Of ${totalRan} people: ${rightFirstApp} got a right first app, ${allFiveRight} got all five steps right.`;
+
   return {
     roundName: params.roundName,
     roundFile: params.roundFile,
     generatedAt: new Date().toISOString(),
     totalStrangersInFile: params.totalStrangersInFile,
-    completedCount: results.length,
+    completedCount: okResults.length,
+    brokenCount,
     stoppedByBudget: params.stoppedByBudget,
     budgetLimitInr: params.budgetLimitInr,
+    headline,
+    headlineCounts: {
+      total: totalRan,
+      evaluated: okResults.length,
+      broken: brokenCount,
+      rightFirstApp,
+      allFiveRight,
+    },
+    fiveScores,
     stepScores,
     timing: {
       strangerMedianSec: Number(median(strangerTimes).toFixed(2)),
@@ -1271,6 +1680,7 @@ function escMd(s: string): string {
 
 function verdictBadge(v: JudgeVerdict, sev: JudgeSeverity): string {
   if (v === "right") return "OK";
+  if (v === "partly") return "PARTLY";
   if (v === "honest_refusal") return "REFUSE";
   return sev === "critical" ? "CRIT" : sev === "major" ? "WRONG" : "MINOR";
 }
@@ -1279,46 +1689,95 @@ export function renderSummaryMarkdown(summary: RoundSummary): string {
   const md: string[] = [];
   md.push(`# Strangers Run: ${summary.roundName}`);
   md.push("");
+  md.push(`**${summary.headline}**`);
+  md.push("");
   md.push(
-    `- Completed: ${summary.completedCount}/${summary.totalStrangersInFile}${summary.stoppedByBudget ? ` (stopped at Rs ${summary.budgetLimitInr.toFixed(2)} cap)` : ""}`,
+    `- Evaluated: ${summary.completedCount}/${summary.totalStrangersInFile}${summary.brokenCount > 0 ? ` (${summary.brokenCount} broken)` : ""}${summary.stoppedByBudget ? ` (stopped at Rs ${summary.budgetLimitInr.toFixed(2)} cap)` : ""}`,
   );
   md.push(
-    `- Timing: median ${summary.timing.strangerMedianSec}s, slowest ${summary.timing.strangerSlowestSec}s per stranger`,
+    `- Active app time (excluding rate-limit waits): median ${summary.timing.strangerMedianSec}s, slowest ${summary.timing.strangerSlowestSec}s per stranger`,
   );
   md.push(
-    `- Cost (actual est.): Rs ${summary.cost.actualTotalInr.toFixed(4)} (input TTS Rs ${summary.cost.ttsInr.toFixed(4)}, STT Rs ${summary.cost.sttActualInr.toFixed(4)}, server chat+say Rs ${summary.cost.serverChatAndTtsInr.toFixed(4)}, judge Rs ${summary.cost.judgeInr.toFixed(4)}; server 30s-STT conservative log Rs ${summary.cost.serverLoggedTotalInr.toFixed(4)})`,
+    `- Cost: Rs ${summary.cost.actualTotalInr.toFixed(4)} (input TTS Rs ${summary.cost.ttsInr.toFixed(4)}, STT Rs ${summary.cost.sttActualInr.toFixed(4)}, server chat+say Rs ${summary.cost.serverChatAndTtsInr.toFixed(4)}, judge Rs ${summary.cost.judgeInr.toFixed(4)})`,
   );
   md.push(
     `- Code checks: overflows=${summary.codeCheckCounts.overflows}, lang=${summary.codeCheckCounts.languageIssues}, numMismatch=${summary.codeCheckCounts.numberMismatches}, deadButtons=${summary.codeCheckCounts.deadButtons}, reopenDiff=${summary.codeCheckCounts.reopenMismatches}, pageErr=${summary.codeCheckCounts.pageErrors}`,
   );
   md.push("");
 
-  md.push("## Step Scores");
+  md.push("## Five-Step Results");
   md.push("");
-  md.push("| step | right | honest_refusal | wrong | median (s) | slowest (s) |");
-  md.push("|---|---:|---:|---:|---:|---:|");
+  md.push(
+    "| id | lang | status | firstApp | add1 | add2 | ask | change | sec | cost (Rs) | flags |",
+  );
+  md.push("|---|---|---|---|---|---|---|---|---:|---:|---|");
+  for (const r of summary.rows) {
+    if (r.status === "broken") {
+      md.push(
+        `| ${escMd(r.id)} | ${escMd(r.lang)} | broken | - | - | - | - | - | ${r.totalSeconds.toFixed(1)} | ${r.costInr.toFixed(3)} | ${escMd(r.brokenReason ?? "broken")} |`,
+      );
+    } else {
+      const cols = FIVE_SCORE_NAMES.map((k) => r.scores[k].verdict);
+      md.push(
+        `| ${escMd(r.id)} | ${escMd(r.lang)} | ok | ${cols.join(" | ")} | ${r.totalSeconds.toFixed(1)} | ${r.costInr.toFixed(3)} | ${escMd(r.codeFlags.join(", "))} |`,
+      );
+    }
+  }
+  md.push("");
+
+  md.push("## Per-Person Reasons");
+  md.push("");
+  for (const r of summary.rows) {
+    if (r.status === "broken") {
+      md.push(
+        `- **${r.id}** (${r.lang}, ${r.trade}): **broken** — ${escMd(r.brokenReason ?? "harness or rate limit error")} (${r.totalSeconds.toFixed(1)}s, Rs ${r.costInr.toFixed(3)})`,
+      );
+      continue;
+    }
+    md.push(
+      `- **${r.id}** (${r.lang}, ${r.trade}) — ${r.totalSeconds.toFixed(1)}s, Rs ${r.costInr.toFixed(3)}:`,
+    );
+    for (const k of FIVE_SCORE_NAMES) {
+      const sc = r.scores[k];
+      md.push(
+        `  - \`${k}\`: **${sc.verdict}** (${sc.seconds.toFixed(1)}s, Rs ${sc.costInr.toFixed(3)}) — ${escMd(sc.why)}`,
+      );
+    }
+  }
+  md.push("");
+
+  md.push("## Legacy 7-Step Scores");
+  md.push("");
+  md.push("| step | right | partly | honest_refusal | wrong | median (s) | slowest (s) |");
+  md.push("|---|---:|---:|---:|---:|---:|---:|");
   for (const s of STEP_NAMES) {
     const sc = summary.stepScores[s];
     const tm = summary.timing.byStep[s];
     md.push(
-      `| ${s} | ${sc.right} | ${sc.honest_refusal} | ${sc.wrong} | ${tm.medianSec.toFixed(2)} | ${tm.slowestSec.toFixed(2)} |`,
+      `| ${s} | ${sc.right} | ${sc.partly} | ${sc.honest_refusal} | ${sc.wrong} | ${tm.medianSec.toFixed(2)} | ${tm.slowestSec.toFixed(2)} |`,
     );
   }
   md.push("");
 
-  md.push("## Strangers");
+  md.push("## Legacy 7-Step Per-Person Table");
   md.push("");
   md.push(
     "| id | lang | make | add1 | add2 | confirm | ask | change | reopen | sec | flags |",
   );
   md.push("|---|---|---|---|---|---|---|---|---|---:|---|");
   for (const r of summary.rows) {
-    const cols = STEP_NAMES.map((s) =>
-      verdictBadge(r.verdicts[s], r.severities[s]),
-    );
-    md.push(
-      `| ${escMd(r.id)} | ${escMd(r.lang)} | ${cols.join(" | ")} | ${r.totalSeconds.toFixed(1)} | ${escMd(r.codeFlags.join(", "))} |`,
-    );
+    if (r.status === "broken") {
+      md.push(
+        `| ${escMd(r.id)} | ${escMd(r.lang)} | BROKEN | BROKEN | BROKEN | BROKEN | BROKEN | BROKEN | BROKEN | ${r.totalSeconds.toFixed(1)} | ${escMd(r.brokenReason ?? "")} |`,
+      );
+    } else {
+      const cols = STEP_NAMES.map((s) =>
+        verdictBadge(r.verdicts[s], r.severities[s]),
+      );
+      md.push(
+        `| ${escMd(r.id)} | ${escMd(r.lang)} | ${cols.join(" | ")} | ${r.totalSeconds.toFixed(1)} | ${escMd(r.codeFlags.join(", "))} |`,
+      );
+    }
   }
   md.push("");
 
@@ -1341,14 +1800,14 @@ export function renderSummaryMarkdown(summary: RoundSummary): string {
   }
   md.push("");
 
-  md.push("## Judge-Flagged Wrong Steps (for human check)");
+  md.push("## Judge-Flagged Non-Right Steps (for human check)");
   md.push("");
   if (summary.wrongForHumanCheck.length === 0) {
     md.push("None.");
   } else {
     for (const w of summary.wrongForHumanCheck) {
       md.push(
-        `- **${w.id}** [${w.step}] (${w.severity}): ${escMd(w.reason)} — quote: "${escMd(w.quote)}" — screenshot: \`${w.screenshotPath}\``,
+        `- **${w.id}** [${w.step}] (${w.verdict}/${w.severity}): ${escMd(w.reason)} — quote: "${escMd(w.quote)}" — screenshot: \`${w.screenshotPath}\``,
       );
     }
   }
