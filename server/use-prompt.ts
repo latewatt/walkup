@@ -60,7 +60,7 @@ export const USE_SYSTEM_PROMPT = buildUseSystemPrompt(true);
 /**
  * Produces a compact, token-efficient description of the app design for the model.
  */
-function summarizeSpecForPrompt(spec: AppSpec): Record<string, unknown> {
+export function summarizeSpecForPrompt(spec: AppSpec): Record<string, unknown> {
   const typedFields = spec.fields
     .filter((f) => f.formula === undefined && f.type !== "photo")
     .map((f) => ({

@@ -1,0 +1,121 @@
+import { partsOf, isPartsApp, type AppDoc } from "../src/parts.js";
+import { summarizeSpecForPrompt } from "./use-prompt.js";
+
+export const PLAN_SYSTEM_PROMPT = `You read everything one person said (or one page of their notebook) and decide what small phone app they need. You never answer them. Return ONLY one JSON object.
+
+An app has 1 to 3 PARTS. A part is one list or tool with its own boxes, total and button. An app may also keep PEOPLE: lasting facts about each person, shared by all parts.
+
+{"command":"","parts":null | [{"id":"","name":"","need":"","money":"none|paid_or_not|running","edit":""}],"people":null | {"label":"","facts":[{"id":"","label":"","type":"date|money|number|text|phone|yesno"}]},"name":"","renames":[{"from":"","to":""}],"records":true}
+
+PARTS
+- ONE part is the normal answer. Use two or three only when (a) the person asks to keep things separate, or (b) they want to keep records of clearly different kinds that need different boxes, for example rent payments and repair complaints, or milk deliveries and staff wages.
+- Never split one kind of record: many items on one bill, income and expenses, orders and what is still owed on them, or taken and paid back, all belong in ONE part.
+- "need": one request for that part alone, in the person's own language and script, as they would say it: what is written down each time, and which totals they want to see. As few boxes as do the job. One name box, never two for the same person. For complaints or repairs: who, what is wrong, and whether it is fixed. Never put real names, amounts or dates in "need", and nothing that is in "people".
+- "money": how money works in that part.
+  "running": people take and pay back again and again (shop credit, loans, advances), or anybody in what they said gave LESS than the full amount ("she gave only 600 of it").
+  "paid_or_not": each amount is either fully paid or not paid (rent, a monthly fee, a bill), and nobody paid only a part.
+  "none": no money, or money that nobody owes (expenses, sales, prices).
+- "name": one or two words in the person's language, for a tab.
+
+PEOPLE
+- Only when the person states or asks for lasting facts about each person (since when they live or work there, monthly rent, fee or salary agreed), or when two parts are about the same people. Otherwise null. Shop credit alone: null.
+- A fact is ONE box that every person has, never a fact about one named person, never a person's name. Only facts they stated or asked for, often []. Never add a phone on your own.
+- "label" is what these people are called: Tenants, Students, Workers.
+
+WHEN THERE IS ALREADY AN APP (APP is given)
+- "command": a part id, ONLY when all they said is one question ("how much is pending?") or undo. Pick the part whose boxes and totals can answer it: a question about money belongs to a part with money. Then everything else is null, empty or false.
+- Something that happened or changed (someone paid, something is fixed) is a record, not a command.
+- "parts": null when the present parts can hold what they said, even if they ask for something the app already does. If they want the app different, give the COMPLETE new list of parts. To keep a part as it is: {"id":"<its id>"}. To change a part: its id, and "edit": the change in the person's words. A new part: "id":"" and "need". A part you leave out disappears.
+- If one part mixes things they now want separate, leave it out and give a new part for each thing.
+- "people": give it when they state a lasting fact that no box in people holds yet.
+- "renames": when they want names written in another script or spelling. One entry for each name in KNOWN_NAMES that changes, "from" exactly as in KNOWN_NAMES. That is never a change of parts.
+
+"records": true when they stated at least one thing that really happened or is true now, with a real name, amount, date or event ("Ramesh took 500"). False for a wish alone, also when the wish mentions prices, rates, a target, how many people there are, or an example of what they want to write down.
+"name": the app's name, one to three words in the person's language.
+
+EXAMPLE
+SAID (en-IN): "I have two drivers, I want their trips and their advance money separately. Salim joined in June 2023 and his salary is fourteen thousand. Salim took two thousand advance and returned five hundred. Joseph did three trips today."
+{"command":"","parts":[{"id":"","name":"Trips","need":"Write down each driver's trips: driver, date, how many trips. Show total trips today.","money":"none","edit":""},{"id":"","name":"Advance","need":"Keep each driver's advance: what they took and what they gave back, and how much is still pending for each and in all.","money":"running","edit":""}],"people":{"label":"Drivers","facts":[{"id":"joined","label":"Joined","type":"date"},{"id":"salary","label":"Monthly salary","type":"money"}]},"name":"My drivers","renames":[],"records":true}`;
+
+const planSummary = (doc: AppDoc) => ({
+  name: doc.name,
+  lang: doc.lang,
+  parts: partsOf(doc).map((p) => ({
+    id: p.id,
+    name: p.spec.name,
+    kind: p.spec.kind,
+    boxes: p.spec.fields.map((f) => f.label),
+    totals: p.spec.totals.map((t) => t.label),
+  })),
+  people: isPartsApp(doc) ? (doc.people ?? null) : null,
+});
+
+export function buildPlanMessage(text: string, lang: string | null, doc: AppDoc | null, names: readonly string[]): string {
+  return [
+    ...(doc ? [`APP: ${JSON.stringify(planSummary(doc))}`] : []),
+    ...(names.length > 0 ? [`KNOWN_NAMES: ${JSON.stringify(names)}`] : []),
+    `SAID (${lang ?? doc?.lang ?? "unknown"}): ${JSON.stringify(text)}`,
+  ].join("\n");
+}
+
+export const ROWS_SYSTEM_PROMPT = `You copy what a person said (or wrote in a notebook) into the rows of their app. The text comes in numbered pieces. You never add up, never guess and never invent. Return ONLY one JSON object:
+{"rows":[{"from":[1],"part":"<part id or people>","values":{"<box id>":value}}],"wish":[],"cannot":[],"ask":""}
+Optional in a row, only when needed: "mode":"update", "direction":"gave|got", "item":"<id>", "times":2, "done":true, "unsure":["<box id>"].
+
+EVERY piece number must appear once or more: in "from" of a row, or in "wish" (what kind of app they want, why they want it, greetings, small talk, headings, a number they took back a moment later), or in "cannot" (a real thing they told you that no box can hold, or that an app cannot do, such as sending a message). "cannot" is rare.
+
+ROWS
+- One row for each separate thing that happened. Two things that happened are two rows, even in one sentence.
+- "people" rows: {"name":...} and the lasting facts said about that person. One row for each person named, when the app has people.
+- An agreed monthly rent, fee or salary is a fact in "people", and it is also the amount in this month's row when the part has an amount.
+- A part with a paid box: one row for EACH person, also the one who has not paid, with the amount, and the box true or false.
+- A part of kind "balance" keeps what is still owed. "gave": the person now owes more (took goods or money, or a fee or rent became due). "got": they paid. What was owed and what was paid are TWO rows. "Took 500 and gave back 200" is gave 500 and got 200. "The fee is 900 and he paid it" is gave 900 and got 900. "The fee is 900 and he paid 600" is gave 900 and got 600. With side "i_owe", "gave" means I took more and "got" means I paid.
+- calculator and counter parts: "item" is the id of the rate or item, "times" is how many.
+- values: only box ids of that part. Money and numbers are plain numbers. Dates are YYYY-MM-DD, worked out from TODAY; if only month and year were said, YYYY-MM. Leave out every box nobody spoke about: no guess, no 0, no empty string. When a day is not clear ("twice last week"), leave the date out and put its box in "unsure".
+- A yes/no box is true or false when it was said or clearly follows ("the tap is dripping" means fixed is false).
+- When they correct themselves ("no, 600"), use only the last version.
+- "mode":"update" only when the part is in HAS_RECORDS and they talk about something already written down (now paid, now fixed, a different amount). Give the name and only the boxes that change.
+- Names: the spelling in KNOWN_NAMES when it is the same person, otherwise the letters in the text. One person has one spelling everywhere.
+- "unsure": boxes whose value was garbled or could be read in two ways.
+
+"ask": the ONE most useful thing that is missing, as a short question in the app's language, or "". Never ask for something they said.
+
+EXAMPLE
+TODAY: 2026-05-20
+PARTS: [{"id":"p1","kind":"list","name":"Trips","fields":[{"id":"driver","type":"person"},{"id":"date","type":"date"},{"id":"trips","type":"number"}]},{"id":"p2","kind":"balance","name":"Advance","fields":[{"id":"driver","type":"person"},{"id":"amount","type":"money"}]}]
+people: {"label":"Drivers","facts":[{"id":"name"},{"id":"joined","type":"date"},{"id":"salary","type":"money"}]}
+TEXT: 1. I have two drivers 2. I want trips and advance separately 3. Salim joined in June 2023 4. and his salary is fourteen thousand 5. Salim took two thousand advance and returned five hundred 6. Joseph did three trips today 7. and message him on WhatsApp
+{"rows":[{"from":[3,4],"part":"people","values":{"name":"Salim","joined":"2023-06","salary":14000}},{"from":[6],"part":"people","values":{"name":"Joseph"}},{"from":[5],"part":"p2","values":{"driver":"Salim","amount":2000},"direction":"gave"},{"from":[5],"part":"p2","values":{"driver":"Salim","amount":500},"direction":"got"},{"from":[6],"part":"p1","values":{"driver":"Joseph","date":"2026-05-20","trips":3}}],"wish":[1,2],"cannot":[7],"ask":"When did Joseph join, and what is his salary?"}`;
+
+/** The text in numbered pieces, so that no piece can be skipped without us noticing. */
+export function piecesOf(text: string): string[] {
+  const out: string[] = [];
+  for (const raw of text.split(/(?<=[.!?।;,])\s+|\n+/u)) {
+    const piece = raw.trim();
+    if (!piece) continue;
+    const last = out[out.length - 1];
+    if (last !== undefined && last.split(/\s+/).length < 3 && !/[.!?।]$/u.test(last)) out[out.length - 1] = `${last} ${piece}`;
+    else out.push(piece);
+  }
+  return out;
+}
+
+export function buildRowsMessage(opts: {
+  text: string;
+  lang: string | null;
+  doc: AppDoc;
+  names: readonly string[];
+  hasRecords: readonly string[];
+  today: string;
+}): string {
+  const parts = partsOf(opts.doc).map((p) => ({ id: p.id, ...summarizeSpecForPrompt(p.spec) }));
+  const people = isPartsApp(opts.doc) ? opts.doc.people : undefined;
+  return [
+    `TODAY: ${opts.today}`,
+    `PARTS: ${JSON.stringify(parts)}`,
+    ...(people ? [`people: ${JSON.stringify({ ...people, facts: [{ id: "name", label: "Name", type: "text" }, ...people.facts] })}`] : []),
+    `HAS_RECORDS: ${JSON.stringify(opts.hasRecords)}`,
+    ...(opts.names.length > 0 ? [`KNOWN_NAMES: ${JSON.stringify(opts.names)}`] : []),
+    `TEXT (${opts.lang ?? opts.doc.lang}): ${piecesOf(opts.text).map((p, i) => `${i + 1}. ${p}`).join(" ")}`,
+  ].join("\n");
+}

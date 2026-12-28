@@ -9,8 +9,8 @@ import {
 } from "node:fs";
 import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { parseSpec, type AppSpec } from "../src/spec.js";
-import { redactSpec } from "./redact.js";
+import { parseDoc, type AppDoc } from "../src/parts.js";
+import { redactDoc } from "./redact.js";
 
 export const APP_ID_RE = /^[A-Za-z0-9_-]{10}$/;
 const AUDIO_KEY_RE = /^[a-f0-9]{64}$/;
@@ -56,8 +56,8 @@ export interface AtomicAddResult {
 }
 
 export interface Storage {
-  getApp(id: string): Promise<AppSpec | null>;
-  saveApp(id: string, spec: AppSpec): Promise<void>;
+  getApp(id: string): Promise<AppDoc | null>;
+  saveApp(id: string, spec: AppDoc): Promise<void>;
   canSaveApp(estimatedBytes?: number): Promise<boolean>;
   generateAppId(): Promise<string>;
   atomicAdd(
@@ -309,25 +309,25 @@ export class FileStorage implements Storage {
     );
   }
 
-  async getApp(id: string): Promise<AppSpec | null> {
+  async getApp(id: string): Promise<AppDoc | null> {
     if (!isValidAppId(id)) return null;
     const filePath = join(this.appsDir, `${id}.json`);
     try {
       const raw = await readFile(filePath, "utf8");
-      const parsed = parseSpec(JSON.parse(raw));
+      const parsed = parseDoc(JSON.parse(raw));
       return parsed.ok ? parsed.value : null;
     } catch {
       return null;
     }
   }
 
-  async saveApp(id: string, spec: AppSpec): Promise<void> {
+  async saveApp(id: string, spec: AppDoc): Promise<void> {
     if (!isValidAppId(id)) {
       throw new Error("Invalid app id");
     }
-    // Redact sensitive identifiers and re-validate so ONLY a clean AppSpec is ever persisted
-    const redacted = redactSpec(spec);
-    const validated = parseSpec(redacted);
+    // Redact sensitive identifiers and re-validate so ONLY a clean design is ever persisted
+    const redacted = redactDoc(spec);
+    const validated = parseDoc(redacted);
     if (!validated.ok) {
       throw new Error(
         `Refusing to store invalid app spec: ${validated.errors[0]}`,
@@ -701,24 +701,24 @@ export class RedisStorage implements Storage {
     );
   }
 
-  async getApp(id: string): Promise<AppSpec | null> {
+  async getApp(id: string): Promise<AppDoc | null> {
     if (!isValidAppId(id)) return null;
     const raw = await this.command(["GET", this.appKey(id)]);
     if (typeof raw !== "string" || !raw) return null;
     try {
-      const parsed = parseSpec(JSON.parse(raw));
+      const parsed = parseDoc(JSON.parse(raw));
       return parsed.ok ? parsed.value : null;
     } catch {
       return null;
     }
   }
 
-  async saveApp(id: string, spec: AppSpec): Promise<void> {
+  async saveApp(id: string, spec: AppDoc): Promise<void> {
     if (!isValidAppId(id)) {
       throw new Error("Invalid app id");
     }
-    const redacted = redactSpec(spec);
-    const validated = parseSpec(redacted);
+    const redacted = redactDoc(spec);
+    const validated = parseDoc(redacted);
     if (!validated.ok) {
       throw new Error(
         `Refusing to store invalid app spec: ${validated.errors[0]}`,
@@ -837,7 +837,7 @@ export class UnavailableStorage implements Storage {
     throw new StorageUnavailableError(this.reason);
   }
 
-  async getApp(): Promise<AppSpec | null> {
+  async getApp(): Promise<AppDoc | null> {
     return this.fail();
   }
 

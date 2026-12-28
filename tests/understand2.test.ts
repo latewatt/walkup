@@ -96,6 +96,10 @@ function makeMockClient(opts: {
       };
     },
     async chat(input: ChatInput): Promise<ChatResult> {
+      // The call that looks for several things in one wish runs beside the design; it finds nothing here
+      if (input.messages[0]!.content.startsWith("You read everything one person said")) {
+        return { content: "{}", requestId: "plan", costInr: 0, durationMs: 1 } as ChatResult;
+      }
       const idx = chatCalls.length;
       chatCalls.push(input);
       const content = await opts.chatHandler(input, idx);
@@ -629,7 +633,7 @@ describe("Task 12 server PROTOCOL2, logging, limits, and old saved apps", () => 
     writeFileSync(join(dir, "apps", "OldApp1234.json"), JSON.stringify(oldV1Spec));
 
     const storage = new FileStorage(dir);
-    const loaded = await storage.getApp("OldApp1234");
+    const loaded = (await storage.getApp("OldApp1234")) as any;
     expect(loaded).not.toBeNull();
     expect(loaded?.settings).toEqual([]);
     expect(loaded?.balance?.side).toBe("they_owe");

@@ -1,3 +1,4 @@
+import { partsOf, type AppDoc } from "../src/parts.js";
 import type { AppSpec } from "../src/spec.js";
 import { pickTheme } from "../src/renderer/theme.js";
 
@@ -44,8 +45,8 @@ const SVG_ICON_INNER: Record<AppSpec["icon"], string> = {
   camera: '<path d="M4 8.5A2 2 0 0 1 6 6.5h2.2l1.5-2h4.6l1.5 2H18a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-9Z"/><circle cx="12" cy="13" r="3.2"/>',
 };
 
-export function renderAppIconSvg(spec: AppSpec): string {
-  const theme = pickTheme(spec.icon, spec.name, spec.kind);
+export function renderAppIconSvg(spec: AppDoc): string {
+  const theme = pickTheme(spec.icon, spec.name, partsOf(spec)[0]!.spec.kind);
   const paths = SVG_ICON_INNER[spec.icon] ?? SVG_ICON_INNER.notebook;
   return [
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 192 192" width="192" height="192">',
@@ -57,8 +58,8 @@ export function renderAppIconSvg(spec: AppSpec): string {
   ].join("");
 }
 
-export function buildAppManifest(id: string, spec: AppSpec): Record<string, unknown> {
-  const theme = pickTheme(spec.icon, spec.name, spec.kind);
+export function buildAppManifest(id: string, spec: AppDoc): Record<string, unknown> {
+  const theme = pickTheme(spec.icon, spec.name, partsOf(spec)[0]!.spec.kind);
   const shortName =
     spec.name.length <= 16 ? spec.name : spec.name.slice(0, 15).trimEnd() + "…";
   return {

@@ -4,6 +4,7 @@ import { extname, join, normalize, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
 import { Hono, type Context } from "hono";
+import { isPartsApp, partsOf, type AppDoc } from "../src/parts.js";
 import { parseSpec, type AppSpec, type Reply } from "../src/spec.js";
 import { pickTheme } from "../src/renderer/theme.js";
 import {
@@ -19,12 +20,14 @@ import {
   estimateSayWorstCaseInr,
   loadLimitsConfigFromEnv,
   SpendingLimiter,
+  istDayKey,
   WORST_CASE_AUDIO_MAKE_INR,
   WORST_CASE_TEXT_MAKE_INR,
   type LimitsConfig,
 } from "./limits.js";
 import { buildAppManifest, escapeHtmlAttr, renderAppIconSvg } from "./manifest.js";
-import { redactReply } from "./redact.js";
+import { redactDoc, redactReply } from "./redact.js";
+import type { TellReply } from "../src/tell-types.js";
 import {
   createSarvamClient,
   loadWalkupEnv,
@@ -61,6 +64,8 @@ import {
   type PreviousTurn,
 } from "./understand.js";
 import { createUseHandler } from "./use.js";
+import { planTell, tellFirst, MAX_TELL_CHARS, type TellResult } from "./tell.js";
+import { createTellHandler } from "./tell-route.js";
 import { createChangeHandler } from "./change.js";
 
 loadWalkupEnv();
@@ -71,6 +76,8 @@ export const MAX_MULTIPART_BODY_BYTES = 2 * 1024 * 1024 + 256 * 1024; // 2 MB au
 export const MAX_JSON_MAKE_BYTES = 64 * 1024;
 export const MAX_JSON_SAY_BYTES = 4 * 1024;
 export const MAX_TEXT_CHARS = 500;
+/** Two minutes of speech, already turned into text */
+export const MAX_SPOKEN_TEXT_CHARS = MAX_TELL_CHARS;
 
 const ALLOWED_AUDIO_MIMES = new Set([
   "audio/webm",
@@ -418,11 +425,17 @@ export function createServerApp(options: ServerOptions = {}): Hono {
     return msg;
   }
 
-  async function lookupApp(id: string): Promise<AppSpec | null> {
+  async function lookupApp(id: string): Promise<AppDoc | null> {
     if (!isValidAppId(id)) return null;
     const builtin = getBuiltinExample(id);
     if (builtin) return builtin;
     return storage.getApp(id);
+  }
+
+  /** For the routes that read or change one design. An app with parts goes through /api/tell. */
+  async function lookupPlainApp(id: string): Promise<AppSpec | null> {
+    const doc = await lookupApp(id);
+    return doc && !isPartsApp(doc) ? doc : null;
   }
 
   // Global security headers & no-cache on /api
@@ -459,7 +472,7 @@ export function createServerApp(options: ServerOptions = {}): Hono {
       logRequest("GET", "/api/apps/:id", 0, performance.now() - start, "INVALID_ID");
       return c.json({ code: "INVALID_ID" }, 400);
     }
-    let spec: AppSpec | null;
+    let spec: AppDoc | null;
     try {
       spec = await lookupApp(id);
     } catch (err) {
@@ -985,7 +998,7 @@ export function createServerApp(options: ServerOptions = {}): Hono {
         logRequest("POST", "/api/make", 0, performance.now() - start, "EMPTY_INPUT");
         return c.json({ code: "EMPTY_INPUT" }, 400);
       }
-      if (inputText.length > MAX_TEXT_CHARS) {
+      if (inputText.length > (body.spoken === true ? MAX_SPOKEN_TEXT_CHARS : MAX_TEXT_CHARS)) {
         logRequest("POST", "/api/make", 0, performance.now() - start, "TEXT_TOO_LONG");
         return c.json({ code: "TEXT_TOO_LONG" }, 400);
       }
@@ -1121,6 +1134,15 @@ export function createServerApp(options: ServerOptions = {}): Hono {
               }
             : null;
 
+          // Two things in one wish, or records said along with it? Found out while the design is made.
+          const planSpent = { costInr: 0, calls: 0 };
+          const plan = effectivePrevious || transcriptWords < 3
+            ? null
+            : planTell(
+                { text: transcript, lang: detectedLang, doc: null, names: [], client: sarvamClient },
+                planSpent,
+              ).catch(() => null);
+
           const chatRes = await textToReply(
             transcript,
             detectedLang,
@@ -1136,6 +1158,50 @@ export function createServerApp(options: ServerOptions = {}): Hono {
           designMs = chatRes.designMs;
           checkMs = chatRes.checkMs;
           callsMade = chatRes.calls;
+
+          let told: TellResult | null = null;
+          if (plan) {
+            try {
+              told = await tellFirst(
+                { text: transcript, lang: detectedLang, today: istDayKey(), client: sarvamClient, plan },
+                chatRes.ok ? chatRes.reply.app : null,
+              );
+            } catch {
+              told = null; // the simple design still stands
+            }
+            totalCostInr += planSpent.costInr + (told?.costInr ?? 0);
+            callsMade += planSpent.calls + (told?.calls ?? 0);
+          }
+
+          if (told?.newDoc && (!chatRes.ok || chatRes.reply.outcome !== "refuse")) {
+            const doc = redactDoc(told.newDoc);
+            const id = await storage.generateAppId();
+            await storage.saveApp(id, doc);
+            savedApp = true;
+            const first = isPartsApp(doc) ? doc.parts[0]!.spec : doc;
+            outcomeCode = "app";
+            resultShape = `${isPartsApp(doc) ? `parts${doc.parts.length}` : first.kind}/${doc.lang}/rows=${told.rows.length}`;
+            const tell: TellReply = {
+              ok: true,
+              heard: transcript,
+              design: { id, spec: doc, publicOrigin },
+              rows: told.rows,
+              renames: [],
+              did: told.did,
+              ...(told.ask ? { ask: told.ask } : {}),
+              ...(told.unused ? { unused: told.unused } : {}),
+            };
+            emit({
+              type: "reply",
+              reply: { outcome: "app", app: first, question: null, notice: null },
+              id,
+              url: `/a/${id}`,
+              publicOrigin,
+              sayTokens: {},
+              tell,
+            });
+            return;
+          }
 
           if (!chatRes.ok) {
             outcomeCode = chatRes.error.code;
@@ -1275,7 +1341,7 @@ export function createServerApp(options: ServerOptions = {}): Hono {
   app.post(
     "/api/use",
     createUseHandler({
-      lookupApp,
+      lookupApp: lookupPlainApp,
       limits,
       bodyGate,
       sarvamClient,
@@ -1303,7 +1369,7 @@ export function createServerApp(options: ServerOptions = {}): Hono {
   app.post(
     "/api/change",
     createChangeHandler({
-      lookupApp,
+      lookupApp: lookupPlainApp,
       storage,
       limits,
       bodyGate,
@@ -1320,10 +1386,32 @@ export function createServerApp(options: ServerOptions = {}): Hono {
     }),
   );
 
+  app.post(
+    "/api/tell",
+    createTellHandler({
+      lookupApp,
+      storage,
+      limits,
+      bodyGate,
+      sarvamClient,
+      signingKey: effectiveSigningKey,
+      getRemoteAddress: getSocketRemoteAddress,
+      resolvePublicOrigin: (req) => resolveReachableOrigin(req, options.publicUrl, env),
+      assertHostedReady,
+      logTell: (costInr, durationMs, outcome, meta) => {
+        logRequest("POST", "/api/tell", costInr, durationMs, outcome, {
+          calls: meta?.calls ?? 0,
+          transcriptWords: meta?.words ?? 0,
+          result: meta ? `parts=${meta.parts}/rows=${meta.rows}/unused=${meta.unused}${meta.changed ? "/changed" : ""}` : "none",
+        });
+      },
+    }),
+  );
+
   // Per-app web manifest and icon for Add to Home Screen
   app.get("/a/:id/manifest.webmanifest", async (c) => {
     const id = c.req.param("id");
-    let spec: AppSpec | null;
+    let spec: AppDoc | null;
     try {
       spec = await lookupApp(id);
     } catch (err) {
@@ -1343,7 +1431,7 @@ export function createServerApp(options: ServerOptions = {}): Hono {
 
   app.get("/a/:id/icon.svg", async (c) => {
     const id = c.req.param("id");
-    let spec: AppSpec | null;
+    let spec: AppDoc | null;
     try {
       spec = await lookupApp(id);
     } catch (err) {
@@ -1403,14 +1491,14 @@ export function createServerApp(options: ServerOptions = {}): Hono {
     const appMatch = /^\/a\/([A-Za-z0-9_-]{10})\/?$/.exec(reqPath);
     if (appMatch) {
       const id = appMatch[1]!;
-      let spec: AppSpec | null = null;
+      let spec: AppDoc | null = null;
       try {
         spec = await lookupApp(id);
       } catch {
         spec = null;
       }
       if (spec) {
-        const theme = pickTheme(spec.icon, spec.name, spec.kind);
+        const theme = pickTheme(spec.icon, spec.name, partsOf(spec)[0]!.spec.kind);
         const safeName = escapeHtmlAttr(spec.name);
         html = html.replace(/<title>.*?<\/title>/i, `<title>${safeName}</title>`);
         html = html.replace(

@@ -5,8 +5,10 @@ import { isHostedRuntime, type Storage } from "./storage.js";
 const MICRO_PER_INR = 1_000_000;
 
 export const WORST_CASE_CHAT_INR = 0.6; // Up to 5 calls of 105B (2 designs, 2 checks, 1 slow look)
-export const WORST_CASE_AUDIO_MAKE_INR = sttCostInr(30) + WORST_CASE_CHAT_INR; // ~0.845 INR
-export const WORST_CASE_TEXT_MAKE_INR = WORST_CASE_CHAT_INR;
+/** Everything one person said, read in full: a plan, up to three designs with retries, two readings */
+export const WORST_CASE_TELL_INR = 1.2;
+export const WORST_CASE_TEXT_MAKE_INR = WORST_CASE_CHAT_INR + WORST_CASE_TELL_INR;
+export const WORST_CASE_AUDIO_MAKE_INR = sttCostInr(30) + WORST_CASE_TEXT_MAKE_INR; // ~2.05 INR
 export const DEFAULT_MAX_APPS_PER_VISITOR_PER_DAY = 20;
 
 export type LimitErrorCode =

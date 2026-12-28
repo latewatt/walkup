@@ -405,7 +405,7 @@ export function validatePendingInput(
   return { ok: true, pending: out };
 }
 
-function extractJsonObject(raw: string): unknown {
+export function extractJsonObject(raw: string): unknown {
   const trimmed = raw.trim();
   const fenced = /```(?:json)?\s*([\s\S]*?)```/i.exec(trimmed);
   const candidate = fenced ? fenced[1]!.trim() : trimmed;
@@ -480,7 +480,7 @@ function findTranscriptNameToken(
   return { exactInTranscript: false, closestToken: bestToken };
 }
 
-function resolveNameWithSafety(
+export function resolveNameWithSafety(
   rawName: string,
   knownNames: readonly string[],
   transcript: string,

@@ -1,3 +1,4 @@
+import { isPartsApp, type AppDoc } from "../src/parts.js";
 import type { AppSpec, Reply } from "../src/spec.js";
 
 const REDACTED = "••••";
@@ -269,6 +270,24 @@ export function redactSpec(spec: AppSpec): AppSpec {
   }
 
   return out;
+}
+
+/** The same for an app with parts. */
+export function redactDoc(doc: AppDoc): AppDoc {
+  if (!isPartsApp(doc)) return redactSpec(doc);
+  return {
+    ...doc,
+    name: redactBounded(doc.name, 40),
+    parts: doc.parts.map((p) => ({ ...p, spec: redactSpec(p.spec) })),
+    ...(doc.people
+      ? {
+          people: {
+            label: redactBounded(doc.people.label, 40),
+            facts: doc.people.facts.map((f) => ({ ...f, label: redactBounded(f.label, 40) })),
+          },
+        }
+      : {}),
+  };
 }
 
 export function redactReply(reply: Reply): Reply {
