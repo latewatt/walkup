@@ -515,19 +515,71 @@
   white-space: nowrap;
 }
 
+/* Room for the vowel signs under and over a name ("पूजा", "राहुल"), which the two-line cut would slice off */
+.sb-root .sb-row-name {
+  padding-block: 0.1em 0.2em;
+  margin-block: -0.1em -0.2em;
+}
+
 /* Timer layout */
 .sb-timer-frame {
-  flex: 1 1 0;
+  flex: 1 1 auto;
   min-height: 0;
   display: flex;
   flex-direction: column;
-  align-items: center;
   justify-content: center;
-  padding: 12px 20px;
+  gap: 12px;
+  padding: 10px 18px 12px;
 }
+/* The clock is the whole screen here, so its card, its docked bar and its narrow column are undone */
+.sb-timer-frame .wu-hero,
+.sb-timer-frame .wu-body,
+.sb-timer-frame .wu-dock {
+  position: static;
+  transform: none;
+  flex: none;
+  width: 100%;
+  max-width: none;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--sb-ink);
+}
+.sb-timer-frame .wu-hero { text-align: center; }
+.sb-timer-frame .wu-body { display: contents; }
+.sb-timer-frame .wu-timer-clock {
+  color: var(--sb-ink);
+  font-size: clamp(84px, 31cqw, 140px);
+  line-height: 1;
+  font-weight: 800;
+  font-stretch: 78%;
+  font-variant-numeric: tabular-nums;
+}
+.sb-timer-frame .wu-timer-clock--long { font-size: clamp(64px, 22cqw, 100px); }
+.sb-timer-frame .wu-timer-status-row { justify-content: center; margin-top: 4px; }
+.sb-timer-frame .wu-timer-passed { font-size: 24px; font-weight: 700; }
+.sb-timer-frame .wu-preset-grid { margin: 0; display: flex; gap: 8px; overflow-x: auto; }
+.sb-timer-frame .wu-preset-grid { flex: none; }
+.sb-timer-frame .wu-preset-btn { flex: 1 0 auto; min-height: 52px; padding: 6px 12px; justify-content: center; }
+.sb-timer-frame .wu-preset-btn:only-child,
+.sb-timer-frame .wu-preset-time { display: none; }
+.sb-timer-frame .wu-preset-label { font-size: 20px; }
+/* Something else is kept here too, so the clock leaves room for it */
+.sb-timer-frame:not(:last-child) { flex: none; gap: 8px; padding-block: 0 10px; }
+.sb-timer-frame:not(:last-child) .wu-timer-clock { font-size: 72px; }
+.sb-timer-frame:not(:last-child) .wu-timer-status-row,
+.sb-timer-frame:not(:last-child) .wu-timer-note { display: none; }
+.sb-timer-frame .wu-timer-note { margin: 0; padding: 0; border: 0; background: none; font-size: 15px; order: 4; }
+.sb-timer-frame .wu-dock { order: 3; }
+.sb-timer-frame .wu-dock-row { max-width: none; padding: 0; }
+.sb-timer-frame .wu-main-btn { min-height: 60px; font-size: 24px; }
 
 .sb-extra-strips {
-  flex: none;
+  flex: 1 1 0;
+  min-height: 76px;
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
 }

@@ -345,6 +345,13 @@ function collectPartExtraDetails(
   return details;
 }
 
+/** The small line never says the big words again */
+function withoutEcho(strip: ShopStrip): ShopStrip {
+  const facts = strip.detail?.split(", ").filter((d) => d !== strip.name && d !== strip.amount);
+  const { detail: _, ...rest } = strip;
+  return facts?.length ? { ...rest, detail: facts.join(", ") } : rest;
+}
+
 function joinDetails(facts: Array<string | null | undefined>, max = 2): string | undefined {
   const seen = new Set<string>();
   const out: string[] = [];
@@ -1868,7 +1875,8 @@ function buildPlainListPart(
         continue;
       }
       const formatted = formatFieldCompact(spec, f, live[f.id], now);
-      if (!formatted) continue;
+      // The big words and the big amount are there already
+      if (!formatted || formatted === name || formatted === rawAmount) continue;
       if (f.type === "money" || f.type === "number") {
         detailFacts.push(`${f.label} ${formatted}`);
       } else {
@@ -2054,7 +2062,7 @@ export function buildShopBoard(
   return {
     kind: "strips",
     hero: built.hero,
-    strips: built.strips,
+    strips: built.strips.map(withoutEcho),
   };
 }
 
