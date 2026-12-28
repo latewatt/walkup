@@ -762,23 +762,25 @@ export type TellResult =
     };
 
 /**
- * POST /api/tell with JSON `{ text, spec, names, hasRecords }` as specified in `src/tell-types.ts`.
+ * POST /api/tell with JSON `{ appId, text, names, hasRecords, today }` as specified in `src/tell-types.ts`.
  */
 export async function tellApp(opts: {
+  appId: string;
   text: string;
-  spec: AppDoc;
   names: readonly string[];
   hasRecords: readonly string[];
+  today: string;
 }): Promise<TellResult> {
   try {
     const res = await fetch("/api/tell", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
+        appId: opts.appId,
         text: opts.text,
-        spec: opts.spec,
         names: opts.names.slice(0, 40),
         hasRecords: [...opts.hasRecords],
+        today: opts.today,
       }),
     });
     if (!res.ok) {

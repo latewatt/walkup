@@ -326,7 +326,7 @@ describe("1. Open both formats (parseDoc, specCache, fetchAppById, tellApp, /api
     }
   });
 
-  it("tellApp posts JSON { text, spec, names, hasRecords } and validates TellReply", async () => {
+  it("tellApp posts JSON { appId, text, names, hasRecords, today } and validates TellReply", async () => {
     const fetchMock = vi.fn<typeof fetch>();
     vi.stubGlobal("fetch", fetchMock);
     try {
@@ -351,10 +351,11 @@ describe("1. Open both formats (parseDoc, specCache, fetchAppById, tellApp, /api
       );
 
       const res = await tellApp({
+        appId: "tenants-hi",
         text: "राहुल ने 8000 किराया दिया",
-        spec: TENANTS_HI_APP,
         names: ["राहुल", "प्रिया"],
         hasRecords: ["rent"],
+        today: "2026-12-28",
       });
 
       expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -362,9 +363,12 @@ describe("1. Open both formats (parseDoc, specCache, fetchAppById, tellApp, /api
       expect(url).toBe("/api/tell");
       expect(init?.method).toBe("POST");
       const sentBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      expect(sentBody.appId).toBe("tenants-hi");
       expect(sentBody.text).toBe("राहुल ने 8000 किराया दिया");
       expect(sentBody.names).toEqual(["राहुल", "प्रिया"]);
       expect(sentBody.hasRecords).toEqual(["rent"]);
+      expect(sentBody.today).toBe("2026-12-28");
+      expect(sentBody.spec).toBeUndefined();
       expect(res.ok).toBe(true);
       if (res.ok) {
         expect(res.rows).toHaveLength(1);
