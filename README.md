@@ -30,7 +30,7 @@ Measured on 28 December 2026. Test voices were generated, then mixed with street
 | Changes where records are easy to lose | 11 of 12 | not run |
 | 30 new lines spoken to a finished app: records, questions, corrections | not run | 29 of 30, then 30 of 30 after a fix |
 
-The same request can come out differently each time, so typed runs of the 25 have scored between 22 and 24.
+The same request can come out differently each time, so typed runs of the 25 have scored between 23 and 24.
 
 **A harder test did much worse.** We had another AI model invent 30 people with unusual jobs and rambling requests. We ran 12 of them by voice through the real page, from first request to reopening the app. Only 4 of the 12 got a right first app, and 2 got a right answer at the end. We fixed the causes we found, but we have not run the whole set by voice again. These people are simulated. They are not users. The rounds are described in [eval/strangers.md](eval/strangers.md).
 
