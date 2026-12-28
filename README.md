@@ -1,22 +1,22 @@
 # Walkup
 
-Talk about what you keep losing track of, and it becomes a small app on your phone with everything already in it.
+Say what you need to keep track of, in your own language, and a small working app opens on your phone with what you said already in it.
 
-![One person talks about three tenants in one go. The rows appear, they tap Keep all, and the app answers how much rent is still pending.](docs/walkup.gif)
+![One person talks about three tenants. Their words are painted on a shop shutter, the app says them back, and after "yes" the shutter opens on a board that says who still owes rent.](docs/walkup.gif)
 
-*The built-in tenants example, spoken in Hindi mixed with English, with the long speech sped up three times. The voices in it are generated. It says: "I have two tenants, Rahul and Vishal. Keep rent and complaints separate. Rahul's rent is 8000, he has paid this month. Vishal's is 9500, not paid yet. Rahul's tap is leaking, Vishal's fan got fixed yesterday. Neha comes on 5 January, rent 11000, advance of 5000 given."*
+*The built-in example, in Hindi mixed with English. The voices in it are generated. The person says: "I have two tenants, Rahul and Vishal. Keep rent and complaints separate. Rahul's rent is 8000, he has paid this month. Vishal's is 9500, not paid yet. Rahul's tap is leaking, Vishal's fan got fixed yesterday. Neha comes on 5 January, rent 11000, advance of 5000 given."*
 
 **Try it:** https://saywalkup.vercel.app
 
 ## Try it in 60 seconds
 
-1. Open the link on a phone and tap the first example, **तीन किरायेदार** (three tenants). It plays itself in about 35 seconds, in Hindi mixed with English: one long request, the rows it found, the finished app, and a question answered aloud. It costs nothing and needs no microphone.
-2. Tap **नया ऐप** (new app), tap the microphone and say it all in one go, in any order, for up to two minutes. For example: "I have three students. Meena pays 800 and has paid. Ravi pays 800, not yet. Sana joined last week, 1000, she gave 500." Typing works too.
-3. Check the rows it found. Fix or remove any of them, then tap **Keep all**. Nothing is saved before that.
-4. Tap the small microphone and ask: "Who hasn't paid?"
-5. Say something new: "Ravi paid today." Or change the app: "Add a phone number box."
+1. Open the link on a phone and tap **उदाहरण** (example). It plays the whole loop in under 40 seconds: somebody talks, the app writes it down, says it back, opens, and makes a reminder for the one who hasn't paid. It costs nothing and needs no microphone.
+2. Go back, tap the big button and talk, in any order, for up to two minutes. For example: "I have three students. Meena pays 800 and has paid. Ravi pays 800, not yet. Sana joined last week, 1000, she gave 500."
+3. Stop talking. It says back what it understood. Say **yes** to keep it, or correct it: "No, Sana gave 600." If you don't answer, nothing is saved, and it says so.
+4. Tap the button again and try: "Ravi paid today." "Who hasn't paid?" "Add a phone number."
+5. Then: "Remind Ravi" makes a polite voice message to share on WhatsApp. "Show the QR" fills the screen with a UPI code for the exact amount. "How was today?" sums up the day in a sentence or two.
 
-Languages: Hindi, English, Tamil, Telugu, Kannada, Malayalam, Bengali, Marathi, Gujarati, Punjabi and Odia.
+Languages: Hindi, English, Tamil, Telugu, Kannada, Malayalam, Bengali, Marathi, Gujarati, Punjabi and Odia. If you can't talk where you are, there is a small link to type instead.
 
 ## Test results
 
@@ -43,14 +43,14 @@ You can check the typed results in [eval/results2.md](eval/results2.md), the app
 | Product | What it does here | Without it |
 |---|---|---|
 | Saaras v4, speech to text | Hears requests, records, questions and changes in 11 languages, including mixed speech | You can still type a request or a change and fill records in by hand. Talking stops working. |
-| Sarvam 105B, language model | Turns a request into an app design, checks it, and copies what was said or written into rows, records and questions | No new apps, no changes and no spoken records. Apps already made still open and calculate. |
-| Bulbul v4 Flash, text to speech | Reads out questions, notices and answers | The phone's own voice reads answers if it has one for that language. Everything is still on screen. |
+| Sarvam 105B, language model | Writes the lines on the shutter while you talk, turns a request into an app design, checks it, and copies what was said or written into rows, records and questions | No new apps, no changes and no spoken records. Apps already made still open and calculate. |
+| Bulbul v4 Flash, text to speech | Says back what it understood, reads answers aloud and records the reminder you can send | The phone's own voice reads answers if it has one for that language. Everything is still on screen. |
 
 ## How a request becomes an app
 
 The model never writes code. It fills in a form.
 
-1. Saaras turns speech into text.
+1. Saaras turns speech into text, piece by piece while you talk. After each piece the model lists who and how much so far, and those lines are painted on the shutter. Our code drops any line with a name or amount you didn't say.
 2. Sarvam 105B returns a JSON design: up to three parts, such as rent and complaints, and a shared list of people. Each part has its boxes, settings and totals. The format is in [src/spec.ts](src/spec.ts) and [src/parts.ts](src/parts.ts).
 3. Our code repairs small slips, then checks the design. It looks for made-up numbers, totals whose label does not match what they add up, details that were asked for but left out, and the wrong language. See [server/understand.ts](server/understand.ts) and [server/repairs.ts](server/repairs.ts).
 4. The model takes a second look at the design. If something is wrong it gets one quick retry, and if that fails, one slower try where it is allowed to think, which can take up to 16 seconds. After that we make the nearest useful app, usually a plain list, and say in one sentence what it does not do. Walkup only says no when nothing it makes would help.
@@ -60,15 +60,20 @@ The model never writes code. It fills in a form.
 ## Your records
 
 - Records are kept on your phone, in the browser. There is no account and no copy on our server. If you clear the browser's data, they are gone.
+- While you talk, your words also go to the model that writes the lines on the shutter.
 - When you talk to an app, we send the recording, the app's design and the names already in it, so that "Ramesh" matches the right Ramesh. If you are correcting a record that is still waiting to be saved, that record is sent too.
 - When an answer is read aloud, the finished sentence goes to Bulbul. For example, "Ramesh owes 500 rupees". Our server never saves or logs it.
+- A reminder's words, with the name and amount, go to Bulbul to be spoken. Walkup never sends the message itself. You choose who gets it.
+- Your UPI ID is asked once and kept on the phone. The QR code is drawn on the phone too.
 - Recordings and what you said are not saved or logged by our server. Speech, text and answers do pass through Sarvam.
 - Only an app's design is stored, so its link can open. Anyone with the link gets an empty copy, not your records.
 
 ## Limits
 
 - A right-looking app can still be wrong. Requests with two jobs in one, or money that differs per person, are the weakest. Check the first few totals yourself.
-- It works on one phone. It can't share records, send messages or look things up on the internet.
+- It works on one phone. It can't share records or look things up on the internet, and it never sends a message by itself.
+- The QR code only asks for money. Walkup can't see whether it arrived, so you tell it.
+- Above ₹1,00,000 the QR code leaves the amount out, and the payer types it.
 - The code can also read a photo of a paper page with Sarvam's Document AI. We never got to try it on a real handwritten page, so its button is switched off.
 - Reminders and timers need the screen open.
 - Making or talking to an app needs the internet.

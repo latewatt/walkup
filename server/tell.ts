@@ -2262,7 +2262,7 @@ async function designFirst(
   const base = { ...opts, names: [], hasRecords: [] };
   // One thing, briefly put: the design from their own words is the best one we have
   if (simple && (plan.parts?.length ?? 0) < 2 && !plan.people?.facts.length && words <= 40) {
-    const lost = (r: TellResult | null) => (r?.newDoc ? (r.unused ?? []).filter((p) => missedNumbers(p, []).length > 0).length : Infinity);
+    const lost = (r: TellResult | null) => (r?.newDoc ? (r.unused ?? []).filter((p) => missedNumbers(p, []).length > 0).length + smallLeft(opts.text, r.rows, r.newDoc).length : Infinity);
     const planned = () => tell({ ...base, doc: null, plan: { ...plan, command: "" } }).catch(() => null);
     // The simple design has no place for "still owes" when that is what they are talking about
     const need = plan.parts?.[0];
@@ -2274,8 +2274,8 @@ async function designFirst(
     const names = res.rows.map((r) => r.values[whoIn(simple, r.part) ?? ""]).filter((v): v is string => typeof v === "string");
     const amounts = res.rows.flatMap((r) => Object.values(r.values)).filter((v): v is number => typeof v === "number");
     const whole = { ...res, newDoc: withoutRecords(simple, names, amounts), nothing: false };
-    // One bill can't hold what two people ordered
-    const oneBill = simple.kind === "calculator" && new Set(names).size > 1;
+    // One bill or one sum can't hold what two people ordered
+    const oneBill = (simple.kind === "calculator" || simple.kind === "formula") && new Set(names).size > 1;
     if (!need || !plan.records || (lost(whole) === 0 && !oneBill)) return whole;
     // An amount they said has no box here, so the design is made again around what they told
     const other = first ?? (await planned());
