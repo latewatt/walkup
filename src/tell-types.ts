@@ -50,6 +50,8 @@ export interface TellReply {
   ask?: string;
   /** Things the person said that could not be used, in their language. Always shown. */
   unused?: string[];
+  /** Ticket to have one sentence made on the phone read aloud */
+  voice?: string;
   /** A short command or question meant for one part: handle it like an answer from /api/use, with no check list */
   command?: {
     part: string;

@@ -32,6 +32,8 @@ export interface MakeReplyEvent {
   publicOrigin: string | null;
   sayTokens: SayTokens;
   tell?: TellReply;
+  /** Ticket to have one sentence made on the phone read aloud */
+  voice?: string;
 }
 
 export type MakeResult =
@@ -222,6 +224,7 @@ export function parseTellReply(raw: unknown): TellReply | null {
     ...(ask ? { ask } : {}),
     ...(unused && unused.length > 0 ? { unused } : {}),
     ...(command ? { command } : {}),
+    ...(typeof data.voice === "string" && data.voice ? { voice: data.voice } : {}),
   };
 }
 
@@ -328,6 +331,7 @@ export async function consumeMakeResponse(
           publicOrigin: parsedTell.design.publicOrigin ?? publicOrigin,
           sayTokens,
           tell: parsedTell,
+          ...(parsedTell.voice ? { voice: parsedTell.voice } : {}),
         };
         return;
       }
@@ -343,6 +347,7 @@ export async function consumeMakeResponse(
           publicOrigin,
           sayTokens,
           ...(parsedTell ? { tell: parsedTell } : {}),
+          ...(typeof parsed.voice === "string" && parsed.voice ? { voice: parsed.voice } : {}),
         };
         return;
       }
@@ -959,5 +964,44 @@ export async function hearAudio(opts: {
     };
   } catch {
     return { ok: false, code: "NETWORK_ERROR" };
+  }
+}
+
+export interface PaintedLine {
+  name: string;
+  amount: number | null;
+  money: boolean;
+  paid: boolean;
+  detail: string;
+}
+
+/** What was said so far, as lines for the shutter. Null when it could not be read this time. */
+export async function paintText(text: string, signal?: AbortSignal): Promise<PaintedLine[] | null> {
+  try {
+    const res = await fetch("/api/paint", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: text.slice(-2000) }),
+      signal,
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as { lines?: unknown };
+    if (!Array.isArray(data.lines)) return null;
+    return data.lines.filter(
+      (l): l is PaintedLine => Boolean(l) && typeof l === "object" && typeof (l as PaintedLine).name === "string",
+    );
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchVoiceTicket(lang: string): Promise<string | undefined> {
+  try {
+    const res = await fetch(`/api/voice?lang=${encodeURIComponent(lang)}`);
+    if (!res.ok) return undefined;
+    const data = (await res.json()) as { voice?: unknown };
+    return typeof data.voice === "string" ? data.voice : undefined;
+  } catch {
+    return undefined;
   }
 }

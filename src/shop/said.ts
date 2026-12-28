@@ -1,0 +1,128 @@
+import type { HearPieceResult } from "../lib/longSpeech";
+import type { EarPiece } from "./ear";
+
+export type HearFn = (piece: EarPiece, signal: AbortSignal) => Promise<HearPieceResult>;
+
+const SILENT_PEAK = 0.008;
+
+interface Take {
+  text: string | null;
+  failed: boolean;
+  peeks: Map<number, string>;
+}
+
+/**
+ * The words of one stretch of talking. Quick peeks come first and are replaced
+ * by the careful reading of the longer take they belong to.
+ */
+export class Said {
+  private readonly takes = new Map<number, Take>();
+  private readonly pending = new Set<Promise<void>>();
+  private readonly stop = new AbortController();
+  private _lang: string | null = null;
+  private _lastWordAt = 0;
+  private _error: string | null = null;
+
+  constructor(
+    private readonly hear: HearFn,
+    private readonly onChange: (text: string) => void,
+    private readonly now: () => number = Date.now,
+  ) {}
+
+  get lang(): string | null {
+    return this._lang;
+  }
+  /** When a piece last brought words */
+  get lastWordAt(): number {
+    return this._lastWordAt;
+  }
+  get waiting(): number {
+    return this.pending.size;
+  }
+  /** Why nothing could be read: offline, over the limit */
+  get error(): string | null {
+    return this._error;
+  }
+  /** Part of what was said could not be read at all */
+  get missed(): boolean {
+    return [...this.takes.values()].some((t) => t.failed && t.peeks.size === 0);
+  }
+
+  private take(index: number): Take {
+    let t = this.takes.get(index);
+    if (!t) {
+      t = { text: null, failed: false, peeks: new Map() };
+      this.takes.set(index, t);
+    }
+    return t;
+  }
+
+  text(): string {
+    return [...this.takes.entries()]
+      .sort((a, b) => a[0] - b[0])
+      .map(([, t]) => t.text || [...t.peeks.entries()].sort((a, b) => a[0] - b[0]).map((p) => p[1]).join(" "))
+      .filter(Boolean)
+      .join(" ")
+      .trim();
+  }
+
+  addPeek(piece: EarPiece): void {
+    this.add(piece, false);
+  }
+  addTake(piece: EarPiece): void {
+    this.add(piece, true);
+  }
+
+  private add(piece: EarPiece, isTake: boolean): void {
+    if (this.stop.signal.aborted) return;
+    if (piece.blob.size < 200 || piece.durationMs < 200) return;
+    // Silence isn't sent: the speech model can make up a word for it
+    if (piece.meterRan && piece.peakLevel < SILENT_PEAK) return;
+    const job = this.read(piece, isTake);
+    this.pending.add(job);
+    void job.finally(() => this.pending.delete(job));
+  }
+
+  private async read(piece: EarPiece, isTake: boolean): Promise<void> {
+    const signal = this.stop.signal;
+    let res: HearPieceResult = { ok: false, code: "NETWORK_ERROR", retryable: true };
+    // A peek is only for show, so it isn't tried twice
+    for (let attempt = 0; attempt < (isTake ? 2 : 1); attempt += 1) {
+      try {
+        res = await this.hear(piece, signal);
+      } catch {
+        res = { ok: false, code: "NETWORK_ERROR", retryable: true };
+      }
+      if (signal.aborted) return;
+      if (res.ok || res.retryable === false) break;
+      if (isTake && attempt === 0) await new Promise((r) => setTimeout(r, 250));
+    }
+    if (signal.aborted) return;
+    const t = this.take(piece.take);
+    if (!res.ok) {
+      this._error = res.code;
+      if (isTake) t.failed = true;
+      return;
+    }
+    this._error = null;
+    const words = res.text.trim();
+    if (words) {
+      this._lastWordAt = this.now();
+      this._lang ??= res.lang;
+      if (isTake && res.lang) this._lang = res.lang;
+    }
+    if (isTake) t.text = words;
+    else if (t.text === null) t.peeks.set(piece.index, words);
+    else return;
+    this.onChange(this.text());
+  }
+
+  /** Waits for everything that is still being read. */
+  async settle(): Promise<void> {
+    while (this.pending.size > 0) await Promise.all([...this.pending]);
+  }
+
+  cancel(): void {
+    this.stop.abort();
+  }
+}

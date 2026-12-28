@@ -1644,17 +1644,35 @@ export async function commitTellToStore(
   snapshot: TellCommitSnapshot;
   result: ApplyTellResult;
 }> {
+  return commitChangeToStore(
+    oldAppId,
+    oldDoc,
+    (oldData) => applyTellPure(oldDoc, oldData, reply, { now, sample: opts?.sample }),
+    reply.design ?? null,
+  );
+}
+
+/**
+ * Saves any change of an app's records in one go. `change` gets the records as they are
+ * on the phone at that moment and returns what they become.
+ */
+export async function commitChangeToStore(
+  oldAppId: string,
+  oldDoc: AppDoc,
+  change: (data: DocData) => ApplyTellResult,
+  design: TellReply["design"] | null = null,
+): Promise<{
+  snapshot: TellCommitSnapshot;
+  result: ApplyTellResult;
+}> {
   return withAppWriteLock(oldAppId, async () => {
     const oldData = await loadDocDataFromStore(oldAppId, oldDoc);
     const prevAlias = getDirectAppAlias(oldAppId);
-    const result = applyTellPure(oldDoc, oldData, reply, {
-      now,
-      sample: opts?.sample,
-    });
+    const result = change(oldData);
 
-    const newAppId = reply.design?.id ?? oldAppId;
+    const newAppId = design?.id ?? oldAppId;
     const newDoc = result.doc;
-    const newPublicOrigin = reply.design?.publicOrigin ?? null;
+    const newPublicOrigin = design?.publicOrigin ?? null;
 
     const targetPartIds = partsOf(newDoc).map((p) => p.id);
     if (isPartsApp(newDoc) && newDoc.people) {
@@ -1673,7 +1691,7 @@ export async function commitTellToStore(
 
     await replaceManyAppData(replacements);
 
-    if (reply.design && newAppId !== oldAppId) {
+    if (design && newAppId !== oldAppId) {
       saveCachedSpec(newAppId, newDoc);
       setAppAlias(oldAppId, newAppId);
     }

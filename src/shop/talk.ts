@@ -1,0 +1,701 @@
+import { fillStillOwed, commitChangeToStore, loadDocDataFromStore, undoTellFromStore, type DocData, type TellCommitSnapshot } from "../lib/applyTell";
+import type { MakeResult, PaintedLine, TellResult } from "../lib/api";
+import { collectDocNames } from "../lib/people";
+import { answerLookup } from "../logic/lookup";
+import { computeTimerDisplay, effectiveSettings } from "../logic/compute";
+import { localDateKey } from "../logic/format";
+import { loosePhoneticKey } from "../logic/names";
+import { partsOf, type AppDoc } from "../parts";
+import { formatLookupAnswerForScreen, prepareTextForBulbul } from "../renderer/voiceFormat";
+import { formatClock } from "../logic/format";
+import { formatSpokenDuration } from "../renderer/strings";
+import type { TellReply } from "../tell-types";
+import { readSpokenAnswer } from "./answer";
+import type { Ear, EarCallbacks } from "./ear";
+import { addStep, asCorrection, commandRows, markPartDone, pendingReply, replay, savePending, startPending, type Pending } from "./pending";
+import { Said, type HearFn } from "./said";
+import { buildSayBack } from "./sayback";
+import type { PromptName } from "./voice";
+import { getShopWords } from "./words";
+
+/** How long somebody may think before the app asks "anything else?" */
+export const ASK_MORE_MS = 4000;
+export const AFTER_MORE_MS = 3200;
+/** A question or an answer is short, so the app may answer sooner */
+export const SHORT_QUIET_MS = 1500;
+export const START_WAIT_MS = 9000;
+export const ANSWER_WAIT_MS = 7000;
+
+export type Caption = { text: string; by: "person" | "app" };
+
+export interface ShopState {
+  phase: "closed" | "hearing" | "making" | "open";
+  lang: string;
+  lines: PaintedLine[];
+  caption: Caption | null;
+  /** The microphone is on and it is their turn */
+  listening: boolean;
+  busy: boolean;
+  app: { id: string; doc: AppDoc } | null;
+  /** What the board shows: the records on the phone, with what is waiting for a yes on top */
+  data: DocData;
+  saved: boolean;
+  focus: string | null;
+  answer: { headline: string; label: string; detail?: string } | null;
+}
+
+export interface ShopIo {
+  ear: Ear;
+  hear: HearFn;
+  paint: (text: string, signal?: AbortSignal) => Promise<PaintedLine[] | null>;
+  make: (text: string, lang: string | null) => Promise<MakeResult>;
+  tell: (o: { appId: string; text: string; names: string[]; hasRecords: string[]; today: string }) => Promise<TellResult>;
+  prompt: (name: PromptName, lang: string) => Promise<void>;
+  say: (text: string, lang: string, ticket: string | undefined) => Promise<void>;
+  stopVoice: () => void;
+  sound: (kind: "shutter" | "saved") => void;
+  onLevel: (level: number) => void;
+  onAppId: (id: string, doc: AppDoc) => void;
+  now?: () => Date;
+  /** Rows from the example are marked, so it can run again without piling up */
+  sample?: boolean;
+}
+
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+const wordsOf = (s: string) => s.split(/[^\p{L}\p{M}\p{N}]+/u).filter(Boolean);
+/** The app's own "anything else?" can come back through the microphone. */
+function withoutEcho(text: string, prompt: string): string {
+  const said = wordsOf(text);
+  const own = wordsOf(prompt).map((w) => w.toLocaleLowerCase());
+  if (own.length === 0 || own.some((w, i) => said[i]?.toLocaleLowerCase() !== w)) return text;
+  let rest = text;
+  for (const w of said.slice(0, own.length)) rest = rest.slice(rest.indexOf(w) + w.length);
+  return rest.replace(/^[\s?.,।!]+/u, "");
+}
+
+/**
+ * The whole conversation behind the one button. It knows nothing about the page:
+ * `io` hears, thinks and speaks, and `onState` is told what to show.
+ */
+export class ShopTalk {
+  state: ShopState;
+  private pending: Pending | null = null;
+  private lastUndo: TellCommitSnapshot | null = null;
+  private run = 0;
+  private finishNow = false;
+  private made: { text: string; job: Promise<MakeResult> } | null = null;
+  private sayTo: string | null = null;
+
+  constructor(
+    private io: ShopIo,
+    lang: string,
+    private readonly onState: (s: ShopState) => void,
+  ) {
+    this.state = { phase: "closed", lang, lines: [], caption: null, listening: false, busy: false, app: null, data: {}, saved: true, focus: null, answer: null };
+  }
+
+  private set(patch: Partial<ShopState>): void {
+    this.state = { ...this.state, ...patch };
+    this.onState(this.state);
+  }
+  private now(): Date {
+    return this.io.now?.() ?? new Date();
+  }
+  private get words() {
+    return getShopWords(this.state.lang);
+  }
+  get waiting(): Pending | null {
+    return this.pending;
+  }
+
+  /** Swaps the recorded person of the example for the real one, or back */
+  async useIo(io: ShopIo): Promise<void> {
+    this.leave();
+    this.io = io;
+    this.pending = null;
+    this.made = null;
+    if (this.state.phase !== "open") this.set({ phase: "closed", lines: [], caption: null });
+    else await this.reloadAll();
+  }
+
+  uses(io: ShopIo): boolean {
+    return this.io === io;
+  }
+
+  /** The one button. Resolves when the conversation is over. */
+  start(): Promise<void> {
+    return this.converse();
+  }
+  tap(): void {
+    if (this.state.listening) {
+      this.finishNow = true;
+      return;
+    }
+    if (this.state.busy) {
+      // Tapping while it speaks: they have heard enough
+      this.io.stopVoice();
+      return;
+    }
+    void this.converse();
+  }
+
+  /** Leaves the conversation: another page, or the phone was put away. Nothing unsaved is saved. */
+  leave(): void {
+    this.run += 1;
+    this.io.stopVoice();
+    this.io.ear.close();
+    this.set({ listening: false, busy: false });
+  }
+
+  async openApp(id: string, doc: AppDoc): Promise<void> {
+    this.pending = null;
+    this.set({ app: { id, doc }, lang: doc.lang, data: await loadDocDataFromStore(id, doc), phase: "open", saved: true, answer: null, focus: null });
+  }
+
+  /** Gives what is waiting to the check list, where it is kept or changed by hand. */
+  handOver(): Pending | null {
+    const p = this.pending;
+    this.leave();
+    this.pending = null;
+    return p;
+  }
+
+  async reload(): Promise<void> {
+    const { app } = this.state;
+    if (app && !this.pending) this.set({ data: await loadDocDataFromStore(app.id, app.doc) });
+  }
+
+  private earCallbacks(): EarCallbacks {
+    return {
+      onLevel: this.io.onLevel,
+      onPeek: (p) => this.said?.addPeek(p),
+      onTake: (p) => this.said?.addTake(p),
+      onLost: () => {
+        this.finishNow = true;
+      },
+    };
+  }
+  private said: Said | null = null;
+
+  private async converse(): Promise<void> {
+    this.run += 1;
+    const run = this.run;
+    const fresh = this.state.phase === "closed";
+    this.finishNow = false;
+    this.set({ busy: true, answer: null, caption: null, ...(fresh ? { lines: [] } : {}) });
+    const opened = await this.io.ear.open(this.earCallbacks());
+    if (run !== this.run) return;
+    if (!opened.ok) {
+      this.io.ear.close();
+      this.set({ busy: false, caption: { text: opened.error === "no_microphone" ? this.words.noMic : this.words.micBlocked, by: "app" } });
+      return;
+    }
+    try {
+      if (fresh) await this.newShop(run);
+      else await this.inShop(run);
+    } catch {
+      if (run === this.run) this.set({ caption: { text: this.words.busy, by: "app" }, phase: this.state.app ? "open" : "closed" });
+    } finally {
+      if (run === this.run) {
+        this.io.ear.close();
+        this.io.onLevel(0);
+        this.set({ busy: false, listening: false });
+      }
+    }
+  }
+
+  /** Runs over: they left, or started again */
+  private gone(run: number): boolean {
+    return run !== this.run;
+  }
+
+  private async speak(text: string, spoken: string, ticket?: string): Promise<void> {
+    this.set({ caption: { text, by: "app" }, listening: false });
+    this.io.ear.drop();
+    await this.io.say(spoken, this.state.lang, ticket);
+  }
+  private async prompt(name: PromptName, text: string): Promise<void> {
+    this.set({ caption: { text, by: "app" } });
+    await this.io.prompt(name, this.state.lang);
+  }
+
+  /**
+   * Hears one stretch of talking. Resolves with the careful reading of all of it, or
+   * null when nobody said anything.
+   */
+  private async hearOut(run: number, o: { askMore: boolean; paint: boolean; startWaitMs: number }): Promise<{ text: string; error: string | null; missed: boolean } | null> {
+    const { ear } = this.io;
+    let painting = false;
+    let wanted = "";
+    const paintSoon = async (text: string) => {
+      wanted = text;
+      if (painting) return;
+      painting = true;
+      let done = "";
+      while (wanted !== done && !this.gone(run) && this.state.phase === "hearing") {
+        done = wanted;
+        const lines = await this.io.paint(done);
+        if (this.gone(run) || this.state.phase !== "hearing") break;
+        if (lines && lines.length > 0) this.set({ lines });
+      }
+      painting = false;
+    };
+    let askedAt: number | null = null;
+    let askedText = "";
+    const said = new Said(this.io.hear, (text) => {
+      if (this.gone(run) || this.said !== said) return;
+      if (said.lang && this.state.phase === "hearing" && said.lang !== this.state.lang) this.set({ lang: said.lang });
+      const tail = text.startsWith(askedText) ? text.slice(askedText.length).trim() : text;
+      const shown = askedAt !== null ? withoutEcho(tail, this.words.anythingElse) : text;
+      if (shown) this.set({ caption: { text: shown, by: "person" } });
+      if (o.paint) void paintSoon(text);
+    });
+    this.said?.cancel();
+    this.said = said;
+    this.finishNow = false;
+    ear.listen();
+    this.set({ listening: true });
+    const began = Date.now();
+    const end = async (): Promise<string> => {
+      this.set({ listening: false });
+      await ear.flush(false);
+      await said.settle();
+      return said.text();
+    };
+    const result = (text: string) => ({ text: text.trim(), error: said.error, missed: said.missed });
+
+    for (;;) {
+      await sleep(80);
+      if (this.gone(run)) return null;
+      const now = Date.now();
+      const has = said.text() !== "";
+      if (this.finishNow) return result(await end());
+      // Noise all around never gets quiet. Then it's the words that stopped coming.
+      const wordless = has ? now - said.lastWordAt : now - began;
+      const quiet = Math.max(ear.quietMs ?? 0, said.waiting === 0 ? wordless - 2500 : 0);
+      if (!has && said.waiting === 0 && (!ear.spoke || wordless > o.startWaitMs + 6000) && now - began > o.startWaitMs) {
+        const text = await end();
+        return text ? result(text) : said.error ? { text: "", error: said.error, missed: true } : null;
+      }
+      if (!o.askMore) {
+        if ((has || (ear.spoke && said.waiting > 0)) && quiet >= SHORT_QUIET_MS) return result(await end());
+        continue;
+      }
+      if (askedAt === null) {
+        if (!has || quiet < ASK_MORE_MS) continue;
+        await ear.flush(true);
+        await said.settle();
+        if (this.gone(run)) return null;
+        if ((ear.quietMs ?? ASK_MORE_MS) < 1000 && !this.finishNow) continue;
+        askedText = said.text();
+        // Most people are finished here, so their shop is already being made
+        this.makeEarly(askedText, said.lang);
+        ear.setDeaf(true);
+        await this.prompt("more", this.words.anythingElse);
+        ear.setDeaf(false);
+        askedAt = Date.now();
+        continue;
+      }
+      const whole = said.text();
+      const tail = withoutEcho(whole.startsWith(askedText) ? whole.slice(askedText.length) : "", this.words.anythingElse).trim();
+      if (tail) {
+        const answer = readSpokenAnswer(tail, this.state.lang, "more");
+        if (answer.kind === "done" && quiet >= 700) {
+          await end();
+          return result(askedText);
+        }
+        if (answer.kind !== "done") {
+          // They went on, so the same waiting starts again
+          askedAt = null;
+          continue;
+        }
+      }
+      if (!tail && said.waiting === 0 && now - askedAt >= AFTER_MORE_MS && (ear.quietMs ?? AFTER_MORE_MS) >= 1500) {
+        const all = await end();
+        const late = withoutEcho(all.startsWith(askedText) ? all.slice(askedText.length) : "", this.words.anythingElse).trim();
+        if (!late || readSpokenAnswer(late, this.state.lang, "more").kind === "done") return result(askedText || all);
+        return result(all);
+      }
+    }
+  }
+
+  private makeEarly(text: string, lang: string | null): Promise<MakeResult> {
+    if (this.made?.text === text) return this.made.job;
+    const job = this.io.make(text, lang);
+    this.made = { text, job };
+    return job;
+  }
+
+  private problem(code: string | null): string {
+    const w = this.words;
+    if (code === "NETWORK_ERROR") return w.offline;
+    if (code === "VISITOR_CAP" || code === "GLOBAL_CAP" || code === "STORAGE_FULL") return w.limit;
+    if (code === null || code === "HEARD_NOTHING" || code === "HEARD_LITTLE") return w.didNotHear;
+    return w.busy;
+  }
+
+  private async newShop(run: number): Promise<void> {
+    this.made = null;
+    this.pending = null;
+    this.set({ phase: "hearing", lines: [], saved: true });
+    await this.prompt("tellMe", this.words.tellMe);
+    if (this.gone(run)) return;
+    const heard = await this.hearOut(run, { askMore: true, paint: true, startWaitMs: START_WAIT_MS });
+    if (this.gone(run)) return;
+    if (!heard?.text) {
+      this.set({ phase: "closed", lines: [], caption: { text: this.problem(heard?.error ?? null), by: "app" } });
+      if (!heard?.error) await this.io.prompt("noSound", this.state.lang);
+      return;
+    }
+    if (await this.openShop(run, heard)) await this.confirm(run, this.ticket);
+  }
+
+  /** Typed instead of spoken. The rows are then checked by hand, so nothing is asked aloud. */
+  async typed(text: string): Promise<boolean> {
+    this.run += 1;
+    this.made = null;
+    this.set({ busy: true });
+    const ok = await this.openShop(this.run, { text, missed: false }).catch(() => false);
+    this.set({ busy: false });
+    return ok;
+  }
+
+  private ticket: string | undefined;
+
+  private async openShop(run: number, heard: { text: string; missed: boolean }): Promise<boolean> {
+    this.set({ phase: "making", caption: { text: this.words.working, by: "app" } });
+    const res = await this.makeEarly(heard.text, this.said?.lang ?? null);
+    if (this.gone(run)) return false;
+    this.made = null;
+    const doc = res.ok ? (res.tell?.design?.spec ?? res.doc ?? null) : null;
+    const id = res.ok ? (res.tell?.design?.id ?? res.id) : null;
+    if (!res.ok || !doc || !id) {
+      const notice = res.ok ? res.reply.notice : null;
+      // Their words stay on the shutter: nothing they said is thrown away without telling them
+      this.set({ phase: "closed", caption: { text: notice || this.problem(res.ok ? null : res.code), by: "app" } });
+      if (notice) await this.io.say(notice, this.state.lang, undefined);
+      return false;
+    }
+    const reply: TellReply = {
+      ...(res.tell ?? { ok: true, heard: heard.text, rows: [], renames: [], did: [] }),
+      design: undefined,
+      ...(heard.missed ? { unused: [...(res.tell?.unused ?? []), this.words.missed] } : {}),
+    };
+    this.pending = addStep(startPending(id, doc, await loadDocDataFromStore(id, doc)), reply, this.now());
+    this.set({ phase: "open", app: { id, doc }, lang: doc.lang, data: this.pending.data, saved: false, caption: null });
+    this.io.sound("shutter");
+    this.io.onAppId(id, doc);
+    this.ticket = res.voice;
+    return true;
+  }
+
+  /** Says back what is waiting and saves only after a yes. */
+  private async confirm(run: number, ticket: string | undefined): Promise<void> {
+    let voice = ticket;
+    for (let turn = 0; turn < 6 && this.pending; turn += 1) {
+      const p = this.pending;
+      const back = buildSayBack(p.doc, p.data, pendingReply(p), this.now());
+      this.sayTo = back.lastPerson;
+      this.set({ focus: null });
+      await this.speak(back.text, back.spoken, voice);
+      voice = undefined;
+      if (this.gone(run)) return;
+      const heard = await this.hearOut(run, { askMore: false, paint: false, startWaitMs: ANSWER_WAIT_MS });
+      if (this.gone(run)) return;
+      if (!heard?.text) {
+        this.set({ caption: { text: heard?.error ? this.problem(heard.error) : this.words.notSaved, by: "app" }, listening: false });
+        if (!heard?.error) await this.io.prompt("notSaved", this.state.lang);
+        return;
+      }
+      const next = await this.answer(run, heard.text, back.asks);
+      if (this.gone(run) || next === "over") return;
+      voice = next.voice;
+    }
+  }
+
+  /** What they said to "all right?". */
+  private async answer(run: number, text: string, wasQuestion: boolean): Promise<"over" | { voice?: string }> {
+    const p = this.pending;
+    if (!p) return "over";
+    const a = readSpokenAnswer(text, this.state.lang, "confirm");
+    if (wasQuestion && a.kind !== "yes" && a.kind !== "no") {
+      const picked = pickSpokenName(p, text, this.now());
+      if (picked) {
+        this.pending = picked;
+        this.showPending();
+        return {};
+      }
+    }
+    if (a.kind === "yes") {
+      // "Save the rest?" is the last question, anything else is asked before the last one
+      const last = pendingReply(p);
+      if (wasQuestion && (last.ask || last.rows.some((r) => r.unsure?.length || r.uncertain))) {
+        this.pending = settleQuestion(p);
+        return {};
+      }
+      await this.save(run);
+      return "over";
+    }
+    if (a.kind === "no") {
+      await this.prompt("tellMe", this.words.tellMe);
+      if (this.gone(run)) return "over";
+      const heard = await this.hearOut(run, { askMore: false, paint: false, startWaitMs: ANSWER_WAIT_MS });
+      if (this.gone(run)) return "over";
+      const again = heard?.text ? readSpokenAnswer(heard.text, this.state.lang, "confirm") : null;
+      if (!heard?.text || again?.kind === "no" || again?.kind === "done") {
+        this.set({ caption: { text: this.words.notSaved, by: "app" } });
+        await this.io.prompt("notSaved", this.state.lang);
+        return "over";
+      }
+      if (again?.kind === "yes") return {};
+      return this.fix(run, again?.kind === "fix" ? again.rest : heard.text);
+    }
+    return this.fix(run, a.kind === "fix" ? a.rest : text);
+  }
+
+  private names(doc: AppDoc, data: DocData): string[] {
+    return collectDocNames(
+      doc,
+      Object.fromEntries(Object.entries(data).map(([k, v]) => [k, v.records])),
+      Object.fromEntries(Object.entries(data).map(([k, v]) => [k, v.meta])),
+    );
+  }
+
+  private async tell(appId: string, doc: AppDoc, data: DocData, text: string): Promise<TellResult> {
+    this.set({ caption: { text, by: "person" } });
+    return this.io.tell({
+      appId,
+      text,
+      names: this.names(doc, data),
+      hasRecords: Object.entries(data).filter(([, b]) => b.records.length > 0).map(([k]) => k),
+      today: localDateKey(this.now()),
+    });
+  }
+
+  private async fix(run: number, rest: string): Promise<"over" | { voice?: string }> {
+    const p = this.pending!;
+    const names = this.names(p.doc, p.data);
+    // "No, eight thousand" is about whoever was just mentioned. It's said back again, so a wrong guess shows.
+    const about = !mentions(rest, names) && this.sayTo ? `${this.sayTo}: ${rest}` : rest;
+    const res = await this.tell(p.design?.id ?? p.appId, p.doc, p.data, about);
+    if (this.gone(run)) return "over";
+    if (!res.ok) {
+      await this.speak(this.problem(res.code), this.problem(res.code));
+      return "over";
+    }
+    if (res.command) {
+      const { part, action } = res.command;
+      if (action.do === "ask") {
+        await this.answerQuestion(p.doc, p.data, part, action, res.command.answerTicket ?? res.voice);
+        return {};
+      }
+      if (action.do === "undo" || action.do === "no") {
+        this.pending = null;
+        this.set({ caption: { text: this.words.notSaved, by: "app" } });
+        await this.reloadAll();
+        await this.io.prompt("notSaved", this.state.lang);
+        return "over";
+      }
+      const rows = commandRows(part, action);
+      if (rows) this.pending = addStep(p, asCorrection(p, { ...res, command: undefined, rows }), this.now());
+      // Not a row, and what is waiting must be settled first. They are told it wasn't used.
+      else this.pending = { ...p, steps: [...p.steps, { ...res, command: undefined, unused: [about] }] };
+    } else {
+      const filled = fillStillOwed(p.doc, p.data, res);
+      this.pending = addStep(p, asCorrection(p, filled), this.now());
+    }
+    this.showPending();
+    return { voice: res.voice };
+  }
+
+  private showPending(): void {
+    const p = this.pending;
+    if (p) this.set({ app: { id: p.design?.id ?? p.appId, doc: p.doc }, data: p.data, saved: false, lang: p.doc.lang });
+  }
+  private async reloadAll(): Promise<void> {
+    const { app } = this.state;
+    if (app) this.set({ data: await loadDocDataFromStore(app.id, app.doc), saved: true });
+  }
+
+  private async save(run: number): Promise<void> {
+    const p = this.pending;
+    if (!p) return;
+    try {
+      const { snapshot, result } = await savePending(p, this.now(), this.io.sample);
+      this.pending = null;
+      this.saved(snapshot, result.doc, result.data);
+    } catch {
+      await this.speak(this.words.notSaved, this.words.notSaved);
+      return;
+    }
+    if (!this.gone(run)) await this.prompt("saved", this.words.saved);
+  }
+
+  private saved(snapshot: TellCommitSnapshot, doc: AppDoc, data: DocData): void {
+    this.lastUndo = snapshot;
+    this.io.sound("saved");
+    this.set({ app: { id: snapshot.newAppId, doc }, data, saved: true, lang: doc.lang });
+    if (snapshot.newAppId !== snapshot.oldAppId) this.io.onAppId(snapshot.newAppId, doc);
+  }
+
+  /** The same button, later: adding, correcting, asking, undoing and changing. */
+  private async inShop(run: number): Promise<void> {
+    const heard = await this.hearOut(run, { askMore: false, paint: false, startWaitMs: START_WAIT_MS });
+    if (this.gone(run)) return;
+    if (!heard?.text) {
+      this.set({ caption: { text: this.problem(heard?.error ?? null), by: "app" } });
+      if (!heard?.error) await this.io.prompt("noSound", this.state.lang);
+      return;
+    }
+    if (this.pending) {
+      const next = await this.answer(run, heard.text, false);
+      if (next !== "over" && !this.gone(run)) await this.confirm(run, next.voice);
+      return;
+    }
+    const { app } = this.state;
+    if (!app) return;
+    const data = await loadDocDataFromStore(app.id, app.doc);
+    const res = await this.tell(app.id, app.doc, data, heard.text);
+    if (this.gone(run)) return;
+    if (!res.ok) {
+      await this.speak(this.problem(res.code), this.problem(res.code));
+      return;
+    }
+    let reply: TellReply = res;
+    if (heard.missed) reply = { ...reply, unused: [...(reply.unused ?? []), this.words.missed] };
+    if (res.command) {
+      const { part, action } = res.command;
+      if (action.do === "ask") return this.answerQuestion(app.doc, data, part, action, res.command.answerTicket ?? res.voice);
+      if (action.do === "undo") return this.undo();
+      const rows = commandRows(part, action);
+      if (rows) reply = { ...res, command: undefined, rows };
+      else if (action.do === "done") {
+        const next = markPartDone(app.doc, data, part, action.name, this.now());
+        if (next) return this.saveDone(run, app, part, action.name);
+        reply = { ...res, command: undefined, unused: [heard.text] };
+      } else reply = { ...res, command: undefined, unused: [heard.text] };
+    }
+    reply = fillStillOwed(app.doc, data, reply);
+    if (!reply.design && reply.rows.length === 0 && reply.renames.length === 0) {
+      const text = reply.ask ?? this.words.cannotUse(short(reply.unused?.[0] ?? heard.text));
+      return this.speak(text, prepareTextForBulbul(text, this.state.lang, this.now()), res.voice);
+    }
+    this.pending = addStep(startPending(app.id, app.doc, data), reply, this.now());
+    this.showPending();
+    // A count or a timer is one tap in any other app, so it doesn't wait for a yes. "Undo" takes it back.
+    const kinds = new Map(partsOf(app.doc).map((p) => [p.id, p.spec.kind]));
+    if (!reply.design && !reply.unused?.length && reply.rows.every((r) => ["counter", "timer"].includes(kinds.get(r.part) ?? "") && !r.unsure?.length)) {
+      const back = buildSayBack(this.pending.doc, this.pending.data, pendingReply(this.pending), this.now(), { ask: false });
+      const { snapshot, result } = await savePending(this.pending, this.now());
+      this.pending = null;
+      this.saved(snapshot, result.doc, result.data);
+      return this.speak(back.text, back.spoken, res.voice);
+    }
+    await this.confirm(run, res.voice);
+  }
+
+  private async saveDone(run: number, app: { id: string; doc: AppDoc }, part: string, name: string | undefined): Promise<void> {
+    const { snapshot, result } = await commitChangeToStore(app.id, app.doc, (d) => ({
+      doc: app.doc,
+      data: markPartDone(app.doc, d, part, name, this.now()) ?? d,
+      migrationUnused: [],
+    }));
+    this.saved(snapshot, result.doc, result.data);
+    if (!this.gone(run)) await this.prompt("saved", this.words.saved);
+  }
+
+  /** Every count tapped on the big number is saved at once. */
+  async count(partId: string, item: string): Promise<void> {
+    const { app } = this.state;
+    if (!app || this.pending) return;
+    const p = addStep(startPending(app.id, app.doc, this.state.data), { ok: true, heard: "", rows: [{ part: partId, mode: "add", values: {}, item, times: 1 }], renames: [], did: [] }, this.now());
+    const { snapshot, result } = await savePending(p, this.now());
+    this.saved(snapshot, result.doc, result.data);
+  }
+
+  private async undo(): Promise<void> {
+    const snap = this.lastUndo;
+    if (!snap) {
+      const text = this.words.nothingToUndo;
+      return this.speak(text, text);
+    }
+    this.lastUndo = null;
+    await undoTellFromStore(snap);
+    this.set({ app: { id: snap.oldAppId, doc: snap.oldDoc }, data: await loadDocDataFromStore(snap.oldAppId, snap.oldDoc), saved: true });
+    if (snap.newAppId !== snap.oldAppId) this.io.onAppId(snap.oldAppId, snap.oldDoc);
+    await this.speak(this.words.undone, this.words.undone);
+  }
+
+  private async answerQuestion(doc: AppDoc, data: DocData, partId: string, action: Extract<NonNullable<TellReply["command"]>["action"], { do: "ask" }>, ticket: string | undefined): Promise<void> {
+    const part = partsOf(doc).find((p) => p.id === partId) ?? partsOf(doc)[0]!;
+    const bucket = data[part.id] ?? { records: [], meta: {} };
+    const now = this.now();
+    if (part.spec.kind === "timer") {
+      const shown = bucket.meta.timer ? computeTimerDisplay(bucket.meta.timer, now.getTime()) : null;
+      const seconds = shown ? Math.ceil(shown.displayMs / 1000) : 0;
+      this.set({ answer: { headline: formatClock(seconds), label: part.spec.name } });
+      return this.speak(`${part.spec.name}: ${formatClock(seconds)}`, prepareTextForBulbul(`${part.spec.name}, ${formatSpokenDuration(seconds, doc.lang)}`, doc.lang, now), ticket);
+    }
+    const found = answerLookup(
+      part.spec,
+      { records: bucket.records, settings: effectiveSettings(part.spec, { settings: bucket.meta.settings ?? {} }), turn: bucket.meta.turn, timer: bucket.meta.timer },
+      action.lookup,
+      now,
+    );
+    const out = formatLookupAnswerForScreen(part.spec, found, action.uncertainName, now);
+    this.set({ answer: { headline: out.headline, label: out.label, ...(out.detail ? { detail: out.detail } : {}) }, focus: action.lookup.name ?? null });
+    await this.speak([out.label, out.headline].filter(Boolean).join(": "), out.spokenText ?? out.headline, ticket);
+  }
+
+  /** Reads one strip aloud. */
+  async readOut(text: string): Promise<void> {
+    if (this.state.busy) return;
+    this.io.stopVoice();
+    this.set({ caption: { text, by: "app" } });
+    await this.io.say(prepareTextForBulbul(text, this.state.lang, this.now()), this.state.lang, undefined);
+  }
+}
+
+/** Does this mention anybody the app knows? */
+export function mentions(text: string, names: readonly string[]): boolean {
+  const said = new Set(wordsOf(text).map((w) => loosePhoneticKey(w)).filter((k) => k.length > 1));
+  return names.some((n) => wordsOf(n).some((w) => said.has(loosePhoneticKey(w))));
+}
+
+const short = (text: string) => {
+  const w = text.split(/\s+/);
+  return w.length > 8 ? `${w.slice(0, 8).join(" ")}…` : text;
+};
+
+/** "Rahul or Rohit?" answered with the name that was heard, not the one we know. */
+export function pickSpokenName(p: Pending, answer: string, now: Date): Pending | null {
+  for (const s of p.steps) {
+    for (const r of s.rows) {
+      for (const [field, u] of Object.entries(r.uncertain ?? {})) {
+        if (!mentions(answer, [u.spoken]) || mentions(answer, [u.candidate])) return null;
+        const steps = p.steps.map((x) => (x !== s ? x : { ...x, rows: x.rows.map((y) => (y !== r ? y : { ...y, values: { ...y.values, [field]: u.spoken } })) }));
+        return settleQuestion(replay(p, steps, now));
+      }
+    }
+  }
+  return null;
+}
+
+/** They said yes to the one thing that was asked, so that isn't unclear any more. Anything else still is. */
+export function settleQuestion(p: Pending): Pending {
+  let settled = false;
+  const steps = p.steps.map((s) => ({
+    ...s,
+    rows: s.rows.map((r) => {
+      const name = Object.keys(r.uncertain ?? {})[0];
+      const box = name ?? r.unsure?.[0];
+      if (settled || box === undefined) return r;
+      settled = true;
+      const uncertain = Object.fromEntries(Object.entries(r.uncertain ?? {}).filter(([k]) => k !== box));
+      const unsure = (r.unsure ?? []).filter((k) => k !== box);
+      return { ...r, uncertain: Object.keys(uncertain).length > 0 ? uncertain : undefined, unsure: unsure.length > 0 ? unsure : undefined };
+    }),
+  }));
+  if (settled) return { ...p, steps };
+  return { ...p, steps: p.steps.map((s) => ({ ...s, ask: undefined, unused: undefined })) };
+}

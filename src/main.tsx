@@ -4,8 +4,7 @@ import { useCallback, useEffect, useState } from "preact/hooks";
 import "./renderer/styles.css";
 import "./moment.css";
 import { fetchPublicOrigin } from "./lib/api";
-import { AppPage } from "./components/AppPage";
-import { MomentScreen } from "./components/MomentScreen";
+import { lastApp, ShopScreen } from "./shop/ShopScreen";
 
 function parseAppRoute(pathname: string): string | null {
   const match = /^\/a\/([^/]+)\/?$/.exec(pathname);
@@ -13,9 +12,12 @@ function parseAppRoute(pathname: string): string | null {
 }
 
 function App() {
-  const [pathname, setPathname] = useState<string>(() =>
-    typeof window !== "undefined" ? window.location.pathname : "/",
-  );
+  // The screen itself moves the address on when an app is made, so each real move gets a fresh screen
+  const [place, setPlace] = useState(() => {
+    const last = window.location.pathname === "/" ? lastApp() : null;
+    if (last) window.history.replaceState({}, "", `/a/${encodeURIComponent(last)}`);
+    return { pathname: window.location.pathname, visit: 0 };
+  });
   const [publicOrigin, setPublicOrigin] = useState<string | null>(null);
 
   useEffect(() => {
@@ -26,7 +28,7 @@ function App() {
 
   useEffect(() => {
     const onPopState = () => {
-      setPathname(window.location.pathname);
+      setPlace((p) => ({ pathname: window.location.pathname, visit: p.visit + 1 }));
     };
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
@@ -36,26 +38,13 @@ function App() {
     if (typeof window !== "undefined" && window.location.pathname !== nextPath) {
       window.history.pushState({}, "", nextPath);
     }
-    setPathname(nextPath);
+    setPlace((p) => ({ pathname: nextPath, visit: p.visit + 1 }));
     if (nextPath === "/") {
       document.title = "Walkup";
     }
   }, []);
 
-  const appId = parseAppRoute(pathname);
-  if (appId !== null) {
-    return (
-      <AppPage
-        appId={appId}
-        publicOrigin={publicOrigin}
-        onGoHome={() => navigate("/")}
-      />
-    );
-  }
-
-  return (
-    <MomentScreen publicOrigin={publicOrigin} onNavigate={navigate} />
-  );
+  return <ShopScreen key={place.visit} appId={parseAppRoute(place.pathname)} publicOrigin={publicOrigin} onNavigate={navigate} />;
 }
 
 // Register offline service worker in production builds

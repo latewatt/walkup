@@ -39,7 +39,7 @@ function getAudioContextCtor(): typeof AudioContext | null {
   );
 }
 
-function getAudioContext(): AudioContext | null {
+export function getAudioContext(): AudioContext | null {
   const Ctor = getAudioContextCtor();
   if (!Ctor) return null;
   if (!sharedAudioCtx || sharedAudioCtx.state === "closed") {
@@ -68,7 +68,7 @@ function delay(ms: number): Promise<void> {
   });
 }
 
-async function resumeContextWithTimeout(
+export async function resumeContextWithTimeout(
   ctx: AudioContext,
   timeoutMs = 250,
 ): Promise<boolean> {

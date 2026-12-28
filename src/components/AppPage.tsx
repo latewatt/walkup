@@ -26,7 +26,7 @@ type LoadState =
   | { status: "not_found" }
   | { status: "offline" };
 
-function applyAppDocumentHead(id: string, spec: AppDoc): void {
+export function applyAppDocumentHead(id: string, spec: AppDoc): void {
   if (typeof document === "undefined") return;
   const theme = pickTheme(
     spec.icon,

@@ -136,6 +136,10 @@ export function createTellHandler(deps: TellRouteDeps) {
               },
             }
           : {}),
+        // Lets the phone have its own sentence read aloud: what was understood, or the answer
+        ...(isBulbulLang(design?.spec.lang ?? doc.lang)
+          ? { voice: signAnswerTicket(design?.spec.lang ?? doc.lang, visitorId, { key: deps.signingKey }) }
+          : {}),
       };
       outcome = res.command ? "tell_command" : res.nothing ? "tell_nothing" : "tell_ok";
       return c.json(reply);

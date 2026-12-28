@@ -37,6 +37,7 @@ import {
 } from "./sarvam.js";
 import {
   ANSWER_TICKET_MAX_USES,
+  signAnswerTicket,
   isBulbulLang,
   isFixedOwnSpeech,
   MAX_SAY_CHARS,
@@ -67,6 +68,7 @@ import {
 } from "./understand.js";
 import { createUseHandler } from "./use.js";
 import { planTell, standsAlone, tellFirst, MAX_TELL_CHARS, type TellResult } from "./tell.js";
+import { createPaintHandler } from "./paint-route.js";
 import { createTellHandler } from "./tell-route.js";
 import { isPage } from "./tell-prompt.js";
 import { createChangeHandler } from "./change.js";
@@ -514,6 +516,18 @@ export function createServerApp(options: ServerOptions = {}): Hono {
       url: `/a/${id}`,
       publicOrigin,
     });
+  });
+
+  // A ticket to have one sentence made on the phone read aloud: a strip that was tapped
+  app.get("/api/voice", async (c) => {
+    const lang = c.req.query("lang") ?? "";
+    if (assertHostedReady()) return c.json({ code: "STORE_UNAVAILABLE" }, 503);
+    if (!isBulbulLang(lang)) return c.json({ code: "UNSUPPORTED_LANG" }, 400);
+    const visitorId = limits.visitorIdFromRequest(c.req.raw, getSocketRemoteAddress(c));
+    const rate = await limits.checkRateLimit(visitorId);
+    if (!rate.ok) return c.json({ code: rate.code }, rate.code === "STORE_UNAVAILABLE" ? 503 : 429);
+    c.header("Cache-Control", "no-store");
+    return c.json({ ok: true, voice: signAnswerTicket(lang, visitorId, { key: effectiveSigningKey }) });
   });
 
   app.post("/api/say", async (c) => {
@@ -1422,6 +1436,7 @@ export function createServerApp(options: ServerOptions = {}): Hono {
               did: told.did,
               ...(told.ask ? { ask: told.ask } : {}),
               ...(told.unused ? { unused: told.unused } : {}),
+              ...(isBulbulLang(doc.lang) ? { voice: signAnswerTicket(doc.lang, visitorId, { key: effectiveSigningKey }) } : {}),
             };
             emit({
               type: "reply",
@@ -1514,6 +1529,9 @@ export function createServerApp(options: ServerOptions = {}): Hono {
             url,
             publicOrigin,
             sayTokens,
+            ...(reply.app && isBulbulLang(reply.app.lang)
+              ? { voice: signAnswerTicket(reply.app.lang, visitorId, { key: effectiveSigningKey }) }
+              : {}),
           });
         } catch {
           outcomeCode = "SERVER_ERROR";
@@ -1637,6 +1655,20 @@ export function createServerApp(options: ServerOptions = {}): Hono {
           transcriptWords: meta?.words ?? 0,
           result: meta ? `parts=${meta.parts}/rows=${meta.rows}/unused=${meta.unused}${meta.changed ? "/changed" : ""}` : "none",
         });
+      },
+    }),
+  );
+
+  app.post(
+    "/api/paint",
+    createPaintHandler({
+      limits,
+      bodyGate,
+      sarvamClient,
+      getRemoteAddress: getSocketRemoteAddress,
+      assertHostedReady,
+      logPaint: (costInr, durationMs, outcome, lines) => {
+        logRequest("POST", "/api/paint", costInr, durationMs, outcome, { result: `lines=${lines}` });
       },
     }),
   );
