@@ -41,6 +41,11 @@ import {
   type DocData,
   type TellCommitSnapshot,
 } from "../lib/applyTell";
+import {
+  partitionTellForKeep,
+  sanitizeTellReply,
+  startTimersFromTellRows,
+} from "../lib/timerTell";
 import { hearAudio, tellApp } from "../lib/api";
 import { speechCallbacks, type LongSpeechSession } from "../lib/longSpeech";
 import {
@@ -171,6 +176,7 @@ export function PartsAppView({
   const [recordsByPart, setRecordsByPart] = useState<Record<string, AppRecord[]>>({});
   const [metaByPart, setMetaByPart] = useState<Record<string, AppMeta>>({});
   const [localDataVersion, setLocalDataVersion] = useState(0);
+  const [loadedPartKey, setLoadedPartKey] = useState<string | null>(null);
 
   // Local voice + CheckList state (only used when PartsAppView is mounted directly without AppDocView)
   const [micState, setMicState] = useState<AppMicState>("idle");
@@ -181,7 +187,9 @@ export function PartsAppView({
   const [pendingTell, setPendingTell] = useState<{
     reply: TellReply;
     extraUnused: string[];
-  } | null>(() => (initialTell ? { reply: initialTell, extraUnused: [] } : null));
+  } | null>(() =>
+    initialTell ? { reply: sanitizeTellReply(doc, initialTell), extraUnused: [] } : null,
+  );
   const [localCommand, setLocalCommand] = useState<PendingPartCommand | null>(null);
   const [toast, setToast] = useState<LocalToast | null>(null);
   const [keepSummary, setKeepSummary] = useState<KeepSummary | null>(null);
@@ -205,9 +213,9 @@ export function PartsAppView({
   // Keep initialTell in sync if passed after mount
   useEffect(() => {
     if (initialTell && !externalMicSlot) {
-      setPendingTell({ reply: initialTell, extraUnused: [] });
+      setPendingTell({ reply: sanitizeTellReply(doc, initialTell), extraUnused: [] });
     }
-  }, [initialTell, externalMicSlot]);
+  }, [initialTell, externalMicSlot, doc]);
 
   const combinedDataVersion = externalDataVersion + localDataVersion;
 
@@ -266,7 +274,7 @@ export function PartsAppView({
     }, 6500);
   }, []);
 
-  // Execute pending TellReply.command (switch to target part tab first, then invoke part AppView)
+  // Execute pending TellReply.command (switch to target part tab first, wait for its records to load, then invoke AppView)
   const activeCommand = externalCommand ?? localCommand;
   useEffect(() => {
     if (!activeCommand) return;
@@ -277,11 +285,13 @@ export function PartsAppView({
     if (!targetPart) return;
 
     if (activeTab !== targetPart.id) {
+      setLoadedPartKey(null);
       setActiveTab(targetPart.id);
       return;
     }
 
-    if (!commandHandleRef.current) return;
+    const targetKey = partStoreId(appId, doc, targetPart.id);
+    if (loadedPartKey !== targetKey || !commandHandleRef.current) return;
     handledCmdIdRef.current = activeCommand.id;
     const handler = commandHandleRef.current;
     void handler(activeCommand.command, activeCommand.heard).finally(() => {
@@ -296,7 +306,9 @@ export function PartsAppView({
   }, [
     activeCommand,
     activeTab,
-    doc.parts,
+    appId,
+    doc,
+    loadedPartKey,
     externalCommand,
     onExternalCommandHandled,
   ]);
@@ -463,7 +475,7 @@ export function PartsAppView({
         extraUnused.push(...previewMig.unusedLines);
       }
 
-      setPendingTell({ reply: res, extraUnused });
+      setPendingTell({ reply: sanitizeTellReply(doc, res), extraUnused });
     },
     [appId, doc, onExternalTell, showToast, strings],
   );
@@ -579,11 +591,31 @@ export function PartsAppView({
   const handleLocalKeepTell = useCallback(
     async (editedReply: TellReply) => {
       try {
-        const { snapshot, result } = await commitTellToStore(
-          appId,
+        const { storeReply, timerRows } = partitionTellForKeep(
           doc,
           editedReply,
         );
+        const { snapshot, result } = await commitTellToStore(
+          appId,
+          doc,
+          storeReply,
+        );
+        if (timerRows.length > 0) {
+          const started = await startTimersFromTellRows(
+            snapshot.newAppId,
+            snapshot.newDoc,
+            timerRows,
+          );
+          for (const { partId, state } of started) {
+            if (!result.data[partId]) {
+              result.data[partId] = { records: [], meta: {} };
+            }
+            result.data[partId]!.meta = {
+              ...result.data[partId]!.meta,
+              timer: state,
+            };
+          }
+        }
         setPendingTell(null);
         setLocalDataVersion((v) => v + 1);
         await refreshAllParts();
@@ -644,7 +676,10 @@ export function PartsAppView({
   );
 
   const selectTab = useCallback((tabId: string) => {
-    setActiveTab(tabId);
+    setActiveTab((prev) => {
+      if (prev !== tabId) setLoadedPartKey(null);
+      return tabId;
+    });
     const el = tabRefs.current[tabId];
     el?.scrollIntoView?.({ inline: "nearest", block: "nearest" });
   }, []);
@@ -891,6 +926,7 @@ export function PartsAppView({
             commandHandleRef={commandHandleRef}
             dataVersion={combinedDataVersion}
             onRecordsChange={() => void refreshAllParts()}
+            onLoaded={setLoadedPartKey}
           />
         ) : null}
       </div>

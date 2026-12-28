@@ -81,6 +81,9 @@ function parseTellRow(raw: unknown): TellRow | null {
   if (typeof r.times === "number" && Number.isFinite(r.times)) {
     row.times = r.times;
   }
+  if (typeof r.seconds === "number" && Number.isFinite(r.seconds) && r.seconds > 0) {
+    row.seconds = Math.round(r.seconds);
+  }
   if (typeof r.done === "boolean") {
     row.done = r.done;
   }

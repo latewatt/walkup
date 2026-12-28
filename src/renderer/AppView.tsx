@@ -42,6 +42,7 @@ import {
   type RecordedClip,
 } from "../lib/audio";
 import { LongSpeechSession } from "../lib/longSpeech";
+import { createLoadedCommandGate } from "../lib/partCommand";
 import type { UseLookup } from "../use-types";
 import {
   formatClock,
@@ -142,6 +143,8 @@ export interface AppViewProps {
   dataVersion?: number;
   /** Called after local records are added, edited, or deleted. */
   onRecordsChange?: () => void;
+  /** Called once records and meta for `appId` have finished loading from storage. */
+  onLoaded?: (loadedAppId: string) => void;
 }
 
 interface ToastState {
@@ -227,6 +230,7 @@ export function AppView({
   commandHandleRef,
   dataVersion = 0,
   onRecordsChange,
+  onLoaded,
 }: AppViewProps) {
   const [records, setRecords] = useState<AppRecord[]>([]);
   const [meta, setMeta] = useState<AppMeta>({});
@@ -299,21 +303,29 @@ export function AppView({
   const pendingVoiceRef = useRef(pendingVoice);
   pendingVoiceRef.current = pendingVoice;
 
+  const loadGateRef = useRef(createLoadedCommandGate());
+
   const refreshFromStore = useCallback(async () => {
+    const seq = loadGateRef.current.currentSeq();
     const [loadedRecords, loadedMeta] = await Promise.all([
       loadRecords(appId),
       loadMeta(appId),
     ]);
+    if (!loadGateRef.current.isCurrent(seq)) return;
     recordsRef.current = loadedRecords;
     metaRef.current = loadedMeta;
+    effSettingsRef.current = effectiveSettings(spec, {
+      settings: loadedMeta.settings ?? {},
+    });
     setRecords(loadedRecords);
     setMeta(loadedMeta);
-  }, [appId]);
+    onLoaded?.(appId);
+  }, [appId, spec, onLoaded]);
 
   useEffect(() => {
-    void refreshFromStore();
+    void loadGateRef.current.beginLoad(appId, dataVersion, refreshFromStore);
     return subscribeAppSync(appId, () => {
-      void refreshFromStore();
+      void loadGateRef.current.beginLoad(appId, dataVersion, refreshFromStore);
     });
   }, [appId, refreshFromStore, dataVersion]);
 
@@ -331,6 +343,7 @@ export function AppView({
 
   const upsertLocal = useCallback(
     async (record: AppRecord, animate = false): Promise<boolean> => {
+      loadGateRef.current.markMutation();
       try {
         await putRecord(appId, record);
       } catch {
@@ -352,6 +365,7 @@ export function AppView({
 
   const removeLocal = useCallback(
     async (recordId: string): Promise<boolean> => {
+      loadGateRef.current.markMutation();
       try {
         await deleteRecord(appId, recordId);
       } catch {
@@ -683,6 +697,8 @@ export function AppView({
 
   const handlePersistTimer = useCallback(
     (next: TimerPersistedState) => {
+      loadGateRef.current.markMutation();
+      metaRef.current = { ...metaRef.current, timer: next };
       setMeta((prev) => ({ ...prev, timer: next }));
       void saveMeta(appId, { timer: next }).catch(() =>
         showToast(strings.saveFailed),
@@ -1285,13 +1301,21 @@ export function AppView({
 
   useEffect(() => {
     if (!commandHandleRef) return;
+    let cancelled = false;
     commandHandleRef.current = async (cmd, heard) => {
+      await loadGateRef.current.ensureLoaded(
+        appId,
+        dataVersion,
+        refreshFromStore,
+      );
+      if (cancelled) return;
       await handleVoiceAction(cmd.action, cmd.say, heard, cmd.answerTicket);
     };
     return () => {
+      cancelled = true;
       commandHandleRef.current = null;
     };
-  }, [commandHandleRef, handleVoiceAction]);
+  }, [appId, dataVersion, commandHandleRef, handleVoiceAction, refreshFromStore]);
   const handleUseResult = useCallback(
     async (res: UseResult) => {
       setMicState("idle");
