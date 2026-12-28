@@ -25,6 +25,14 @@ describe("what is pending, in an app without due dates", () => {
     expect(formatLookupAnswerForScreen(counter, ans).detail).toBe("This app doesn't keep that.");
   });
 
+  it("doesn't say there are no entries when there are", () => {
+    const list = app({ kind: "list", fields: [{ id: "note", label: "Note", type: "text" }] });
+    const ask = (records: ReturnType<typeof rec>[]) =>
+      formatLookupAnswerForScreen(list, answerLookup(list, { records, settings: {} }, { what: "turn" }, now)).detail;
+    expect(ask([])).toBe("No entries yet");
+    expect(ask([rec("1", { note: "x" })])).toBe("This app doesn't keep that.");
+  });
+
   it("uses the app's own total of what is not ticked", () => {
     const list = app({
       kind: "list",

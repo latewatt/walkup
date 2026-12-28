@@ -104,6 +104,19 @@ export function answerLookup(
   lookup: UseLookup,
   now: Date = new Date(),
 ): LookupAnswer {
+  const ans = findAnswer(spec, state, lookup, now);
+  // "No entries yet" is untrue once there are entries
+  return !ans.found && ans.kind === "missing" && !lookup.name && state.records.length > 0
+    ? { ...ans, notKept: true }
+    : ans;
+}
+
+function findAnswer(
+  spec: AppSpec,
+  state: AppState & { timer?: TimerPersistedState },
+  lookup: UseLookup,
+  now: Date,
+): LookupAnswer {
   const eff = effectiveSettings(spec, state);
 
   // 0. TIMER ("how much time is left")
