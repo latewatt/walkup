@@ -114,6 +114,8 @@ export interface AudioToTextOptions {
 export interface TextToReplyOptions {
   client?: SarvamClient;
   reasoningEffort?: "none" | "low" | "medium" | "high";
+  /** Effort for the one retry after a first design fails */
+  retryReasoningEffort?: "none" | "low" | "medium" | "high";
   onRawChat?: (attempt: number, input: ChatInput, result: ChatResult) => void;
   onDraft?: (app: AppSpec) => void;
   checkTimeoutMs?: number;
@@ -133,6 +135,7 @@ function getDefaultClient(): SarvamClient {
 }
 
 const MAX_MODEL_CALLS = 4;
+export const RETRY_REASONING_EFFORT = (process.env.WALKUP_RETRY_REASONING ?? "low") as NonNullable<ChatInput["reasoningEffort"]>;
 const DEFAULT_CHECK_TIMEOUT_MS = 1500;
 
 // --- Fixed translated notices and offers (no em dashes) ---
@@ -1824,6 +1827,8 @@ const LABEL_SETTLES_RE =
 
 const LABEL_NEXT_DUE_RE =
   /(?:\b(?:due|deadline|next|nearest|upcoming)\b|ड्यू|डेडलाइन|अगल[ाीे]|पुढ(?:ील|चा|ची|चे)|அடுத்த|తదుపరి|తర్వాతి|ಮುಂದಿನ|পরের|পরবর্তী|അടുത്ത|આગળન|આગામી|ਅਗਲ|ପରବର୍ତ୍ତୀ)/iu;
+const BIRTHDAY_RE =
+  /(?:birthda|b'?days?\b|anniversar|जन्मदिन|जन्म\s*दिन|बर्थडे|सालगिरह|वाढदिवस|பிறந்த\s*நாள்|பிறந்தநாள்|పుట్టిన\s*రోజు|పుట్టినరోజు|ಹುಟ್ಟು\s*ಹಬ್ಬ|ಹುಟ್ಟುಹಬ್ಬ|জন্মদিন|જન્મદિવસ|ജന്മദിന|പിറന്നാ|ਜਨਮ\s*ਦਿਨ|ଜନ୍ମଦିନ)/iu;
 // A fee or a course belongs to each person. Field ids are always in English.
 const EACH_PERSON_OWN_ID_RE = /(?:^|_)(?:fees?|rent|class(?:es)?|lessons?|sessions?|courses?|emi|instal?lments?)(?:_|$)/;
 // "Fee given" is the customer paying, not a new debt
@@ -1882,6 +1887,21 @@ export function findFreeCheckErrors(
     errors.push(
       `app.balance.gave ("${spec.balance.gave}"): this button RAISES what is owed, but its name says money was paid. "gave" must name the new debt (goods or money given on credit, a fee or bill falling due); the payment belongs in "got".`,
     );
+  }
+
+  if (BIRTHDAY_RE.test(previous?.request ?? transcript) && ["turns", "cycle", "counter"].includes(spec.kind)) {
+    errors.push(
+      'app.kind: birthdays and other yearly dates are not turns. Use kind "jobs" with a person field, a date field and "jobs": { "due": "<date field>", "doneLabel": "...", "repeat": "yearly" }.',
+    );
+  }
+  if (spec.goal) {
+    const daily = spec.settings.find((x) => x.id === spec.goal!.target && /(?:^|_)(?:daily|per_day|day|today)(?:_|$)/.test(x.id));
+    const of = spec.totals.find((t) => t.id === spec.goal!.of);
+    if (daily && of && of.period !== "today") {
+      errors.push(
+        `app.goal: "${daily.id}" is for one day, but "${of.label}" adds up every day. Give "goal.of" a total with "period": "today" and a label that says today.`,
+      );
+    }
   }
 
   // 0. A made-up number inside a formula gives a confident wrong answer
@@ -1973,6 +1993,14 @@ export function findFreeCheckErrors(
       );
     }
 
+    if (
+      op === "formula" &&
+      spec.settings.some((x) => /(?:^|_)(?:last|previous|prev)(?:_|$)/.test(x.id) && (x.type === "money" || x.type === "number") && x.value === null && (total.formula ?? "").includes(x.id))
+    ) {
+      errors.push(
+        `app.totals[${idx}] ("${label}"): the last value comes from the entry before, never from a setting filled in by hand. Use op "change" with the one number or money field in "plus", and remove that setting.`,
+      );
+    }
     if (op === "latest" && LABEL_NEXT_DUE_RE.test(label)) {
       errors.push(
         `app.totals[${idx}].label ("${label}"): op "latest" shows the number in the newest entry, not what is due or next. Leave this total out; entries with a date already show their date.`,
@@ -2618,18 +2646,22 @@ Always put "plan" as the FIRST key of your JSON:
 ## Choose by what the person wants to know
 1. **An instant answer to a sum or conversion** (splitting a total among N people, converting units or currency, percentages, rate calculations):
    Use kind "formula". Put the number the person types EACH TIME in "fields" (never in "settings"), plus computed fields (with "formula") in "fields"; the answer appears immediately on the main screen with no "group" block. Put stated constants in "settings" with that value and unstated rates/prices in "settings" with value: null (ask in "question", and add a short "notice" if live rates are not fetched automatically). ALWAYS build a "formula" app for converters/calculators; NEVER return "cannot" just because a rate is not live!
+   Unequal shares ("rent 24000 between 3, one pays 10000"): settings for total, people and the fixed share, no typed fields, and computed "money" fields: what the others pay, and each: (total - fixed) / (people - 1).
    "formula" keeps nothing. If they note who, what, or where, or want a log, a day's total, or a list, it is NOT this: use kind "list".
    If they ALSO want a running total across multiple entries (e.g. cost per entry AND total earnings), use kind "list" with a computed field and a "sum" total over that computed field.
 2. **A total, average, max, min, latest, or per-person breakdown over entries** (daily earnings minus expenses, daily stats, shared group expenses where different people pay, staff sales):
    Use kind "list" (>= 1 field).
-   - "totals" ops: "sum" (put expenses in "minus" for net left), "count", "average", "max", "min", "latest" (1 number/money field in "plus", "minus": []), or "formula" (over number/money settings and EARLIER total ids, "plus": [], "minus": [], "period": "all", "unit": "money"|"number"). Only use "unit" on ops "formula", "since", and "until".
+   - "totals" ops: "sum" (put expenses in "minus" for net left), "count", "average", "max", "min", "latest" (1 number/money field in "plus", "minus": []), "change" (newest entry minus the one before it, for 1 number/money field in "plus": for "how much more than last time", never a setting), or "formula" (over number/money settings and EARLIER total ids, "plus": [], "minus": [], "period": "all", "unit": "money"|"number"). Only use "unit" on ops "formula", "since", and "until".
    - Per-person totals (ONLY when each entry has a person/text field for who paid/sold): put "group": { "by": <person|text field id>, "sum": <number|money field id>, "even": boolean, "people"?: <names setting id> } at the TOP LEVEL of "app" (NEVER inside "totals"). Set "even": true for equal-split "gets back / owes" (the app computes share and gets-back/owes automatically; do not add a formula total for per-person net). Put stated names in a "names" setting, pass it to "group.people" AND to the person field's "from". Do NOT use "group" for splitting one bill by a count of people (use kind "formula").
+   - Money owed is settled ONLY by payment. Returned, delivered, ready or collected is a DIFFERENT yesno field from paid.
    - Unpaid/pending totals: MUST include "where": { "field": "<yesno_id>", "is": false }.
-3. **How far to a goal** (saving or earning toward a stated target):
+3. **How far to a goal** (saving or earning toward a stated target). For a target PER DAY ("20 pages a day"), the total in "goal.of" MUST have "period": "today" and a label that says today, and the typed field is the amount (pages), not a description:
    Use kind "list" (or "counter") with: (a) a "number"/"money" setting for the target, (b) a total with an "id" accumulating progress (e.g. sum of saved, or sum plus income minus expense), and (c) "goal": { "of": "<total_id>", "target": "<setting_id>" }. The app automatically shows target, amount left, and progress; you may also add a "formula" total "target - total_id" if they specifically ask for a "left" number.
 4. **How long since, logging times of day, or days until** (days since last event, logging event times and hours since the last one, days until a date or next birthday):
    ALWAYS use kind "list" (NEVER "timer" for logging times of day!):
    - op "since": "unit": "days"|"hours", optional "field" (a date field or date setting; OMIT "field" to measure from each entry's own date/time). Include a "time" field when logging times of day (with op "since", unit "hours", no "field"), or a "date" field when logging dates.
+   - op "streak" ("plus": [], "minus": [], "period": "all"): days in a row with an entry; missing a day breaks it. Any streak, never "since" or a count.
+   - Hours between two times (slept and woke, in and out): two "time" fields and a computed "number" field with formula exactly "<later time field> - <earlier time field>". It handles midnight.
    - op "until": "field" (date setting or date field for nearest upcoming date), "unit": "days", optional "yearly": true for birthdays.
 5. **Whose turn it is** (daily, weekly, or on-done rotation among people):
    Use kind "turns". Add a "names" setting (with the stated names array, or null if names were not given), fields: [], totals: [], and "turns": { "people": "<names_setting_id>", "advance": "daily"|"weekly"|"done", "doneLabel": "<button text>" }.
@@ -2638,6 +2670,7 @@ Always put "plan" as the FIRST key of your JSON:
 7. **One-off tasks or orders with due dates** (customer work orders, scheduled tasks, upcoming bills):
    Also use it for things lent, rented or hired out that must come back: who has them, how many (a "number" field), and the return date; total "sum" of the number where { "field": "done", "is": false } is how many are still out.
    "due_now" means due today OR late, so label it that way, never just "all" or "open".
+   Yearly dates of several people (birthdays, anniversaries, whose is next): kind "jobs" with a person field, a date field and "jobs": { "due": "<date field id>", "doneLabel": "<text>", "repeat": "yearly" }, totals: []. The app sorts them by the next one. Never use "turns" for birthdays.
    Use kind "jobs". Needs >= 2 fields including a "date" field ("jobs.due") and "jobs.doneLabel". Never add a separate "yesno" field for done. Use where: { "field": "done", "is": false } with period: "all" for all unfinished items, or where: { "field": "due_now", "is": true } with period: "all" (never period: "today") for items due today or overdue and not done. Every total's label MUST match its filter.
 8. **A running credit/debt balance per person** (who owes whom over time):
    Use kind "balance". Needs a "person" field, a "money" field, totals: [{ "label": "...", "op": "balance", "period": "all" }], and "balance": { "person": "<person_id>", "amount": "<money_id>", "gave": "...", "got": "...", "side": "they_owe"|"i_owe" }.
@@ -2655,8 +2688,9 @@ Always put "plan" as the FIRST key of your JSON:
    - Use "repeat" for "every N min/hour" and ALWAYS set "notice" saying it only rings while the app stays open. NEVER use "timer" when no duration or clock time is spoken, or to log times of day.
 12. **Cannot do vs partial limitation vs refuse**:
    - Facts the person will say or type in themselves (test results, visits, parcels, scores) are NEVER "live data". Build it.
-   - Two things in one request: put both in one app when they fit (extra fields and totals in one "list"); otherwise build the part they need most and say in "notice" what is not in it. Never return "cannot" because there are two parts.
-   - outcome "cannot": any decent request no kind can do (quizzes, games, live external feeds/status/forecasts, messaging/calls, reading phone hardware). Set app: null, question: null, a plain "notice" in their language saying what we can't do, and "offer" (1..80 chars in their language) written as a concrete first-person request that we CAN build when sent verbatim (for example "Keep the score of our quiz night for four teams"), never a question.
+   - Two things in one request: put both in one app when they fit (extra fields and totals in one "list"); otherwise build the part they need most. Never "cannot" because there are two parts.
+   - If part of it can't be done, build the nearest app that helps and say in ONE sentence in "notice" what it does not do.
+   - outcome "cannot": ONLY when nothing we can build would help (quizzes, games, live external feeds/status/forecasts, messaging/calls, reading phone hardware). Set app: null, question: null, a plain "notice" in their language saying what we can't do, and "offer" (1..80 chars in their language) written as a concrete first-person request that we CAN build when sent verbatim (for example "Keep the score of our quiz night for four teams"), never a question.
    - Partial limitation (core job works, one extra can't: e.g. background alarm, live exchange rate, auto-UPI): return outcome "app", build the working app, and explain the limitation honestly in "notice".
    - outcome "refuse": ONLY for rude, abusive, illegal, or harmful requests (app: null, question: null, offer: null, polite notice).
    - outcome "unclear": garbled or empty requests only.
@@ -2681,7 +2715,7 @@ AppSpec keys ONLY:
 - Every kind below is INVALID without its own block, in exactly this shape:
   - "calculator": { "rates": [{ "id": ascii_id, "label": "<item>", "unit": "<piece, kg, hour, in their language>", "price": number|null }] }. One rate per item with its stated price. The app itself asks how many of each and adds up the bill, so use fields: [] and no rate settings.
   - "counter": { "items": [{ "id": ascii_id, "label": "<item>", "step": 1, "price": number|null }], "reset": "daily"|"never" }, with fields: [] always. A target goes in "settings" plus "goal".
-  - "jobs": { "due": "<date field id>", "doneLabel": "<button text>" }
+  - "jobs": { "due": "<date field id>", "doneLabel": "<button text>", "repeat"?: "yearly" }
   - "balance": { "person": "<person field id>", "amount": "<the one money field id>", "gave": "<button text>", "got": "<button text>", "side": "they_owe"|"i_owe" }. Money only, never a number of things.
   - "turns": { "people": "<names setting id>", "advance": "daily"|"weekly"|"done", "doneLabel": "<button text>" }
   - "cycle": { "every": "<number field id>", "last": "<date field id>", "doneLabel": "<button text>" }
@@ -2932,6 +2966,45 @@ function resolveLangKey(lang: string): string {
   return key === "or" ? "od" : key;
 }
 
+const PLAIN_LIST_NOTICE: Record<string, string> = {
+  en: "This keeps your list. It does not work out the totals you asked for.",
+  hi: "यह आपकी लिस्ट रखता है। आपने जो हिसाब माँगा था, वह यह नहीं निकालता।",
+  bn: "এটা আপনার তালিকা রাখে। যে হিসাব চেয়েছিলেন, সেটা বের করে না।",
+  ta: "இது உங்கள் பட்டியலை வைத்திருக்கும். நீங்கள் கேட்ட கணக்கை இது போடாது.",
+  te: "ఇది మీ జాబితాను ఉంచుతుంది. మీరు అడిగిన లెక్కను ఇది చేయదు.",
+  kn: "ಇದು ನಿಮ್ಮ ಪಟ್ಟಿಯನ್ನು ಇಡುತ್ತದೆ. ನೀವು ಕೇಳಿದ ಲೆಕ್ಕವನ್ನು ಇದು ಮಾಡುವುದಿಲ್ಲ.",
+  ml: "ഇത് നിങ്ങളുടെ പട്ടിക സൂക്ഷിക്കും. ചോദിച്ച കണക്ക് ഇത് കൂട്ടില്ല.",
+  mr: "हे तुमची यादी ठेवतं. तुम्ही मागितलेला हिशोब हे करत नाही.",
+  gu: "આ તમારી યાદી રાખે છે. તમે માગેલો હિસાબ આ કરતું નથી.",
+  pa: "ਇਹ ਤੁਹਾਡੀ ਸੂਚੀ ਰੱਖਦਾ ਹੈ। ਤੁਸੀਂ ਜੋ ਹਿਸਾਬ ਮੰਗਿਆ ਸੀ, ਉਹ ਇਹ ਨਹੀਂ ਕਰਦਾ।",
+  od: "ଏହା ଆପଣଙ୍କ ତାଲିକା ରଖେ। ଆପଣ ମାଗିଥିବା ହିସାବ ଏହା କରେ ନାହିଁ।",
+};
+
+/**
+ * The nearest app when every design failed: a list of what they write down, with no numbers
+ * that could be wrong, and one sentence saying so. Null when there is nothing to write down.
+ */
+export function plainList(normalized: unknown, text: string, previous?: PreviousTurn | null): Reply | null {
+  const app = (normalized as { app?: Record<string, unknown> | null } | null)?.app;
+  if (!app || !["list", "jobs", "balance", "cycle"].includes(String(app.kind)) || !Array.isArray(app.fields)) return null;
+  const fields = (app.fields as Record<string, unknown>[]).filter((f) => f && f.formula == null);
+  // One box on its own is not worth opening
+  if (fields.length < 2) return null;
+  const lang = resolveLangKey(String(app.lang));
+  const parsed = parseReply({
+    outcome: "app",
+    question: null,
+    notice: PLAIN_LIST_NOTICE[lang] ?? PLAIN_LIST_NOTICE.en!,
+    app: {
+      v: 1, kind: "list", name: app.name, lang: app.lang, icon: app.icon, action: app.action,
+      settings: [], fields: fields.map(({ from: _from, ...f }) => f), totals: [],
+    },
+  });
+  if (!parsed.ok) return null;
+  const wrong = findFreeCheckErrors(parsed.value, text, previous).filter((e) => !e.startsWith("missing stated number"));
+  return wrong.length === 0 ? parsed.value : null;
+}
+
 function buildTranslatedCannot(lang: string): Reply {
   const fb = cannotFallbackForLang(lang);
   return {
@@ -3073,7 +3146,9 @@ export async function textToReply(
   }
 
   const client = options.client ?? getDefaultClient();
-  const reasoningEffort = options.reasoningEffort ?? "none";
+  const firstEffort = options.reasoningEffort ?? "none";
+  // A quick design is right most of the time. When it isn't, a slower second look beats a refusal.
+  const retryEffort = options.retryReasoningEffort ?? RETRY_REASONING_EFFORT;
   const messages: ChatMessage[] = [
     { role: "system", content: SYSTEM_PROMPT },
     { role: "user", content: buildUserMessage(text, effectiveLangHint, previous) },
@@ -3127,6 +3202,16 @@ export async function textToReply(
     };
   };
 
+  // Everything they write down is still worth keeping, even when the sums didn't work out
+  const lastResort = (lang: string): Reply => {
+    for (const design of designs.reverse()) {
+      const plain = plainList(design, text, previous);
+      if (plain) return plain;
+    }
+    return buildTranslatedCannot(lang);
+  };
+  const designs: unknown[] = [];
+
   // The first design, when it passed our own checks and only the checking call objected
   let challenged: Reply | null = null;
 
@@ -3135,11 +3220,12 @@ export async function textToReply(
     designAttempts = attempt;
     totalCalls += 1;
 
+    const effort = attempt === 1 ? firstEffort : retryEffort;
     const chatInput: ChatInput = {
       messages: [...messages],
-      maxTokens: reasoningEffort === "none" ? 1500 : 2200,
+      maxTokens: effort === "none" ? 1500 : 6000,
       temperature: 0.1,
-      reasoningEffort,
+      reasoningEffort: effort,
       responseFormat: { type: "json_object" },
     };
 
@@ -3177,6 +3263,7 @@ export async function textToReply(
     }
 
     const normalized = normalizeReplyInput(parsedJson.value);
+    designs.push(normalized);
     const validated = parseReply(normalized);
     if (!validated.ok) {
       lastError = {
@@ -3195,7 +3282,7 @@ export async function textToReply(
       const rescued = dropBrokenTotals(normalized, text, previous);
       if (rescued) return makeOk(rescued);
       // After two failed design attempts (when the API itself succeeded), return an honest "cannot"
-      return makeOk(buildTranslatedCannot(fallbackLang));
+      return makeOk(lastResort(fallbackLang));
     }
 
     let candidate = validated.value;
@@ -3219,6 +3306,17 @@ export async function textToReply(
     ) {
       cannotGuardErrors.push(
         'app.kind: "formula" keeps nothing, but this design writes down who or what. Use kind "list" with the same fields and add totals over the numbers, so entries are kept.',
+      );
+    }
+
+    const plan = (parsedJson.value as { plan?: { each_time?: unknown } } | null)?.plan;
+    const wanted = Array.isArray(plan?.each_time) ? plan.each_time.filter((x) => typeof x === "string" && x.trim()) : [];
+    const kept = candidate.app
+      ? candidate.app.fields.filter((f) => f.formula === undefined).length
+      : 0;
+    if (attempt === 1 && candidate.app && ["list", "jobs"].includes(candidate.app.kind) && wanted.length > kept + (candidate.app.kind === "jobs" ? 1 : 0)) {
+      cannotGuardErrors.push(
+        `app.fields: your plan says they write down ${wanted.map((x) => `"${String(x).slice(0, 60)}"`).join(", ")}, but the app has only ${kept} box(es) to fill in. Give each its own field.`,
       );
     }
 
@@ -3282,7 +3380,7 @@ export async function textToReply(
         if (remainingFree.length > 0) {
           const rescued = dropBrokenTotals(candidate, text, previous);
           if (rescued) return makeOk(rescued);
-          return makeOk(buildTranslatedCannot(fallbackLang));
+          return makeOk(lastResort(fallbackLang));
         }
       }
     }
@@ -3343,7 +3441,7 @@ export async function textToReply(
       }
 
       // Still rejected after retry -> honest "cannot" with notice & offer in right language
-      return makeOk(buildTranslatedCannot(fallbackLang));
+      return makeOk(lastResort(fallbackLang));
     }
 
     // Budget of 4 calls reached and our own free checks passed

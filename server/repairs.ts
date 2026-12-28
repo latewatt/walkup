@@ -75,6 +75,45 @@ export function saysToday(label: string): boolean {
   return LABEL_TODAY_ONLY_RE.test(label) && !LABEL_UP_TO_TODAY_RE.test(label);
 }
 
+const LABEL_STREAK_RE =
+  /(?:\bstreak\b|\bin\s+a\s+row\b|लगातार|सलग|ಸತತ|தொடர்ச்சி|தொடர்ந்து|వరుస|টানা|পরপর|સળંગ|સતત|തുടർച്ച|ਲਗਾਤਾਰ|ଲଗାତାର|स्ट्रीक|ஸ்ட்ரீக்|స్ట్రీక్|ಸ್ಟ್ರೀಕ್|স্ট্রিক|સ્ટ્રીક|സ്ട്രീക്ക്|ਸਟ੍ਰੀਕ)/iu;
+const LABEL_OWED_RE =
+  /(?:\bow(?:ed?|es|ing)\b|\bdues?\b|\bunpaid\b|\bpending\b|\bleft\b|\bremaining\b|\bto\s+(?:collect|receive|pay)\b|बाकी|बक़ाया|बकाया|लेना|उधार|येणे|थकबाकी|ಬಾಕಿ|ಬರಬೇಕಾದ|பாக்கி|மீதி|வர\s*வேண்டிய|நிலுவை|బాకీ|బకాయి|రావాల్సిన|মোট\s*বাকি|বাকি|বকেয়া|બાકી|લેવાના|ബാക്കി|കിട്ടാനുള്ള|കുടിശ്ശിക|ਬਾਕੀ|ਬਕਾਇਆ|ਲੈਣ|ବାକି|ପାଉଣା)/iu;
+const PAID_LABEL: Record<string, string> = {
+  "en-IN": "Paid", "hi-IN": "पैसे मिले", "kn-IN": "ಹಣ ಬಂತು", "ta-IN": "பணம் வந்தது", "te-IN": "డబ్బు వచ్చింది",
+  "bn-IN": "টাকা পেয়েছি", "mr-IN": "पैसे मिळाले", "gu-IN": "પૈસા મળ્યા", "ml-IN": "പണം കിട്ടി", "pa-IN": "ਪੈਸੇ ਮਿਲੇ", "od-IN": "ପଇସା ମିଳିଲା",
+};
+const PAID_ID_RE = /(?:^|_)(?:paid|pay|payment|received|settled|cleared)(?:_|$)/;
+const HANDED_ID_RE = /(?:^|_)(?:returned?|collected|delivered|given|picked|handed|ready|done|finished|completed?)(?:_|$)/;
+const PAID_WORD_RE = /(?:\bpaid\b|\bpayment\b|पैसे|भुगतान|जमा|ಹಣ|ಪಾವತಿ|பணம்|డబ్బు|చెల్లిం|টাকা|পরিশোধ|પૈસા|ચૂકવ|പണം|അടച്ചു|ਪੈਸੇ|ପଇସା|ଟଙ୍କା)/iu;
+
+/** Money is owed until it is paid. Handing the clothes back never settles a bill. */
+function keepPaidApartFromReturned(app: Obj): void {
+  if ((app.kind !== "jobs" && app.kind !== "list") || !Array.isArray(app.fields)) return;
+  // A job closed by paying ("Mark paid") really is settled when done
+  if (isObj(app.jobs) && PAID_WORD_RE.test(String(app.jobs.doneLabel))) return;
+  const fields = objects(app.fields);
+  const money = new Map(fields.filter((f) => f.type === "money").map((f) => [f.id, f]));
+  for (const t of objects(app.totals)) {
+    const plus = Array.isArray(t.plus) ? t.plus : [];
+    if (t.op !== "sum" || !isObj(t.where) || t.where.is !== false || plus.length === 0) continue;
+    if (!plus.every((id) => money.has(id)) || !HANDED_ID_RE.test(String(t.where.field))) continue;
+    if (!LABEL_OWED_RE.test(String(t.label))) continue;
+    // "What is left to pay" is worked out per entry already
+    if (plus.every((id) => /-/.test(String(money.get(id)?.formula ?? "")))) {
+      delete t.where;
+      continue;
+    }
+    let paid = fields.find((f) => f.type === "yesno" && PAID_ID_RE.test(String(f.id)));
+    if (!paid && fields.length < 8) {
+      paid = { id: "paid", label: PAID_LABEL[String(app.lang)] ?? "Paid", type: "yesno", required: false };
+      fields.push(paid);
+      app.fields = fields;
+    }
+    if (paid) t.where = { field: paid.id, is: false };
+  }
+}
+
 export function repairShape(app: Obj, isPerPersonLabel: (label: string) => boolean): void {
   // A person asked for with every entry is a field. Settings have no "person" type.
   if (Array.isArray(app.settings) && Array.isArray(app.fields)) {
@@ -166,6 +205,21 @@ export function repairShape(app: Obj, isPerPersonLabel: (label: string) => boole
       delete app.goal;
       const rest = JSON.stringify({ ...app, settings: [] });
       app.settings = objects(app.settings).filter((x) => x.id !== goal.target || rest.includes(String(x.id)));
+    }
+  }
+
+  keepPaidApartFromReturned(app);
+
+  // Days since the last visit is not a run of days in a row
+  if (app.kind === "list" || app.kind === "counter") {
+    for (const t of objects(app.totals)) {
+      if (["since", "count", "sum"].includes(String(t.op)) && LABEL_STREAK_RE.test(String(t.label))) {
+        t.op = "streak";
+        t.plus = [];
+        t.minus = [];
+        t.period = "all";
+        for (const k of ["unit", "field", "formula", "where"]) delete t[k];
+      }
     }
   }
 

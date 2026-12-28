@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { LABEL_MONEY_RE, fitSentences, saysToday } from "../server/repairs";
-import { dropBrokenTotals, findFreeCheckErrors, normalizeReplyInput } from "../server/understand";
+import { dropBrokenTotals, findFreeCheckErrors, normalizeReplyInput, plainList } from "../server/understand";
+import { withComputed } from "../src/renderer/totals";
 import { parseReply } from "../src/spec";
 
 const reply = (app: Record<string, unknown>) =>
@@ -171,6 +172,43 @@ describe("shape repairs", () => {
       settings: [{ id: "cloth_count", label: "Total clothes", type: "number", value: 0 }], goal: { of: "so_far", target: "cloth_count" },
     });
     expect([zero.goal, zero.settings]).toEqual([undefined, []]);
+  });
+
+  it("keeps money owed when the clothes go back, until it is paid", () => {
+    const pieces = { id: "pieces", label: "Pieces", type: "number" };
+    const returned = { id: "returned", label: "Returned", type: "yesno" };
+    const list = appOf({
+      kind: "list", fields: [person, pieces, sold, returned],
+      totals: [{ label: "Money owed", op: "sum", plus: ["sold"], period: "all", where: { field: "returned", is: false } }],
+    });
+    expect(list.totals[0]!.where).toEqual({ field: "paid", is: false });
+    expect(list.fields.at(-1)).toMatchObject({ id: "paid", type: "yesno" });
+
+    const jobs = (doneLabel: string) =>
+      appOf({
+        kind: "jobs", fields: [person, sold, { id: "due", label: "Due", type: "date" }], jobs: { due: "due", doneLabel },
+        totals: [{ label: "Unpaid", op: "sum", plus: ["sold"], period: "all", where: { field: "done", is: false } }],
+      }).totals[0]!.where;
+    expect(jobs("Returned")).toEqual({ field: "paid", is: false });
+    expect(jobs("Mark paid")).toEqual({ field: "done", is: false });
+  });
+
+  it("works out a split when every number was already said", () => {
+    const n = (id: string, type: string, value: number) => ({ id, label: id, type, value });
+    const app = appOf({
+      kind: "formula", settings: [n("rent", "money", 24000), n("people", "number", 3), n("fixed", "money", 10000)],
+      fields: [{ id: "each", label: "Each of the others", type: "money", formula: "(rent - fixed) / (people - 1)" }], totals: [],
+    });
+    expect(withComputed(app, {}, { rent: 24000, people: 3, fixed: 10000 }).each).toBe(7000);
+  });
+
+  it("opens a plain list instead of a dead end", () => {
+    const broken = { app: { kind: "list", name: "Bills", lang: "en-IN", icon: "notebook", action: { label: "Add" }, fields: [person, sold, { id: "x", label: "X", type: "money", formula: "nope" }], totals: [{ label: "Bad", op: "wat" }] } };
+    const plain = plainList(broken, "bills");
+    expect(plain?.app?.fields.map((f) => f.id)).toEqual(["who", "sold"]);
+    expect(plain?.app?.totals).toEqual([]);
+    expect(plain?.notice).toContain("does not work out");
+    expect(plainList({ app: { ...broken.app, fields: [person] } }, "x")).toBeNull();
   });
 
   it("knows income is money in every language", () => {

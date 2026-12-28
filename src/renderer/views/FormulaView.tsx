@@ -367,7 +367,7 @@ export function FormulaView({
       />
 
       <main class="wu-body">
-        <section class="wu-formula-card">
+        <section class="wu-formula-card" hidden={typedFields.length === 0}>
           {typedFields.map((f) => renderTypedField(f))}
 
           {missingHint && (
@@ -434,15 +434,17 @@ export function FormulaView({
 
       <div class="wu-dock">
         <div class="wu-dock-row">
-          <button
-            type="button"
-            class="wu-main-btn"
-            disabled={saving}
-            onClick={() => void handleKeep()}
-          >
-            <UiIcon name="check" size={24} />
-            <span>{strings.keepThis}</span>
-          </button>
+          {typedFields.length > 0 && (
+            <button
+              type="button"
+              class="wu-main-btn"
+              disabled={saving}
+              onClick={() => void handleKeep()}
+            >
+              <UiIcon name="check" size={24} />
+              <span>{strings.keepThis}</span>
+            </button>
+          )}
           {micSlot}
         </div>
       </div>

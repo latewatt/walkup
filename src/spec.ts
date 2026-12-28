@@ -600,7 +600,11 @@ export const AppSpecSchema = z
         (f) => f.formula === undefined && (f.type === "number" || f.type === "money"),
       );
       const hasComputed = spec.fields.some((f) => f.formula !== undefined);
-      if (!hasTypedNumeric) {
+      // Everything may be stated already ("rent 24000 between 3, one pays 10000")
+      const enoughStated =
+        spec.fields.every((f) => f.formula !== undefined) &&
+        spec.settings.filter((x) => x.type === "number" || x.type === "money").length >= 2;
+      if (!hasTypedNumeric && !enoughStated) {
         ctx.addIssue({
           code: "custom",
           path: ["fields"],

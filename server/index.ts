@@ -238,6 +238,8 @@ export interface RequestLogEntry {
   speechMs?: number;
   designMs?: number;
   checkMs?: number;
+  /** What came out, e.g. "list/hi-IN/totals=2/notice". Never words from the request or the app. */
+  result?: string;
 }
 
 export interface ServerOptions {
@@ -366,6 +368,7 @@ export function createServerApp(options: ServerOptions = {}): Hono {
       speechMs?: number;
       designMs?: number;
       checkMs?: number;
+      result?: string;
     },
   ): void {
     const entry: RequestLogEntry = {
@@ -395,6 +398,7 @@ export function createServerApp(options: ServerOptions = {}): Hono {
         `speech_ms=${Math.max(0, Math.round(extra.speechMs ?? 0))}`,
         `design_ms=${Math.max(0, Math.round(extra.designMs ?? 0))}`,
         `check_ms=${Math.max(0, Math.round(extra.checkMs ?? 0))}`,
+        `result=${extra.result ?? "none"}`,
       );
     }
     logger(parts.join(" "), entry);
@@ -1053,6 +1057,7 @@ export function createServerApp(options: ServerOptions = {}): Hono {
         let checkMs = 0;
         let callsMade = 0;
         let transcriptWords = 0;
+        let resultShape = "none";
         let savedApp = false;
 
         try {
@@ -1201,6 +1206,9 @@ export function createServerApp(options: ServerOptions = {}): Hono {
           }
 
           outcomeCode = reply.outcome;
+          resultShape = reply.app
+            ? `${reply.app.kind}/${reply.app.lang}/totals=${reply.app.totals.length}${reply.notice ? "/notice" : ""}${reply.question ? "/question" : ""}`
+            : `none/${reply.outcome}`;
           emit({
             type: "reply",
             reply,
@@ -1245,6 +1253,7 @@ export function createServerApp(options: ServerOptions = {}): Hono {
               speechMs,
               designMs,
               checkMs,
+              result: resultShape,
             },
           );
           controller.close();
@@ -1283,7 +1292,7 @@ export function createServerApp(options: ServerOptions = {}): Hono {
           outcome,
         };
         const extra = meta
-          ? ` audio_bytes=${meta.audioBytes ?? 0} names_count=${meta.namesCount ?? 0} has_pending=${meta.hasPending ? 1 : 0}`
+          ? ` audio_bytes=${meta.audioBytes ?? 0} names_count=${meta.namesCount ?? 0} has_pending=${meta.hasPending ? 1 : 0} app=${meta.app ?? "none"}`
           : "";
         const line = `${entry.time} method=${entry.method} path=${entry.path} cost=${entry.costInr.toFixed(4)} duration_ms=${entry.durationMs}${extra} outcome=${entry.outcome}`;
         logger(line, entry);

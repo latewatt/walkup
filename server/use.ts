@@ -1353,7 +1353,7 @@ export interface UseRouteDeps {
     costInr: number,
     durationMs: number,
     outcome: string,
-    meta?: { audioBytes?: number; namesCount?: number; hasPending?: boolean },
+    meta?: { audioBytes?: number; namesCount?: number; hasPending?: boolean; app?: string },
   ) => void;
 }
 
@@ -1638,6 +1638,7 @@ export function createUseHandler(deps: UseRouteDeps) {
             audioBytes: audioBytes.byteLength,
             namesCount: namesCheck.names.length,
             hasPending: pendingCheck.pending !== null,
+            app: `${spec.kind}/${spec.lang}`,
           });
           controller.close();
         }
