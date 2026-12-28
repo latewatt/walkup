@@ -2379,7 +2379,7 @@ async function tellBest(opts: Parameters<typeof tell>[0]): Promise<TellResult> {
     if (!wish || asksSomething) return said.asks.length > 0 ? { ...first, command: { ...first.command, asks: said.asks } } : first;
   }
   // "Give me a tick for what is done", written down as if it were one more thing to do
-  if (doc && wish && !first.newDoc && first.renames.length === 0 && !asksSomething && first.rows.every((r) => Object.values(r.values).every((v) => typeof v === "string"))) {
+  if (doc && wish && !first.newDoc && first.renames.length === 0 && !asksSomething && first.rows.every((r) => Object.values(r.values).every((v) => typeof v === "string" || v === false))) {
     const parts = partsOf(doc);
     const changed = await tell({
       ...opts,
