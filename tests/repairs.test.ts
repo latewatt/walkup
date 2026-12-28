@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fitSentences, saysToday } from "../server/repairs";
+import { LABEL_MONEY_RE, fitSentences, saysToday } from "../server/repairs";
 import { dropBrokenTotals, findFreeCheckErrors, normalizeReplyInput } from "../server/understand";
 import { parseReply } from "../src/spec";
 
@@ -154,6 +154,13 @@ describe("shape repairs", () => {
     expect(
       errors({ kind: "list", fields: [person, sold], totals: [{ label: "Nearest due date", op: "latest", plus: ["sold"], period: "all" }] }),
     ).toContain("newest entry");
+  });
+
+  it("knows income is money in every language", () => {
+    for (const l of ["Total income", "मोट आमदनी", "एकूण उत्पन्न", "மொத்த வருமானம்", "మొత్తం ఆదాయం", "ಒಟ್ಟು ಆದಾಯ", "মোট আয়", "ആകെ വരുമാനം", "કુલ આવક", "ਕੁੱਲ ਆਮਦਨ", "ମୋଟ ଆୟ"]) {
+      expect(LABEL_MONEY_RE.test(l), l).toBe(true);
+    }
+    expect(LABEL_MONEY_RE.test("மொத்த வண்டிகள்")).toBe(false);
   });
 
   it("knows today from up to today", () => {

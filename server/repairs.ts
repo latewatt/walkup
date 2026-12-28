@@ -69,7 +69,7 @@ const LABEL_UP_TO_TODAY_RE =
   /(?:\b(?:till|until|up\s*to|as\s+of)\s+today\b|आज\s*(?:तक|पर्यंत)|आजपर्यंत|இன்று\s*வரை|ఈరోజు\s*వరకు|నేటి\s*వరకు|ಇಂದಿನವರೆಗೆ|ಇಂದಿನ\s*ವರೆಗೆ|আজ\s*পর্যন্ত|আজকে?\s*পর্যন্ত|આજ\s*સુધી|ഇന്ന്\s*വരെ|ഇന്നുവരെ|ਅੱਜ\s*ਤੱਕ|ଆଜି\s*(?:ପର୍ଯ୍ୟନ୍ତ|ଯାଏ))/iu;
 
 export const LABEL_MONEY_RE =
-  /(?:₹|\brs\b|\brupees?\b|\bamount\b|\bmoney\b|\bearnings?\b|\bcash\b|रकम|रक्कम|पैसे|रुपय|रुपए|कमाई|টাকা|পয়সা|பணம்|தொகை|ரூபாய்|డబ్బు|రూపాయ|ಹಣ|ರೂಪಾಯಿ|തുക|രൂപ|പണം|રકમ|રૂપિયા|પૈસા|ਪੈਸੇ|ਰੁਪਏ|ਰਕਮ|ଟଙ୍କା|ପଇସା)/iu;
+  /(?:₹|\brs\b|\brupees?\b|\bamount\b|\bmoney\b|\bearnings?\b|\bcash\b|\bincome\b|\brevenue\b|आमदनी|उत्पन्न|வருமான|ఆదాయ|ಆದಾಯ|আয়(?=\s|$)|വരുമാന|આવક|ਆਮਦਨ|ଆୟ(?=\s|$)|रकम|रक्कम|पैसे|रुपय|रुपए|कमाई|টাকা|পয়সা|பணம்|தொகை|ரூபாய்|డబ్బు|రూపాయ|ಹಣ|ರೂಪಾಯಿ|തുക|രൂപ|പണം|રકમ|રૂપિયા|પૈસા|ਪੈਸੇ|ਰੁਪਏ|ਰਕਮ|ଟଙ୍କା|ପଇସା)/iu;
 
 export function saysToday(label: string): boolean {
   return LABEL_TODAY_ONLY_RE.test(label) && !LABEL_UP_TO_TODAY_RE.test(label);
