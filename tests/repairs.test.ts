@@ -156,6 +156,18 @@ describe("shape repairs", () => {
     ).toContain("newest entry");
   });
 
+  it("does not aim for 20 taps when 20 was minutes", () => {
+    const counter = { items: [{ id: "session", label: "Session", step: 1, price: null }], reset: "daily" };
+    const goalOf = (id: string) =>
+      appOf({
+        kind: "counter", counter, fields: [], totals: [],
+        settings: [{ id, label: "Target", type: "number", value: 20 }], goal: { of: "so_far", target: id },
+      });
+    expect(goalOf("target_minutes").goal).toBeUndefined();
+    expect(goalOf("target_minutes").settings).toEqual([]);
+    expect(goalOf("target_rounds").goal).toBeDefined();
+  });
+
   it("knows income is money in every language", () => {
     for (const l of ["Total income", "मोट आमदनी", "एकूण उत्पन्न", "மொத்த வருமானம்", "మొత్తం ఆదాయం", "ಒಟ್ಟು ಆದಾಯ", "মোট আয়", "ആകെ വരുമാനം", "કુલ આવક", "ਕੁੱਲ ਆਮਦਨ", "ମୋଟ ଆୟ"]) {
       expect(LABEL_MONEY_RE.test(l), l).toBe(true);

@@ -158,6 +158,17 @@ export function repairShape(app: Obj, isPerPersonLabel: (label: string) => boole
     }
   }
 
+  // A length of time can't be the target for a number of taps or entries. Ids are always in English.
+  if (isObj(app.goal) && /(?:^|_)(?:min(?:ute)?s?|hours?|sec(?:ond)?s?|duration)(?:_|$)/.test(String(app.goal.target))) {
+    const goal = app.goal;
+    const of = objects(app.totals).find((t) => t.id === goal.of);
+    if (of ? of.op === "count" : app.kind === "counter") {
+      delete app.goal;
+      const rest = JSON.stringify({ ...app, settings: [] });
+      app.settings = objects(app.settings).filter((x) => x.id !== goal.target || rest.includes(String(x.id)));
+    }
+  }
+
   // The highest, average or latest of something that is not a number shows nothing
   if (Array.isArray(app.totals)) {
     const numeric = new Set(
