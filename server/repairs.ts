@@ -430,6 +430,16 @@ export function repairShape(app: Obj, isPerPersonLabel: (label: string) => boole
   if (app.fields === undefined && ["timer", "counter", "turns", "calculator"].includes(String(app.kind))) app.fields = [];
   if (app.totals === undefined) app.totals = [];
 
+  // "Total money" over an amount that got no box: the box was forgotten, and what it is for is plain
+  if (app.kind === "list" && Array.isArray(app.fields) && !objects(app.fields).some((f) => f.type === "money")) {
+    const ids = new Set(objects(app.fields).map((f) => f.id));
+    const names = new Set(objects(app.totals).flatMap((t) => (Array.isArray(t.plus) ? t.plus : [])).filter((id) => !ids.has(id)));
+    const [id] = names;
+    if (names.size === 1 && typeof id === "string" && /^(?:amount|price|money|cost|charged?|charges|fee|rate|rent|bill|total)(?:_\w+)?$/.test(id) && objects(app.fields).length < 8) {
+      app.fields = [...objects(app.fields), { id, label: AMOUNT[String(app.lang)] ?? "Amount", type: "money", required: false }];
+    }
+  }
+
   // A "counter" where they write down what it was and how much money is a list
   if (
     app.kind === "counter" &&

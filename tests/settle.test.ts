@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { isTopic, leftOut, sideSaid, squareWithWords, withoutUnsaidProduct } from "../server/settle";
 import type { AppDoc } from "../src/parts";
-import type { AppSpec } from "../src/spec";
+import { parseReply, type AppSpec } from "../src/spec";
+import { normalizeReplyInput } from "../server/understand";
 import type { TellRow } from "../src/tell-types";
 
 const balance = {
@@ -86,6 +87,27 @@ describe("price times how many", () => {
     expect(flat.totals[0]!.plus).toEqual(["price"]);
     for (const t of ["2 blouses, 400 each", "2 लीटर, 60 रुपये लीटर", "ಪ್ರತಿ ಲೀಟರ್ 60"]) expect(withoutUnsaidProduct(order, t)).toBe(order);
   });
+});
+
+describe("amounts without a place", () => {
+  it("a bare number is no thing somebody ordered", () => {
+    const rows = [row("Lakshmi", 1, undefined, { qty: 2 }), { part: "main", mode: "add", values: { item: "800" } } as TellRow];
+    squareWithWords(rows, list, "Lakshmi 2 blouse ₹800.");
+    expect(rows).toHaveLength(1);
+  });
+  it("a total over an amount that got no box gets the box", () => {
+    const app = { v: 1, kind: "list", name: "Orders", lang: "en-IN", icon: "shop", settings: [], fields: [{ id: "who", label: "Who", type: "person" }], totals: [{ id: "t", label: "Total", op: "sum", plus: ["charged"], minus: [], period: "all" }], action: { label: "Add" } };
+    const res = parseReply(normalizeReplyInput({ outcome: "app", app, question: null, notice: null, offer: null }));
+    expect(res.ok && res.value.app?.fields.map((f) => f.type)).toEqual(["person", "money"]);
+  });
+});
+
+it("a rate nobody gave never swallows the amounts", () => {
+  const spec = { v: 1, kind: "list", name: "Orders", lang: "en-IN", icon: "basket", settings: [{ id: "unit_price", label: "Price of one", type: "money", value: null }], fields: [{ id: "who", label: "Customer", type: "person" }, { id: "qty", label: "How many", type: "number" }, { id: "price", label: "Price", type: "money" }, { id: "total", label: "Total", type: "money", formula: "qty * unit_price" }], totals: [{ id: "all", label: "All", op: "sum", plus: ["total"], minus: [], period: "all" }], action: { label: "Add" } } as unknown as AppSpec;
+  const flat = withoutUnsaidProduct(spec, "Lakshmi 2 blouses 800");
+  expect(flat.settings).toEqual([]);
+  expect(flat.fields.map((f) => f.id)).toEqual(["who", "qty", "price"]);
+  expect(flat.totals[0]!.plus).toEqual(["price"]);
 });
 
 describe("who owes whom, said outright", () => {

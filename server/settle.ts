@@ -26,14 +26,19 @@ const PER_ONE_RE =
 export function withoutUnsaidProduct(spec: AppSpec, text: string): AppSpec {
   if (PER_ONE_RE.test(text)) return spec;
   const field = (id: string) => spec.fields.find((f) => f.id === id);
+  const empty = (id: string) => spec.settings.some((x) => x.id === id && x.value === null);
   for (const f of spec.fields) {
     const m = /^\s*(\w+)\s*\*\s*(\w+)\s*$/.exec(f.formula ?? "");
-    const price = m && [field(m[1]!), field(m[2]!)].find((x) => x?.type === "money" && x.formula === undefined);
+    const plain = spec.fields.filter((x) => x.type === "money" && x.formula === undefined);
+    const unset = m && (empty(m[1]!) || empty(m[2]!));
+    // Times a rate nobody gave, every amount would come out as nothing
+    const price = unset && plain.length === 1 ? plain[0] : m && [field(m[1]!), field(m[2]!)].find((x) => x?.type === "money" && x.formula === undefined);
     const count = m && [field(m[1]!), field(m[2]!)].find((x) => x?.type === "number" && x.formula === undefined);
-    if (!price || !count) continue;
+    if (!price || !(count || unset)) continue;
     const put = (ids: string[]) => [...new Set(ids.map((id) => (id === f.id ? price.id : id)))];
     const next = parseSpec({
       ...spec,
+      settings: spec.settings.filter((x) => !(unset && empty(x.id) && (x.id === m[1] || x.id === m[2]))),
       fields: spec.fields.filter((x) => x !== f).map((x) => (x === price ? { ...x, label: f.label } : x)),
       totals: spec.totals.map((t) => ({ ...t, plus: put(t.plus), minus: put(t.minus) })),
       ...(spec.group?.sum === f.id ? { group: { ...spec.group, sum: price.id } } : {}),
@@ -139,6 +144,8 @@ export function squareWithWords(rows: TellRow[], doc: AppDoc, text: string): voi
   // "2,000 every month" next to everybody's own 2,000 is nobody's row
   const nobody = rows.filter((r) => r.part !== PEOPLE_PART && boxOf(r.part) !== undefined && nameOf(r) === undefined);
   for (const r of nobody) {
+    // "800" written down as if it were a thing: the amount has no box, and that must be noticed
+    if (Object.values(r.values).every((v) => typeof v === "string" && /^[\d₹.,\s]+$/.test(v))) drop.add(r);
     const n = Object.values(r.values).filter((v): v is number => typeof v === "number");
     if (n.length === 0 && Object.keys(r.values).length === 0) drop.add(r);
     if (n.length > 0 && n.every((v) => rows.some((o) => o.part === r.part && nameOf(o) !== undefined && Object.values(o.values).includes(v))) && Object.values(r.values).every((v) => typeof v === "number")) drop.add(r);

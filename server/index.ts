@@ -87,6 +87,7 @@ export const MAX_JSON_SAY_BYTES = 4 * 1024;
 export const MAX_TEXT_CHARS = 500;
 /** Three quick calls, or one slow look */
 const UNFINISHED_DESIGN_INR = 0.06;
+const SLOW_DESIGN_MS = 4000;
 /** Two minutes of speech, already turned into text */
 export const MAX_SPOKEN_TEXT_CHARS = MAX_TELL_CHARS;
 
@@ -1400,8 +1401,10 @@ export function createServerApp(options: ServerOptions = {}): Hono {
             return;
           }
           const pending = Symbol("pending");
-          const early = told?.newDoc ? await Promise.race([design, new Promise<typeof pending>((r) => setTimeout(() => r(pending), 0))]) : await design;
-          const chatRes = early === pending ? null : early;
+          // Somebody who told their day is waiting for it. A design still being thought over is overtaken by a plainer one.
+          const patience = told?.newDoc ? 0 : first?.records && (first.parts?.length ?? 0) === 1 ? Math.max(0, SLOW_DESIGN_MS - (performance.now() - start)) : null;
+          const early = patience === null ? await design : await Promise.race([design, new Promise<typeof pending>((r) => setTimeout(() => r(pending), patience))]);
+          let chatRes = early === pending ? null : early;
           designLeft = chatRes === null && !page;
           totalCostInr += chatRes ? chatRes.costInr : page ? 0 : UNFINISHED_DESIGN_INR;
           designMs = chatRes?.designMs ?? 0;
@@ -1418,6 +1421,10 @@ export function createServerApp(options: ServerOptions = {}): Hono {
               },
               chatRes?.ok ? chatRes.reply.app : null,
             ).catch(() => null);
+            if (!told?.newDoc && chatRes === null) {
+              chatRes = await design;
+              designLeft = false;
+            }
           }
           if (plan) {
             totalCostInr += planSpent.costInr + (told?.costInr ?? 0);
