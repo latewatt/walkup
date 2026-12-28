@@ -146,6 +146,45 @@ export function repairShape(app: Obj, isPerPersonLabel: (label: string) => boole
     );
   }
 
+  // "20 minutes" is not "until 20:00". A length and an end time made from the same number is one length.
+  if (isObj(app.timer) && typeof app.timer.until === "string") {
+    const lengths = objects(app.timer.presets).map((p) => Number(p.seconds));
+    const [h, m] = app.timer.until.split(":").map(Number);
+    if (lengths.length > 0 && ((h === 0 && m === 0) || lengths.some((sec) => sec === h! * 60 + m! * 60 && (h === 0 || m === 0)))) {
+      delete app.timer.until;
+      delete app.timer.tomorrow;
+    } else if (h === 0 && m === 0) {
+      app.timer.tomorrow = true; // tonight's midnight is the start of tomorrow
+    }
+  }
+
+  // The highest, average or latest of something that is not a number shows nothing
+  if (Array.isArray(app.totals)) {
+    const numeric = new Set(
+      objects(app.fields).filter((f) => f.type === "number" || f.type === "money").map((f) => f.id),
+    );
+    const known = new Set(objects(app.fields).map((f) => f.id));
+    const rest = JSON.stringify([app.goal ?? null, objects(app.totals).map((t) => t.formula ?? null)]);
+    app.totals = app.totals.filter((t) => {
+      if (!isObj(t) || !PICK_ONE_OPS.has(String(t.op)) || !Array.isArray(t.plus)) return true;
+      const named = typeof t.id === "string" && rest.includes(t.id);
+      const useless = t.plus.length === 0 || t.plus.every((id) => known.has(id) && !numeric.has(id));
+      return named || !useless;
+    });
+
+    // A formula over money gives money
+    const money = new Set(
+      [...objects(app.fields), ...objects(app.settings)].filter((x) => x.type === "money").map((x) => x.id),
+    );
+    for (const t of objects(app.totals)) {
+      if (t.id && Array.isArray(t.plus) && t.plus.some((id) => money.has(id))) money.add(t.id);
+    }
+    for (const t of objects(app.totals)) {
+      if (t.op !== "formula" || t.unit != null || typeof t.formula !== "string") continue;
+      t.unit = (t.formula.match(/[A-Za-z_]\w*/g) ?? []).some((id) => money.has(id)) ? "money" : "number";
+    }
+  }
+
   // Adding up names can only mean how many entries there are
   const wordy = new Set(
     objects(app.fields).filter((f) => f.type === "text" || f.type === "person").map((f) => f.id),

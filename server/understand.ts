@@ -1822,6 +1822,10 @@ const LABEL_TOTAL_RE = /(?:\btotal\b|कुल|एकूण|মোট|மொத�
 const LABEL_SETTLES_RE =
   /(?:\bpay(?:ment)?s?\b(?!\s+for)|\bpaid\b(?!\s+for)|\bdeposit|\brepa(?:y|id)|\breceived?\b|जमा|भुगतान|चुका|वसूल|भरणा|भरले|জমা|পরিশোধ|শোধ|செலுத்த|கட்டிய|வசூல்|చెల్లిం|జమ|వసూల|ಪಾವತಿ|ಜಮಾ|ವಸೂಲ|അടച്ചു|അടവ്|ജമ|જમા|ચૂકવ|વસૂલ|ਜਮ੍ਹਾ|ਜਮ੍ਹਾਂ|ਭੁਗਤਾਨ|ਵਸੂਲ|ଜମା|ପରିଶୋଧ|ଅସୁଲ)/iu;
 
+const LABEL_NEXT_DUE_RE =
+  /(?:\b(?:due|deadline|next|nearest|upcoming)\b|ड्यू|डेडलाइन|अगल[ाीे]|पुढ(?:ील|चा|ची|चे)|அடுத்த|తదుపరి|తర్వాతి|ಮುಂದಿನ|পরের|পরবর্তী|അടുത്ത|આગળન|આગામી|ਅਗਲ|ପରବର୍ତ୍ତୀ)/iu;
+// A fee or a course belongs to each person. Field ids are always in English.
+const EACH_PERSON_OWN_ID_RE = /(?:^|_)(?:fees?|rent|class(?:es)?|lessons?|sessions?|courses?|emi|instal?lments?)(?:_|$)/;
 // "Fee given" is the customer paying, not a new debt
 const LABEL_FEE_GIVEN_RE =
   /(?=.*(?:\b(?:fees?|rent|instal?lments?|emi)\b|फीस|फ़ीस|किराय|किस्त|फी|ফি|ভাড়া|கட்டண|வாடகை|ఫీజు|అద్దె|ಶುಲ್ಕ|ಬಾಡಿಗೆ|ഫീസ്|വാടക|ફી|ભાડ|ਫੀਸ|ਕਿਰਾਇ|ଫି|ଭଡା))(?=.*(?:\bg[ai]ven?\b|दी|दिया|दिली|दिले|দিয়ে|দিল|கொடு|ఇచ్చ|ಕೊಟ್ಟ|കൊടു|આપ|ਦਿੱਤ|ଦେ))/iu;
@@ -1969,6 +1973,23 @@ export function findFreeCheckErrors(
       );
     }
 
+    if (op === "latest" && LABEL_NEXT_DUE_RE.test(label)) {
+      errors.push(
+        `app.totals[${idx}].label ("${label}"): op "latest" shows the number in the newest entry, not what is due or next. Leave this total out; entries with a date already show their date.`,
+      );
+    }
+    const each = op === "formula" ? /^\s*(\w+)\s*-\s*(\w+)\s*$/.exec(total.formula ?? "") : null;
+    if (
+      each &&
+      EACH_PERSON_OWN_ID_RE.test(each[1]!) &&
+      spec.settings.some((x) => x.id === each[1]) &&
+      spec.fields.some((f) => f.type === "person") &&
+      spec.totals.some((x) => x.id === each[2] && x.op === "sum" && x.where === undefined)
+    ) {
+      errors.push(
+        `app.totals[${idx}] ("${label}"): "${each[1]}" belongs to one person, but "${each[2]}" adds up everybody, so the answer is wrong as soon as there are two people. Make "${each[1]}" a field typed with each entry and show what is left with a computed field, or leave this total out.`,
+      );
+    }
     if ((op === "since" || op === "until") && LABEL_TOTAL_RE.test(label)) {
       errors.push(
         `app.totals[${idx}].label ("${label}"): op "${op}" is time from or to one date, not a total. For a total of time worked, let them type minutes or hours in a number field and "sum" it.`,
@@ -2183,7 +2204,7 @@ export function findFreeCheckErrors(
   }
 
   // 5b. Never count to tomorrow on a clock-time timer unless the request explicitly said tomorrow
-  if (spec.kind === "timer" && spec.timer?.until && spec.timer.tomorrow === true) {
+  if (spec.kind === "timer" && spec.timer?.until && spec.timer.until !== "00:00" && spec.timer.tomorrow === true) {
     const TOMORROW_REQ_RE =
       /(?:\btomorrow\b|कल|நாளை|రేపు|ನಾಳೆ|আগামীকাল|কাল|उद्या|કાલે|നാളെ|ਕੱਲ੍ਹ|କାଲି|کل)/iu;
     if (!TOMORROW_REQ_RE.test(checkTextSource)) {

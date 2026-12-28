@@ -112,6 +112,50 @@ describe("shape repairs", () => {
     expect(spare?.notice).toBeNull();
   });
 
+  it("does not turn 20 minutes into until 20:00, and keeps a real end time", () => {
+    const timer = (seconds: number, until: string) =>
+      appOf({ kind: "timer", fields: [], totals: [], timer: { mode: "down", presets: [{ label: "x", seconds }], until } }).timer;
+    expect(timer(1200, "20:00")?.until).toBeUndefined();
+    expect(timer(1500, "00:00")?.until).toBeUndefined();
+    expect(timer(1200, "23:42")?.until).toBe("23:42");
+    const midnight = appOf({ kind: "timer", fields: [], totals: [], timer: { mode: "down", presets: [], until: "00:00", tomorrow: false } });
+    expect(midnight.timer?.tomorrow).toBe(true);
+  });
+
+  it("drops a latest name, and knows a money formula", () => {
+    const app = appOf({
+      kind: "list", fields: [person, sold],
+      totals: [
+        { label: "Latest person", op: "latest", plus: ["who"], period: "all" },
+        { id: "all_sold", label: "Sold", op: "sum", plus: ["sold"], period: "all" },
+        { label: "Half", op: "formula", formula: "all_sold / 2", period: "all" },
+      ],
+    });
+    expect(app.totals.map((t) => t.label)).toEqual(["Sold", "Half"]);
+    expect(app.totals[1]!.unit).toBe("money");
+  });
+
+  it("refuses one person's fee less everybody's payments, and minutes called a due date", () => {
+    const errors = (app: Record<string, unknown>) => {
+      const r = reply(app);
+      if (!r.ok) throw new Error(r.errors.join("; "));
+      return findFreeCheckErrors(r.value, "").join(" ");
+    };
+    const left = (id: string) => ({
+      kind: "list", fields: [person, sold],
+      settings: [{ id, label: "Set", type: "money", value: null }],
+      totals: [
+        { id: "all_sold", label: "Sold", op: "sum", plus: ["sold"], period: "all" },
+        { label: "Left", op: "formula", formula: `${id} - all_sold`, unit: "money", period: "all" },
+      ],
+    });
+    expect(errors(left("monthly_fee"))).toContain("belongs to one person");
+    expect(errors(left("trip_budget"))).not.toContain("belongs to one person");
+    expect(
+      errors({ kind: "list", fields: [person, sold], totals: [{ label: "Nearest due date", op: "latest", plus: ["sold"], period: "all" }] }),
+    ).toContain("newest entry");
+  });
+
   it("knows today from up to today", () => {
     for (const l of ["Today's sales", "आज की कमाई", "இன்றைய மொத்த விற்பனை"]) expect(saysToday(l)).toBe(true);
     for (const l of ["Total up to today", "आज तक की कमाई", "இன்று வரை மொத்தம்", "Total"]) expect(saysToday(l)).toBe(false);
