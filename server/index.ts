@@ -68,6 +68,7 @@ import {
 import { createUseHandler } from "./use.js";
 import { planTell, standsAlone, tellFirst, MAX_TELL_CHARS, type TellResult } from "./tell.js";
 import { createTellHandler } from "./tell-route.js";
+import { isPage } from "./tell-prompt.js";
 import { createChangeHandler } from "./change.js";
 import { createPageReader, type PageReader } from "./page.js";
 import { createReadHandler } from "./read-route.js";
@@ -1350,7 +1351,9 @@ export function createServerApp(options: ServerOptions = {}): Hono {
                 planSpent,
               ).catch(() => null);
 
-          const design = textToReply(
+          // A notebook page is read line by line. Its lines are no wish, so the simple design would only guess.
+          const page = plan !== null && isPage(transcript);
+          const design = page ? new Promise<never>(() => undefined) : textToReply(
             transcript,
             detectedLang,
             effectivePrevious,
@@ -1366,18 +1369,25 @@ export function createServerApp(options: ServerOptions = {}): Hono {
           let told: TellResult | null = null;
           const first = plan ? await plan : null;
           const tellOpts = { text: transcript, lang: detectedLang, today: istDayKey(), client: sarvamClient };
-          if (first && standsAlone(first, transcript)) {
+          if (first && (page || standsAlone(first, transcript))) {
             // Its own parts are designed one by one, so there's no need to wait for the simple design
             told = await tellFirst({ ...tellOpts, plan: first }, null).catch(() => null);
+          }
+          if (page && !told?.newDoc) {
+            totalCostInr += planSpent.costInr + (told?.costInr ?? 0);
+            callsMade = planSpent.calls + (told?.calls ?? 0);
+            outcomeCode = "MODEL_FAILED";
+            emit({ type: "error", code: "MODEL_FAILED" });
+            return;
           }
           const pending = Symbol("pending");
           const early = told?.newDoc ? await Promise.race([design, new Promise<typeof pending>((r) => setTimeout(() => r(pending), 0))]) : await design;
           const chatRes = early === pending ? null : early;
           // Still running: counted at the most it can cost
-          totalCostInr += chatRes ? chatRes.costInr : UNFINISHED_DESIGN_INR;
+          totalCostInr += chatRes ? chatRes.costInr : page ? 0 : UNFINISHED_DESIGN_INR;
           designMs = chatRes?.designMs ?? 0;
           checkMs = chatRes?.checkMs ?? 0;
-          callsMade = chatRes?.calls ?? 1;
+          callsMade = chatRes?.calls ?? (page ? 0 : 1);
 
           if (first && !told) {
             // the simple design still stands when this fails

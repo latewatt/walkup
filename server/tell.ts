@@ -111,7 +111,7 @@ export async function planTell(
       spent,
     ).catch(() => null);
     const better = PlanSchema.safeParse(again?.value);
-    if (better.success && planProblems(better.data, opts).length < wrong.length && (better.data.parts?.length ?? 0) >= (plan.parts?.length ?? 0)) plan = better.data;
+    if (better.success && planProblems(better.data, opts).length < wrong.length && (better.data.parts?.length ?? 0) >= Math.min(plan.parts?.length ?? 0, 1)) plan = better.data;
   }
   // An English request never gets a Hindi title
   if (inferLangFromTranscript(opts.text, opts.lang ?? opts.doc?.lang) === "en-IN") {
@@ -145,6 +145,9 @@ function planProblems(plan: TellPlan, opts: { text: string; lang: string | null;
   const alike = facts.filter((f) => f.id.includes("_") && facts.some((o) => o !== f && o.type === f.type && o.id.includes("_") && o.id.split("_")[0] === f.id.split("_")[0]));
   if (alike.length > 1) {
     out.push(`In people.facts, ${alike.map((f) => `"${f.id}"`).join(", ")} are the same fact about different persons. Every person has the same boxes: give ONE fact for each kind, with no person's name in any "id" or "label".`);
+  }
+  if ((plan.parts ?? []).filter((p) => p.money === "running").length > 1) {
+    out.push("What people take and what they pay back are ONE running account: give one part for both, or nobody's balance can be worked out.");
   }
   // Since when somebody lives or works there has to go somewhere
   const known = plan.people !== null || (opts.doc !== null && isPartsApp(opts.doc) && opts.doc.people !== undefined);
@@ -665,7 +668,7 @@ function isHeadOrTotal(line: string, top: boolean, rows: readonly TellRow[], nam
   // A date that reached no row isn't a heading any more
   if (WRITTEN_DATE_RE.test(normalizeIndicDigits(line)) && !rows.some((r) => Object.values(r.values).some((v) => typeof v === "string" && parseLocalDateKey(v) !== null))) return false;
   const dated = WRITTEN_DATE_RE.test(normalizeIndicDigits(line)) || missedMonths(line, []).length > 0;
-  if (numbers.length === 0 ? dated || top : dated && numbers.every((n) => n <= 31 || (n >= 2000 && n < 2100))) return true;
+  if (numbers.length === 0 ? dated || top : (dated || top) && numbers.every((n) => n <= 31 || (n >= 2000 && n < 2100))) return true;
   if (numbers.length === 0) return false;
   const sums = new Set<number>();
   const add = (key: string, n: number, by: Map<string, number>) => by.set(key, (by.get(key) ?? 0) + n);
@@ -1347,6 +1350,11 @@ export async function tellFirst(
   simple: AppSpec | null,
 ): Promise<TellResult | null> {
   const { plan } = opts;
+  // Whatever is written on a page is there to be kept
+  if (plan && isPage(opts.text)) {
+    plan.records = true;
+    plan.command = "";
+  }
   if (!plan || (!plan.records && (plan.parts?.length ?? 0) < 2)) return null;
   // An honest "I can't do that" stays one: two lists wouldn't make it true
   if (!simple && !plan.records) return null;
