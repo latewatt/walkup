@@ -1,0 +1,153 @@
+import { isPartsApp, partsOf, PEOPLE_PART, type AppDoc } from "../src/parts.js";
+import { loosePhoneticKey } from "../src/logic/names.js";
+import type { TellRow } from "../src/tell-types.js";
+import { extractNumbersFromTranscript, normalizeIndicDigits } from "./numbers.js";
+
+/**
+ * The last look at the rows of a first story, done by code: do they agree with
+ * the words said about each person? The model sometimes writes a payment nobody
+ * mentioned next to a debt, or the same debt twice.
+ */
+
+/** Words for money that was handed over */
+export const PAID_RE =
+  /\b(?:paid|pays?|gave|given|gives|returned|settled|cleared|received|deposited|de di\w*|diya|diye|jama|mila|mil gaya)\b|दे दि|दे दी|दिए|दिये|दिया|दी(?![\p{L}\p{M}])|चुका|लौटा|जमा|मिल ग|मिला|भर दि|दिले|दिली|दिला|भरले|দিয়ে|দিল|শোধ|জমা|পেয়ে|આપ્યા|આપી|આપ્ય|ચૂકવ|ભર્ય|જમા|ਦਿੱਤ|ਦੇ ਦਿ|ਜਮ੍ਹਾ|கொடுத்|குடுத்|தந்த|கட்டி|செலுத்|வந்துட|ఇచ్చ|కట్ట|చెల్లి|ಕೊಟ್ಟ|ಕಟ್ಟಿ|ಪಾವತಿ|ಕೊಟ್ಟು|തന്നു|കൊടുത്തു|അടച്ച|ଦେଲ|ଦେଇ|ଜମା/iu;
+/** "Has not paid", "still to give" */
+export const NOT_PAID_RE =
+  /\b(?:not|no|never|hasn'?t|haven'?t|didn'?t|yet|unpaid|pending|due|owes?|left|remaining|nahi|nahin|baki|baaki)\b|नहीं|नही|नाही|बाकी|बाक़ी|नहि|বাকি|দেয়নি|না(?![\p{L}\p{M}])|બાકી|નથી|ਨਹੀਂ|ਬਾਕੀ|இல்ல|பாக்கி|கொடுக்கல|குடுக்கல|தரல|கட்டல|కాదు|లేదు|బాకీ|ఇవ్వలే|కట్టలే|ಇಲ್ಲ|ಬಾಕಿ|ಕೊಟ್ಟಿಲ್ಲ|ಕಟ್ಟಿಲ್ಲ|ഇല്ല|ബാക്കി|തന്നില്ല|ନାହିଁ|ବାକି/iu;
+/** The work is ready. That says nothing about the money. */
+const READY_RE = /\b(?:done|ready|finished|completed|ho gaya|ho gaye|taiyar)\b|हो गए|हो गया|हो गई|तैयार|झाले|झाला|হয়ে গে|તૈયાર|થઈ ગય|ਤਿਆਰ|ਹੋ ਗ|முடிஞ்ச|ரெடி|தயார்|అయిపో|రెడీ|సిద్ధ|ಆಗಿದೆ|ಆಯ್ತು|ರೆಡಿ|ಮುಗಿ|തയ്യാർ|കഴിഞ്ഞു|ହୋଇଗ|ପ୍ରସ୍ତୁତ/iu;
+const ALL_RE = /\b(?:everyone|everybody|all|both|each)\b|सबने|सभी|दोनों|सगळ|दोघ|সবাই|বਧાએ|બધા|બંને|ਸਾਰ|ਦੋਵ|எல்லா|ரெண்டு பேர|అందర|ఇద్దర|ಎಲ್ಲ|ಇಬ್ಬರ|എല്ലാ|രണ്ടുപേര|ସମସ୍ତ/iu;
+
+/** Words that head an account. Nobody is called that. */
+const NOT_A_NAME_RE =
+  /(?<![\p{L}\p{M}])(?:tailor|maid|driver|teacher|milk|dairy|order|orders|दर्जी|टेलर|टेलरिंग|दूध|डेयरी|ड्राइवर|டெய்லர்|டைலர்|பால்|ಟೈಲರ್|ಹಾಲು|ಹಾಲಿನ|టైలర్|పాలు|দুধ|দর্জি|દૂધ|દરજી|ਦੁੱਧ|പാൽ|തയ്യൽ|society|building|apartments?|सोसाइटी|सोसायटी|accounts?|book|each|every|monthly|month|chit|fund|committee|rent|fees?|total|shop|tuition|maintenance|people|members?|tenants?|students?|customers?|everyone|हिसाब|खाता|किताब|हर|महीन\p{M}*|कमेटी|किराया|फीस|दुकान|उधार|कुल|सब|लोग|महिना|भाडे|हिशोब|হিসাব|প্রতি|মাস\p{M}*|ভাড়া|દર|મહિન\p{M}*|હિસાબ|ભાડું|ਹਿਸਾਬ|ਮਹੀਨ\p{M}*|ਹਰ|கணக்கு|கடை|சீட்டு|மாசம்|மாதம்|வாடகை|ஃபீஸ்|லெக்க|லெக்கம்|లెక్క|నెల|అద్దె|దుకాణం|చిట్|చీటీ|ಲೆಕ್ಕ|ತಿಂಗಳು|ಅಂಗಡಿ|ಬಾಡಿಗೆ|ಚೀಟಿ|ಫೀಸ್|കണക്ക്|മാസം|വാടക|ചിട്ടി|കട|ହିସାବ|ମାସ|ଭଡ଼ା)(?![\p{L}\p{M}])/iu;
+const JOIN_RE = /^(?:the|a|my|of|for|in|का|की|के|मेरा|मेरी|ची|चा|चे|এর|ની|નો|નું|ਦਾ|ਦੀ|ನ|\d+)$/iu;
+const wordsOf = (s: string) => s.split(/[^\p{L}\p{M}\p{N}]+/u).filter(Boolean);
+/** Only such words in it. "Raju shop" is still somebody. */
+export const isTopic = (name: string): boolean => {
+  const words = wordsOf(name);
+  return words.some((w) => NOT_A_NAME_RE.test(w)) && words.every((w) => NOT_A_NAME_RE.test(w) || JOIN_RE.test(w));
+};
+/** "Twenty people": how many there are, nothing to write down */
+export const GROUP_RE =
+  /\b(?:people|persons|members|tenants|students|children|kids|customers|workers|friends|families|houses|flats|log|bache|bacche)\b|लोग|सदस्य|किराएदार|बच्च|ग्राहक|दोस्त|जन(?![\p{L}\p{M}])|মানুষ|জন(?![\p{L}\p{M}])|લોકો|જણ|ਲੋਕ|ਜਣੇ|பேர்|வீடு|పిల్లల|మంది|ಜನ|ಮಕ್ಕಳ|ಮನೆ|പേര|ആളുകൾ|ଜଣ|ଲୋକ/iu;
+const key = (w: string) => loosePhoneticKey(w) || w.toLocaleLowerCase();
+
+/** Everything said from each mention of a name to the next mention of another */
+export function aboutEach(text: string, names: readonly string[]): Map<string, string> {
+  const at: { i: number; name: string }[] = [];
+  const firsts = names.map((name) => ({ name, first: wordsOf(name).map(key) }));
+  for (const m of text.matchAll(/[\p{L}\p{M}\p{N}]+/gu)) {
+    const k = key(m[0]);
+    const hit =
+      firsts.find((n) => n.first.includes(k)) ??
+      // With an ending stuck to it: "ராஜுவுக்கு", "राहुलने"
+      firsts.find((n) => n.name.length >= 3 && m[0].toLocaleLowerCase().startsWith(n.name.toLocaleLowerCase().replace(/\p{M}$/u, "")));
+    if (hit && at.at(-1)?.name !== hit.name) at.push({ i: m.index, name: hit.name });
+  }
+  const out = new Map<string, string>();
+  at.forEach((a, n) => out.set(a.name, `${out.get(a.name) ?? ""} ${text.slice(a.i, at[n + 1]?.i ?? text.length)}`.trim()));
+  return out;
+}
+
+const saidTimes = (n: number, text: string): number => {
+  const digits = normalizeIndicDigits(text).replace(/(?<=\d),(?=\d)/g, "").match(/\d+(?:\.\d+)?/g) ?? [];
+  const written = digits.filter((d) => Number(d) === n).length;
+  return written || (extractNumbersFromTranscript(text).has(n) ? 1 : 0);
+};
+
+function known(row: TellRow, box: string): void {
+  const unsure = (row.unsure ?? []).filter((u) => u !== box);
+  if (unsure.length > 0) row.unsure = unsure;
+  else delete row.unsure;
+}
+
+export function squareWithWords(rows: TellRow[], doc: AppDoc, text: string): void {
+  const boxOf = (part: string) => {
+    const spec = partsOf(doc).find((p) => p.id === part)?.spec;
+    return spec?.balance?.person ?? spec?.fields.find((f) => f.type === "person")?.id;
+  };
+  const nameOf = (r: TellRow) => (r.part === PEOPLE_PART ? r.values.name : r.values[boxOf(r.part) ?? ""]);
+  const names = [...new Set(rows.map(nameOf))].filter((v): v is string => typeof v === "string" && v !== "");
+  const about = aboutEach(text, names);
+  const inRows = new Set(rows.flatMap((r) => Object.values(r.values)).filter((v): v is number => typeof v === "number"));
+  const everybodyPaid = text.split(/[.।!?;\n]+/u).some((s) => ALL_RE.test(s) && PAID_RE.test(s) && !NOT_PAID_RE.test(s));
+  const drop = new Set<TellRow>();
+  const add: [TellRow, TellRow][] = [];
+
+  for (const { id, spec } of partsOf(doc)) {
+    const who = boxOf(id);
+    if (!who) continue;
+    const balance = spec.kind === "balance" ? spec.balance : undefined;
+    const amount = balance?.amount ?? spec.fields.find((f) => f.type === "money" && f.formula === undefined)?.id;
+    if (!amount) continue;
+    for (const name of names) {
+      const said = about.get(name);
+      const own = rows.filter((r) => r.part === id && r.mode === "add" && r.values[who] === name);
+      if (!said || own.length === 0) continue;
+
+      // "Kiran 1500 pending" is one debt, however often it came back
+      own.forEach((r, i) => {
+        const n = r.values[amount];
+        if (typeof n !== "number") return;
+        const before = own.slice(0, i).filter((o) => !drop.has(o) && o.direction === r.direction && o.values[amount] === n && Object.entries(r.values).every(([k, v]) => o.values[k] === undefined || o.values[k] === v));
+        if (before.length >= Math.max(1, saidTimes(n, said))) drop.add(r);
+      });
+      const paidWord = PAID_RE.test(said) || everybodyPaid;
+
+      if (!balance) {
+        // "Rekha's two blouses, 700 rupees, are ready": ready is not paid
+        const box = spec.fields.find((f) => f.type === "yesno" && spec.totals.some((t) => t.where?.field === f.id && t.where.is === false && t.plus[0] === amount))?.id;
+        if (!box) continue;
+        if (!paidWord && READY_RE.test(said)) for (const r of own) if (r.values[box] === true) r.values[box] = false;
+        // The same rent as paid and as not paid: their words say which
+        for (const r of own) {
+          const n = r.values[amount];
+          const other = own.find((o) => o !== r && !drop.has(o) && !drop.has(r) && o.values[amount] === n && typeof o.values[box] === "boolean" && o.values[box] !== r.values[box]);
+          if (!other || typeof n !== "number" || typeof r.values[box] !== "boolean" || saidTimes(n, said) !== 1) continue;
+          const clause = said.split(/[.।!?;\n]+/u).find((c) => saidTimes(n, c) > 0) ?? said;
+          const isPaid = PAID_RE.test(clause) && !NOT_PAID_RE.test(clause);
+          drop.add(r.values[box] === isPaid ? other : r);
+        }
+        continue;
+      }
+      const left = own.filter((r) => !drop.has(r));
+      const gave = left.filter((r) => r.direction === "gave");
+      const got = left.filter((r) => r.direction === "got");
+      const n = gave[0]?.values[amount];
+      if (gave.length === 1 && got.length === 1 && typeof n === "number" && got[0]!.values[amount] === n) {
+        // "Took goods for 500": nobody said it was paid
+        if (!paidWord) {
+          drop.add(got[0]!);
+          known(gave[0]!, amount);
+          continue;
+        }
+        // "1,500 rupees, gave 500 advance": 1,500 was due, not 500
+        const more = [...extractNumbersFromTranscript(said)].filter((m) => m > n && m >= 20 && !inRows.has(m));
+        if (more.length === 1 && saidTimes(n, said) === 1) {
+          gave[0]!.values[amount] = more[0]!;
+          known(gave[0]!, amount);
+          continue;
+        }
+        // The advance is already kept with the person
+        const kept = rows.find((r) => r.part === PEOPLE_PART && r.values.name === name);
+        const facts = isPartsApp(doc) ? (doc.people?.facts ?? []) : [];
+        if (kept && saidTimes(n, said) === 1 && facts.some((f) => f.type === "money" && /advance|deposit|अडवांस|एडवांस|अग्रिम|डिपॉ|அட்வான்ஸ்|ಅಡ್ವಾನ್ಸ್|అడ్వాన్స్|അഡ്വാൻസ്/iu.test(`${f.id} ${f.label}`) && kept.values[f.id] === n)) {
+          drop.add(gave[0]!);
+          drop.add(got[0]!);
+          continue;
+        }
+        // "Anu 1500, paid": the 1,500 was said, so there is nothing to ask about it
+        if (saidTimes(n, said) > 0) known(gave[0]!, amount);
+        continue;
+      }
+      // "1,000 a month. Babu has paid": his thousand came in
+      if (gave.length === 1 && got.length === 0 && typeof n === "number" && PAID_RE.test(said) && !NOT_PAID_RE.test(said) && extractNumbersFromTranscript(said).size === 0) {
+        add.push([gave[0]!, { ...gave[0]!, values: { ...gave[0]!.values }, direction: "got" }]);
+      }
+    }
+  }
+  for (const [after, row] of add) rows.splice(rows.indexOf(after) + 1, 0, row);
+  for (let i = rows.length - 1; i >= 0; i -= 1) if (drop.has(rows[i]!)) rows.splice(i, 1);
+}

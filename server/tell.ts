@@ -26,6 +26,7 @@ import {
   ROWS_SYSTEM_PROMPT,
 } from "./tell-prompt.js";
 import { withoutRecords } from "./redact.js";
+import { GROUP_RE, isTopic, squareWithWords } from "./settle.js";
 import { inferLangFromTranscript, isGenuineCannotRequest, textToReply, wholeSpokenNumbers } from "./understand.js";
 import { asHeard, extractJsonObject, pickTimerPreset, resolveNameWithSafety, textToUseAction, validateUseAction, wasTextSaid } from "./use.js";
 
@@ -286,6 +287,15 @@ export interface BuiltDoc {
   failed: string[];
 }
 
+const WAGE_RE = /\b(?:salary|salaries|wages?|maid|pagar|tankhwah)\b|वेतन|तनख|पगार|मजदूरी|मज़दूरी|বেতন|મજૂરી|પગાર|ਤਨਖਾਹ|சம்பள|జీత|ಸಂಬಳ|ശമ്പള|ଦରମା/iu;
+/** "Who (Sharma), litres (Sharma), who (Verma), litres (Verma)": boxes for each person instead of a row for each */
+export function boxesForEachPerson(spec: AppSpec): boolean {
+  if (spec.fields.filter((f) => f.type === "person").length < 2) return false;
+  const ends = spec.fields.map((f) => f.id.split("_")).filter((p) => p.length > 1).map((p) => p.at(-1)!);
+  return new Set(ends.filter((e, i) => ends.indexOf(e) !== i)).size >= 2;
+}
+const LIST_SHAPE = " (a list: one row for each thing or person, with a person box for whose it is)";
+
 const KEEPS_BOXES = new Set<AppSpec["kind"]>(["list", "balance", "jobs"]);
 
 /** Turns the plan into a complete, checked design. Every part goes through the same path as a one-part app. */
@@ -306,11 +316,18 @@ export async function buildDoc(
   const people = cleanPeople(plan.people, beforePeople, opts.text);
   const paidPart = plan.parts?.find((p) => p.money === "paid_or_not");
   const before = doc ? partsOf(doc) : [];
-  const wanted = plan.parts ?? before.map((p) => ({ id: p.id, name: "", need: "", edit: "", money: "none" as const, tick: false }));
+  const wanted: NonNullable<TellPlan["parts"]> = plan.parts ? [...plan.parts] : before.map((p) => ({ id: p.id, name: "", need: "", edit: "", money: "none" as const, tick: false }));
   const editedCount = wanted.filter((w) => w.id && w.edit).length;
   const changes: string[] = [];
   const failed: string[] = [];
   const passedOn = new Map<string, string>();
+
+  // What the owner pays a maid or a driver isn't money that is owed to him
+  const wage = (w: (typeof wanted)[number]) => !w.id && w.money === "paid_or_not" && WAGE_RE.test(`${w.name} ${w.need}`);
+  for (const w of wanted.filter(wage)) {
+    const advance = wanted.some((o) => o !== w && o.money === "running");
+    if (advance && people?.facts.some((f) => f.type === "money" && !ADVANCE_RE.test(`${f.id} ${f.label}`))) wanted.splice(wanted.indexOf(w), 1);
+  }
 
   const made = await Promise.all(
     wanted.map(async (w): Promise<AppPart | null> => {
@@ -347,10 +364,13 @@ export async function buildDoc(
         w.money === "paid_or_not" && people?.facts.some((f) => ADVANCE_RE.test(`${f.id} ${f.label}`))
           ? s.split(/\s+/).filter((t) => !ADVANCE_RE.test(t)).join(" ")
           : s;
+      let shape = "";
+      /** One bill, or boxes named after people, can't hold what several people did */
+      const unfit = (s: AppSpec | null) => plan.records && (boxesForEachPerson(s!) || s!.kind === "calculator");
       const design = async () => {
         // One thing said briefly: their own words hold items and prices a summary may lose
         const wish = !doc && wanted.length === 1 && opts.text.split(/\s+/).length <= 40 && !plan.records ? opts.text : w.need;
-        const got = await textToReply(`${rentOnly(wish)}${MONEY_SHAPE[w.money]}${w.tick && w.money === "none" ? TICK_SHAPE : ""}${people ? " (with one box for the person's name)" : ""}`, doc?.lang ?? opts.lang, null, {
+        const got = await textToReply(`${rentOnly(wish)}${MONEY_SHAPE[w.money]}${w.tick && w.money === "none" ? TICK_SHAPE : ""}${shape}${people ? " (with one box for the person's name)" : ""}`, doc?.lang ?? opts.lang, null, {
           client,
           // Tried again below when it's no good: quicker than one slow look, and it says as much
           retryReasoningEffort: "none",
@@ -360,7 +380,8 @@ export async function buildDoc(
         return got;
       };
       let res = await design();
-      if (!res.ok || !res.reply.app || (people && !withPersonBox(res.reply.app).fields.some((f) => f.type === "person")) || !keepsMoneyAs(res.reply.app, w.money) || (w.tick && w.money === "none" && !countsOpen(res.reply.app))) {
+      if (res.ok && res.reply.app && unfit(res.reply.app)) shape = LIST_SHAPE;
+      if (shape || !res.ok || !res.reply.app || (people && !withPersonBox(res.reply.app).fields.some((f) => f.type === "person")) || !keepsMoneyAs(res.reply.app, w.money) || (w.tick && w.money === "none" && !countsOpen(res.reply.app))) {
         const again = await design();
         if (again.ok && again.reply.app) res = again;
       }
@@ -606,6 +627,30 @@ export function checkRows(
     const v = id ? r.values[id] : undefined;
     if (id && typeof v === "string" && !names.includes(v) && /\d/.test(normalizeIndicDigits(v)) && (AGREED_RE.test(v) || ADVANCE_RE.test(v))) delete r.values[id];
   }
+  if (!isPage(text)) {
+    // "Committee account", "every month", "tailor" out of "a tailor's shop": what the app is about, not somebody in it
+    const about = [doc.name, ...partsOf(doc).map((p) => p.spec.name)].join(" ");
+    reply.rows = reply.rows.filter((r) => {
+      if (!r) return false;
+      const v = r.values[whoBox(r.part)];
+      if (typeof v === "string" && !names.includes(v)) {
+        if (isTopic(v)) return false;
+        if (r.part === PEOPLE_PART && Object.values(r.values).filter((x) => x !== null && x !== "").length === 1 && wasSaid(v, about)) return false;
+      }
+      // "1500 each" is no flat
+      const told = Object.values(r.values).filter((x) => x !== null && x !== undefined && x !== "");
+      return !told.some((x) => typeof x === "string" && x.split(/\s+/).length <= 3 && EACH_RE.test(x) && extractNumbersFromTranscript(x).size > 0);
+    });
+    sharedAmount(reply.rows as RawRow[], parts, whoBox, pieces);
+    // The model's piece numbers can be wrong. The piece with both the name and the number is the right one.
+    for (const r of reply.rows as RawRow[]) {
+      const v = r.values[whoBox(r.part)];
+      const n = Object.values(r.values).filter((x): x is number => typeof x === "number" && x > 0);
+      if (typeof v !== "string" || n.length === 0 || r.from.some((i) => wasSaid(v, pieces[i - 1] ?? ""))) continue;
+      const at = pieces.findIndex((p) => wasSaid(v, p) && n.some((x) => extractNumbersFromTranscript(p).has(x)));
+      if (at >= 0) r.from = [at + 1];
+    }
+  }
   const everybody = [...new Set(reply.rows.map((r) => r?.values[whoBox(r.part)]).filter((v): v is string => typeof v === "string" && v !== ""))];
 
   // Whom each piece is about: the names in it, or else whoever was named last before it
@@ -738,7 +783,7 @@ export function checkRows(
         continue;
       }
       const clean: TellRow["values"] = { name: known.name };
-      const unsure = r.unsure.filter((id) => people.facts.some((f) => f.id === id));
+      const unsure = r.unsure.filter((id) => id in values && people.facts.some((f) => f.id === id));
       for (const f of people.facts) {
         if (!(f.id in values)) continue;
         const v = cleanFact(f.type, values[f.id], text);
@@ -799,6 +844,32 @@ export function checkRows(
   }
 
   return { rows, ask: reply.ask, cannot: reply.cannot, seen, used, swapped };
+}
+
+type RawRow = z.infer<typeof RowSchema>;
+
+/** "5,000 a month. Joseph paid. Thomas has not.": the one amount said for all of them belongs to each */
+function sharedAmount(rows: RawRow[], parts: ReadonlyMap<string, AppSpec>, whoBox: (part: string) => string, pieces: readonly string[]): void {
+  const names = rows.map((r) => r.values[whoBox(r.part)]).filter((v): v is string => typeof v === "string" && v !== "");
+  // "Society maintenance is 1500 each. Mehta paid.": what is owed, not one more person who owes it
+  for (let i = rows.length - 1; i >= 0; i -= 1) {
+    const v = rows[i]!.values[whoBox(rows[i]!.part)];
+    if (typeof v !== "string" || names.length < 3) continue;
+    const at = pieces.filter((p) => wasSaid(v, p));
+    if (at.length === 1 && EACH_RE.test(at[0]!) && extractNumbersFromTranscript(at[0]!).size > 0 && !names.some((n) => n !== v && wasSaid(n, at[0]!))) {
+      rows.splice(i, 1);
+      names.splice(0, names.length, ...names.filter((n) => n !== v));
+    }
+  }
+  const shared = new Set(pieces.filter((p) => (AGREED_RE.test(p) || EACH_RE.test(p)) && !names.some((n) => wasSaid(n, p))).flatMap((p) => [...extractNumbersFromTranscript(p)].filter((n) => n >= 50)));
+  if (shared.size !== 1) return;
+  const each = [...shared][0]!;
+  for (const r of rows) {
+    const spec = parts.get(r.part);
+    const box = spec && paidBoxes(spec);
+    if (!box || r.mode === "update" || r.values[box.amount] !== undefined || typeof r.values[box.paid] !== "boolean" || !names.includes(String(r.values[whoBox(r.part)]))) continue;
+    r.values[box.amount] = each;
+  }
 }
 
 function onlyTicks(spec: AppSpec, values: TellRow["values"], names: readonly string[]): boolean {
@@ -1183,7 +1254,7 @@ function saysMore(piece: string, rows: readonly TellRow[]): boolean {
 
 /** Words for what is agreed each month */
 const AGREED_RE =
-  /\b(?:fees?|rent|salary|wages?|monthly|per month|a month|kiraya|tankhwah|pagar)\b|फीस|फ़ीस|किराय|भाड|पगार|तनख|वेतन|महीने का|மாத|கட்டண|வாடகை|சம்பள|ஃபீஸ்|ఫీజు|అద్దె|జీత|నెల|ಬಾಡಿಗೆ|ಸಂಬಳ|ಶುಲ್ಕ|ಫೀಸ್|ತಿಂಗಳ|ফি|ভাড়া|বেতন|ફી|ભાડ|પગાર|ഫീസ്|വാടക|ശമ്പള|ਫੀਸ|ਫ਼ੀਸ|ਕਿਰਾਇਆ|ਤਨਖਾਹ|ଫି|ଭଡ଼ା|ଦରମା/iu;
+  /\b(?:fees?|rent|salary|wages?|monthly|per month|a month|kiraya|tankhwah|pagar)\b|फीस|फ़ीस|किराय|भाड|पगार|तनख|वेतन|महीन|மாத|மாச|கட்டண|வாடகை|சம்பள|ஃபீஸ்|ఫీజు|అద్దె|జీత|నెల|ಬಾಡಿಗೆ|ಸಂಬಳ|ಶುಲ್ಕ|ಫೀಸ್|ತಿಂಗಳ|ফি|ভাড়া|বেতন|ફી|ભાડ|પગાર|ഫീസ്|വാടക|ശമ്പള|ਫੀਸ|ਫ਼ੀਸ|ਕਿਰਾਇਆ|ਤਨਖਾਹ|ଫି|ଭଡ଼ା|ଦରମା/iu;
 const EACH_RE =
   /\b(?:each|both|all|every|everyone|dono|sabne|sab ne)\b|दोनों|सबने|सभी|हर एक|प्रत्येक|दोघ|सगळ|தலா|ஆளுக்கு|இருவர|ఇద్దర|తలా|ఒక్కొక్క|ಇಬ್ಬರ|ತಲಾ|ಎಲ್ಲ|দুজন|প্রত্যেক|সবাই|બંને|દરેક|બધા|രണ്ടുപേര|ഓരോ|എല്ലാ|ਦੋਵ|ਸਾਰ|ਹਰ|ଦୁହେଁ|ପ୍ରତ୍ୟେକ|ସମସ୍ତ/iu;
 
@@ -1820,7 +1891,7 @@ export async function readRows(
   // A payment with no day said is one of today, as with a tap on the button: nothing to look at
   const monthLeftOut = missedMonths(opts.text, rows).length > 0;
   for (const { id, spec } of partsOf(opts.doc)) {
-    if (monthLeftOut || (!spec.balance && !paidBoxes(spec))) continue;
+    if (monthLeftOut || (!spec.balance && !paidBoxes(spec) && (spec.kind !== "list" || opts.hasRecords.length > 0))) continue;
     const dates = new Set(spec.fields.filter((f) => f.type === "date").map((f) => f.id));
     for (const r of rows) {
       if (r.part !== id || !r.unsure) continue;
@@ -1830,6 +1901,7 @@ export async function readRows(
   }
   // On a page "jama 300" stands alone. A due nobody wrote would be an invented row.
   if (!page || !DEPOSIT_RE.test(opts.text)) debtBeforePayment(rows, opts.doc, opts.hasRecords, pieces);
+  if (!page && opts.hasRecords.length === 0) squareWithWords(rows, opts.doc, opts.text);
   dropBareNames(rows, opts.doc);
   // Somebody already in the app, named with nothing written down: show their own words instead
   if (opts.hasRecords.length > 0) {
@@ -1856,7 +1928,8 @@ export async function readRows(
   });
   // "Two tenants, Rahul and Vishal": both are in rows, and two is how many there are
   const people = new Set(namesIn());
-  const rest = missedNumbers(opts.text, rows).filter((n) => n !== people.size);
+  const groupSizes = new Set(pieces.filter((p) => GROUP_RE.test(p) && !/₹|\brs\b|rupee|रुप|ரூபா|రూపా|ರೂಪಾ|টাকা/iu.test(p)).flatMap((p) => [...extractNumbersFromTranscript(p)]).filter((n) => n <= 100));
+  const rest = missedNumbers(opts.text, rows).filter((n) => n !== people.size && !groupSizes.has(n));
   /** "Two tenants", "oh and a third one": how many there are, which the rows already show */
   const isCount = (p: string) => {
     const counted = [...extractNumbersFromTranscript(p)];
@@ -1867,7 +1940,7 @@ export async function readRows(
     missedMonths(p, []).some((m) => lostMonths.includes(m)) ||
     (missedNumbers(p, []).length === 0 &&
       !onlyNames(p, [...people]) &&
-      !(p.split(/\s+/).length <= 5 && isCount(p)));
+      !((p.split(/\s+/).length <= 5 || GROUP_RE.test(p)) && isCount(p)));
   /** "When did Neha join?" when that was said and is in her row */
   const facts = isPartsApp(opts.doc) ? (opts.doc.people?.facts ?? []).filter((f) => !ADVANCE_RE.test(`${f.id} ${f.label}`)) : [];
   const about = rows.filter((r) => r.part === PEOPLE_PART && typeof r.values.name === "string" && wasSaid(r.values.name, read.ask));
@@ -2088,18 +2161,20 @@ export async function tellFirst(
     // The simple design has no place for "still owes" when that is what they are talking about
     const need = plan.parts?.[0];
     const otherSide = need?.money === "running" && simple.balance !== undefined && simple.balance.side !== (need.owes === "me" ? "i_owe" : "they_owe");
-    const first = need && plan.records && (otherSide || !keepsMoneyAs(simple, need.money)) ? await planned() : null;
+    const first = need && plan.records && (otherSide || boxesForEachPerson(simple) || !keepsMoneyAs(simple, need.money)) ? await planned() : null;
     if (first && first.rows.length > 0 && lost(first) === 0) return first;
     const res = await tell({ ...base, doc: simple, plan: { ...plan, command: "", parts: null, people: null, renames: [] } });
     const names = res.rows.map((r) => r.values[whoIn(simple, r.part) ?? ""]).filter((v): v is string => typeof v === "string");
     const amounts = res.rows.flatMap((r) => Object.values(r.values)).filter((v): v is number => typeof v === "number");
     const whole = { ...res, newDoc: withoutRecords(simple, names, amounts), nothing: false };
-    if (!need || !plan.records || lost(whole) === 0) return whole;
+    // One bill can't hold what two people ordered
+    const oneBill = simple.kind === "calculator" && new Set(names).size > 1;
+    if (!need || !plan.records || (lost(whole) === 0 && !oneBill)) return whole;
     // An amount they said has no box here, so the design is made again around what they told
     const other = first ?? (await planned());
     const costInr = res.costInr + (other?.costInr ?? 0);
     const calls = res.calls + (other?.calls ?? 0);
-    return other && other.rows.length > 0 && lost(other) < lost(whole) ? { ...other, costInr, calls } : { ...whole, costInr, calls };
+    return other && other.rows.length > 0 && (lost(other) < lost(whole) || (oneBill && lost(other) <= lost(whole))) ? { ...other, costInr, calls } : { ...whole, costInr, calls };
   }
   const res = await tell({ ...base, doc: null, plan });
   if (twoPartsRefused) {

@@ -1,0 +1,51 @@
+import { describe, expect, it } from "vitest";
+import { isTopic, squareWithWords } from "../server/settle";
+import type { AppDoc } from "../src/parts";
+import type { TellRow } from "../src/tell-types";
+
+const balance = {
+  v: 1, kind: "balance", name: "x", lang: "en-IN", icon: "shop", settings: [],
+  fields: [{ id: "who", label: "Who", type: "person" }, { id: "amount", label: "Amount", type: "money" }],
+  totals: [{ id: "t", label: "Due", op: "balance", plus: [], minus: [], period: "all" }],
+  balance: { person: "who", amount: "amount", gave: "Took", got: "Paid", side: "they_owe" }, action: { label: "Add" },
+} as unknown as AppDoc;
+const list = {
+  v: 1, kind: "list", name: "x", lang: "en-IN", icon: "shop", settings: [],
+  fields: [{ id: "who", label: "Who", type: "person" }, { id: "amount", label: "Amount", type: "money" }, { id: "paid", label: "Paid", type: "yesno" }],
+  totals: [{ id: "t", label: "Due", op: "sum", plus: ["amount"], minus: [], period: "all", where: { field: "paid", is: false } }], action: { label: "Add" },
+} as unknown as AppDoc;
+const row = (who: string, amount: number, direction?: "gave" | "got", more: Record<string, unknown> = {}): TellRow => ({ part: "main", mode: "add", values: { who, amount, ...more } as TellRow["values"], ...(direction ? { direction } : {}) });
+const after = (rows: TellRow[], doc: AppDoc, text: string) => {
+  squareWithWords(rows, doc, text);
+  return rows.map((r) => [r.values.who, r.values.amount, r.direction ?? r.values.paid]);
+};
+
+describe("rows agree with what was said about each person", () => {
+  it("no payment nobody mentioned", () => {
+    const text = "ಅಂಗಡಿ ಸಾಲ ಬರೆಯಬೇಕು. Manju ₹500 ಸಾಲ ತಗೊಂಡ. Geetha ₹400 ತಗೊಂಡಳು.";
+    expect(after([row("Manju", 500, "gave"), row("Manju", 500, "got"), row("Geetha", 400, "gave"), row("Geetha", 400, "got")], balance, text)).toEqual([["Manju", 500, "gave"], ["Geetha", 400, "gave"]]);
+  });
+  it("a payment that was said stays", () => {
+    expect(after([row("Anu", 1500, "gave"), row("Anu", 1500, "got")], balance, "Anu fee 1500, paid.")).toHaveLength(2);
+    expect(after([row("Anu", 1500, "gave"), row("Anu", 1500, "got"), row("Raj", 1500, "gave"), row("Raj", 1500, "got")], balance, "Anu 1500 and Raj 1500. Everyone has paid.")).toHaveLength(4);
+  });
+  it("one debt said once is one row", () => {
+    expect(after([row("ಕಿರಣ್", 1500, "gave"), row("ಕಿರಣ್", 1500, "gave"), row("ದೀಪಾ", 1200, "gave")], balance, "ಕಿರಣ್ 1500 ಬಾಕಿ. ದೀಪಾ 1200 ಬಾಕಿ.")).toEqual([["ಕಿರಣ್", 1500, "gave"], ["ದೀಪಾ", 1200, "gave"]]);
+    expect(after([row("Ravi", 200, "gave"), row("Ravi", 200, "gave")], balance, "Ravi took 200, then Ravi took 200 again.")).toHaveLength(2);
+  });
+  it("price and advance", () => {
+    expect(after([row("கவிதா", 500, "gave"), row("கவிதா", 500, "got")], balance, "கவிதா 3 ப்ளவுஸ், 1500 ரூபாய், 500 அட்வான்ஸ் கொடுத்தாங்க.")).toEqual([["கவிதா", 1500, "gave"], ["கவிதா", 500, "got"]]);
+  });
+  it("an amount said for all, paid by one", () => {
+    expect(after([row("பாபு", 1000, "gave"), row("ரவி", 1000, "gave")], balance, "சீட்டு கணக்கு. மாசம் 1000. பாபு கொடுத்தாச்சு, ரவி கொடுக்கல.")).toEqual([["பாபு", 1000, "gave"], ["பாபு", 1000, "got"], ["ரவி", 1000, "gave"]]);
+  });
+  it("ready is not paid", () => {
+    const text = "सीमा का 1 सूट, 900 रुपये, कल देना है। रेखा के 2 ब्लाउज़, 700 रुपये, हो गए।";
+    expect(after([row("सीमा", 900, undefined, { paid: false }), row("रेखा", 700, undefined, { paid: true })], list, text)).toEqual([["सीमा", 900, false], ["रेखा", 700, false]]);
+    expect(after([row("रेखा", 700, undefined, { paid: true })], list, "रेखा के 700 रुपये मिल गए।")).toEqual([["रेखा", 700, true]]);
+  });
+  it("what an account is about is nobody's name", () => {
+    for (const t of ["Chit fund", "कमेटी का हिसाब", "हर महीने", "சீட்டு கணக்கு"]) expect(isTopic(t)).toBe(true);
+    for (const t of ["Raju shop", "सुनीता", "Hari", "Gupta traders", "ರವಿ"]) expect(isTopic(t)).toBe(false);
+  });
+});
