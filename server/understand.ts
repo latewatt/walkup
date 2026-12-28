@@ -1720,7 +1720,7 @@ export function findWrongScriptErrors(
 const LABEL_DAYS_RE =
   /(?:\bdays?\b|दिन|दिवस|ದಿನ|நாள்|நாட்கள்|రోజు|రోజులు|দিন|દિવસ|ദിവസം|ਦਿਨ)/iu;
 const LABEL_LEFT_RE =
-  /(?:\bleft\b|\bremaining\b|बाकी|बचा|बचे|उरलेले|ಬಾಕಿ|ಉಳಿದ|மீதி|பாக்கி|మిగిలిన|బాకీ|বাকি|બાકી|ബാക്കി|ਬਾਕੀ)/iu;
+  /(?:\bleft\b|\bremaining\b|बाकी|बचा|बचे|उरलेले|ಬಾಕಿ|ಉಳಿದ|மீதி|மீதமுள்ள|பாக்கி|మిగిలిన|బాకీ|বাকি|બાકી|ബാക്കി|ਬਾਕੀ)/iu;
 const LABEL_SHARE_RE =
   /(?:\bshare\b|\bper\s+person\b|\beach\s+person\b|\beach\s+pays\b|प्रति\s*व्यक्ति|हिस्सा|वाटा|ಒಬ್ಬರಿಗೆ|பங்கு|ஆளுக்கு|ఒక్కొక్కరికి|ভাগে|জনপ্রতি|દરેકનો|ભાગ|ഒരാൾക്ക്|ਹਰ\s*ਇੱਕ)/iu;
 const LABEL_AVERAGE_RE =
@@ -2212,8 +2212,17 @@ export function findFreeCheckErrors(
 
   // The nearest or latest date comes from the entries, never from a box filled in by hand
   const entryDate = spec.fields.find((f) => f.type === "date");
+  // The day something was written down is over. A countdown runs to a date of its own.
+  const isLogDate = (id: string) =>
+    /(?:^|_)(?:study|studied|entry|log|logged|visit|read|reading|work|worked|session|practice|today|paid|spent)(?:_|$)/.test(id);
   if (entryDate) {
     for (const t of spec.totals) {
+      if (t.op === "until" && t.field && isLogDate(t.field) && spec.fields.some((f) => f.id === t.field)) {
+        errors.push(
+          `app.totals ("${t.label}"): "${t.field}" is the day an entry was written, which is already past. Count down to a "date" setting with value null that the user fills in once.`,
+        );
+      }
+      if (t.op === "until" && isLogDate(entryDate.id)) continue;
       const setting = spec.settings.find((s) => s.id === t.field);
       if ((t.op === "until" || t.op === "since") && setting && setting.value === null) {
         errors.push(
@@ -3392,7 +3401,9 @@ export async function textToReply(
     const plan = (parsedJson.value as { plan?: { each_time?: unknown } } | null)?.plan;
     const wanted = Array.isArray(plan?.each_time) ? plan.each_time.filter((x) => typeof x === "string" && x.trim()) : [];
     const kept = candidate.app
-      ? candidate.app.fields.filter((f) => f.formula === undefined).length
+      ? candidate.app.fields.filter((f) => f.formula === undefined).length +
+        // A date the person fills in once counts too
+        candidate.app.settings.filter((x) => x.type === "date" && x.value === null).length
       : 0;
     if (attempt === 1 && candidate.app && ["list", "jobs"].includes(candidate.app.kind) && wanted.length > kept + (candidate.app.kind === "jobs" ? 1 : 0)) {
       cannotGuardErrors.push(

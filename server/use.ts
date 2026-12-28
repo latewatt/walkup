@@ -1315,6 +1315,12 @@ export function droppedNumberBoxes(
     return [...extractNumbersFromTranscript(transcript)].some((n) => n >= 10 && !isNumberInTranscript(n, action.lookup.name!))
       ? [spec.balance!.amount] : [];
   }
+  // "Split a 1200 bill" gives a calculator its number
+  if (action.do === "ask" && spec.kind === "formula" && !/[?？]/.test(transcript)) {
+    return [...extractNumbersFromTranscript(transcript)].some((n) => n >= 10)
+      ? spec.fields.filter((f) => f.formula === undefined && (f.type === "money" || f.type === "number")).map((f) => f.id)
+      : [];
+  }
   if (action.do !== "add" || !/\p{Nd}/u.test(transcript)) return [];
   if (spec.kind === "counter" || spec.kind === "calculator") return [];
   const filled = action.entries.some((e) =>

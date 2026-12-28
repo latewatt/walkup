@@ -591,6 +591,15 @@ describe("shape repairs", () => {
     });
     expect(app.fields.map((f) => f.id)).toEqual(["bill", "each"]);
     expect(app.settings.map((x) => x.id)).toEqual(["people"]);
+    const trip = appOf({
+      kind: "formula", totals: [],
+      settings: [{ id: "petrol_price", label: "Petrol price", type: "money", value: null }],
+      fields: [
+        { id: "km", label: "Distance", type: "number" },
+        { id: "cost", label: "Cost", type: "money", formula: "km / 45 * petrol_price" },
+      ],
+    });
+    expect(trip.settings.map((x) => x.id)).toEqual(["petrol_price"]);
   });
 
   it("counts down to one exam date while hours are written down each day", () => {
@@ -629,6 +638,41 @@ describe("shape repairs", () => {
     expect(fees.fields.map((f) => f.type)).toEqual(["person", "money"]);
     const item = { id: "item", label: "Item", type: "text" };
     expect(appOf({ kind: "list", totals, fields: [student, item, money("paid", "Paid"), money("charged", "Charged"), left] }).kind).toBe("list");
+  });
+
+  it("reads 00:25 on a timer as 25 minutes, and midnight as midnight", () => {
+    const timer = (t: Record<string, unknown>) => appOf({ kind: "timer", fields: [], totals: [], timer: { mode: "down", ...t } }).timer!;
+    expect(timer({ presets: [{ label: "Short break", seconds: 300 }], until: "00:25" })).toMatchObject({
+      presets: [{ label: "25 min", seconds: 1500 }, { label: "Short break", seconds: 300 }],
+    });
+    expect(timer({ presets: [], until: "00:00" }).until).toBe("00:00");
+  });
+
+  it("counts down to the exam, not to the day a study hour was written", () => {
+    const check = (field: string) => {
+      const r = reply({
+        kind: "list",
+        settings: [{ id: "exam_date", label: "Exam date", type: "date", value: null }],
+        fields: [{ id: "hours", label: "Hours", type: "number" }, { id: "study_date", label: "Study date", type: "date" }],
+        totals: [{ id: "left", label: "Days to exam", op: "until", field, unit: "days" }],
+      });
+      return r.ok ? findFreeCheckErrors(r.value, "exam countdown and hours").join(" ") : r.errors.join(" ");
+    };
+    expect(check("study_date")).toContain("already past");
+    expect(check("exam_date")).not.toContain("typed by hand");
+  });
+
+  it("turns a count-up named days left into a countdown", () => {
+    const op = (id: string, field?: string) =>
+      appOf({
+        kind: "list",
+        settings: [{ id: "exam_date", label: "Exam date", type: "date", value: null }],
+        fields: [{ id: "hours", label: "Hours", type: "number" }],
+        totals: [{ id, label: "Days", op: "since", unit: "days", ...(field ? { field } : {}) }],
+      }).totals[0]!;
+    expect(op("days_left")).toMatchObject({ op: "until", field: "exam_date" });
+    expect(op("days", "exam_date").op).toBe("until");
+    expect(op("days_since").op).toBe("since");
   });
 
   it("never guesses how often turns change", () => {

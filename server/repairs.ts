@@ -161,6 +161,37 @@ function nameBalanceForWhatItDoes(app: Obj): void {
   if (!owed && (settles(keep.label) || /\b(?:charged|collected|billed)\b/i.test(String(keep.label)))) keep.label = due[1];
 }
 
+/** "Days left" and "days since the exam date" both mean the days still to go. */
+function daysLeftCountDown(app: Obj): void {
+  const dates = [...objects(app.settings), ...objects(app.fields)].filter((x) => x.type === "date");
+  const ahead = (id: unknown) => /(?:^|_)(?:exam|deadline|due|expiry|wedding|event|trip|test|interview)(?:_|$)/.test(String(id));
+  for (const t of objects(app.totals)) {
+    if (t.op !== "since" || t.unit === "hours") continue;
+    if (!/(?:^|_)(?:left|remaining|to_go|until|countdown)(?:_|$)/.test(String(t.id)) && !ahead(t.field)) continue;
+    const target = dates.find((d) => d.id === t.field) ?? dates.find((d) => ahead(d.id));
+    if (!target) continue;
+    t.op = "until";
+    t.field = target.id;
+    t.unit = "days";
+  }
+}
+
+const MINUTES: Record<string, string> = {
+  "en-IN": "min", "hi-IN": "मिनट", "mr-IN": "मिनिटे", "bn-IN": "মিনিট", "gu-IN": "મિનિટ", "pa-IN": "ਮਿੰਟ",
+  "ta-IN": "நிமிடம்", "te-IN": "నిమిషాలు", "kn-IN": "ನಿಮಿಷ", "ml-IN": "മിനിറ്റ്", "od-IN": "ମିନିଟ",
+};
+
+/** "25 minutes" written as the clock time 00:25 would count down to the middle of the night. */
+function lengthIsNotAClockTime(app: Obj): void {
+  if (app.kind !== "timer" || !isObj(app.timer)) return;
+  const minutes = Number(/^00:([0-5]\d)$/.exec(String(app.timer.until ?? ""))?.[1] ?? 0);
+  if (!minutes) return;
+  const presets = objects(app.timer.presets).filter((x) => x.seconds !== minutes * 60);
+  app.timer.presets = [{ label: `${minutes} ${MINUTES[String(app.lang)] ?? "min"}`, seconds: minutes * 60 }, ...presets].slice(0, 6);
+  delete app.timer.until;
+  delete app.timer.tomorrow;
+}
+
 /** One date set once (an exam) with things written down daily is a list with a countdown, not a set of jobs. */
 function countDownToOneDate(app: Obj): void {
   if (app.kind !== "jobs" || !isObj(app.jobs)) return;
@@ -311,10 +342,11 @@ function boxAskedForTwice(app: Obj): void {
     return;
   }
   if (idle.length !== 1 || unset.length !== 1 || (idle[0]!.type === "money") !== (unset[0]!.type === "money")) {
-    // A calculator is typed into. A number nobody stated belongs on the screen, not in settings.
-    if (idle.length > 0 || fields.length + unset.length > 8) return;
-    app.fields = [...unset.map((x) => ({ id: x.id, label: x.label, type: x.type, required: false })), ...fields];
-    app.settings = objects(app.settings).filter((x) => !unset.includes(x));
+    // The bill or price being worked on is typed in. A rate stays put until it changes.
+    const typed = unset.filter((x) => !/(?:^|_)(?:rate|per|exchange|mileage|average|petrol|diesel|fuel|tax|gst|commission|margin|usd|dollar)(?:_|$)/.test(String(x.id)));
+    if (idle.length > 0 || typed.length === 0 || fields.length + typed.length > 8) return;
+    app.fields = [...typed.map((x) => ({ id: x.id, label: x.label, type: x.type, required: false })), ...fields];
+    app.settings = objects(app.settings).filter((x) => !typed.includes(x));
     return;
   }
   for (const f of formulas) {
@@ -359,6 +391,7 @@ function splitOnlyOnce(app: Obj): void {
 }
 
 export function repairShape(app: Obj, isPerPersonLabel: (label: string) => boolean): void {
+  daysLeftCountDown(app);
   // A person asked for with every entry is a field. Settings have no "person" type.
   if (Array.isArray(app.settings) && Array.isArray(app.fields)) {
     const perEntry = new Set([
@@ -780,6 +813,7 @@ export function repairShape(app: Obj, isPerPersonLabel: (label: string) => boole
   feesAreARunningAccount(app);
   countThingsNotEntries(app);
   countDownToOneDate(app);
+  lengthIsNotAClockTime(app);
 
   // Two money boxes, one per direction, become one amount with two buttons.
   const b = app.balance;
