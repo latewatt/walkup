@@ -10,6 +10,8 @@ import {
   loosePhoneticKey,
   levenshtein,
 } from "../src/logic/index.js";
+import { isHoursField } from "../src/logic/compute.js";
+import { matchTimeDiffFormula } from "../src/logic/formula.js";
 import type {
   LookupWhat,
   PendingEntryPayload,
@@ -30,7 +32,7 @@ import {
   BodyTooLargeError,
   TooManyUploadsError,
 } from "./body.js";
-import { isNumberInTranscript } from "./numbers.js";
+import { extractNumbersFromTranscript, isNumberInTranscript } from "./numbers.js";
 import type { ChatMessage, SarvamClient } from "./sarvam.js";
 import {
   isBulbulLang,
@@ -543,6 +545,43 @@ type ValidationOutcome =
   | { ok: true; action: UseAction }
   | { ok: false; code: "validation" | "amount_mismatch"; error: string };
 
+/**
+ * "Slept at 10:30 and woke at 6:15" sometimes comes back as two entries, one per
+ * time. When an app works out hours from those two boxes, that is one entry.
+ * Entries that fill the same box differently are really two and stay apart.
+ */
+export function joinSplitTimes(spec: AppSpec, entries: UseEntry[]): UseEntry[] {
+  const pairs = spec.fields
+    .filter((f) => isHoursField(spec, f.id))
+    .map((f) => matchTimeDiffFormula(f.formula!)!);
+  if (pairs.length === 0) return entries;
+  const out: UseEntry[] = [];
+  for (const entry of entries) {
+    const last = out[out.length - 1];
+    const a = last?.values;
+    const b = entry.values;
+    const joins =
+      a !== undefined &&
+      pairs.some(
+        ({ leftId, rightId }) =>
+          (a[leftId] !== undefined) !== (a[rightId] !== undefined) &&
+          (b[leftId] !== undefined) !== (b[rightId] !== undefined) &&
+          (a[leftId] !== undefined) !== (b[leftId] !== undefined),
+      ) &&
+      Object.keys(b).every((k) => a[k] === undefined || a[k] === b[k]);
+    if (last && joins) {
+      const uncertain = { ...last.uncertain, ...entry.uncertain };
+      out[out.length - 1] = {
+        ...last,
+        ...entry,
+        values: { ...a, ...b },
+        ...(Object.keys(uncertain).length > 0 ? { uncertain } : {}),
+      };
+    } else out.push(entry);
+  }
+  return out;
+}
+
 export function validateUseAction(
   raw: unknown,
   spec: AppSpec,
@@ -939,13 +978,9 @@ export function validateUseAction(
             error: `balance add entry requires both "${spec.balance.person}" and "${spec.balance.amount}"`,
           };
         }
-      } else if (eObj.direction !== undefined && eObj.direction !== null) {
-        return {
-          ok: false,
-          code: "validation",
-          error: `direction is only valid on balance apps`,
-        };
       }
+      // Other apps have no direction. The model often adds one anyway; it means
+      // nothing there, so it is dropped instead of paying for a retry.
 
       if (spec.kind === "counter" && spec.counter) {
         let itemId =
@@ -1050,9 +1085,19 @@ export function validateUseAction(
         entry.item = matchedRate.id;
         entry.times = Math.round(times * 1000) / 1000;
       } else if (spec.kind === "timer" && spec.timer) {
-        if (typeof entryRawItem === "string" && entryRawItem.trim()) {
-          entry.item = entryRawItem.trim().slice(0, 40);
+        const picked = pickTimerPreset(
+          spec.timer.presets,
+          typeof entryRawItem === "string" ? entryRawItem.trim() : "",
+          transcript,
+        );
+        if (picked === null) {
+          return {
+            ok: false,
+            code: "validation",
+            error: `the length spoken is not one of this app's timers (${spec.timer.presets.map((p) => p.label).join(", ")}). Never start a different length. Return {"do":"change"} to add the length that was asked for, or {"do":"unclear"}.`,
+          };
         }
+        if (picked) entry.item = picked.slice(0, 40);
       } else {
         // list, jobs, cycle, formula
         const allowsEmptySince =
@@ -1077,7 +1122,7 @@ export function validateUseAction(
       entries.push(entry);
     }
 
-    return { ok: true, action: { do: "add", entries } };
+    return { ok: true, action: { do: "add", entries: joinSplitTimes(spec, entries) } };
   }
 
   return {
@@ -1192,6 +1237,53 @@ export interface TextToUseActionFailure {
   attempts: number;
 }
 
+/**
+ * The timer to start. A spoken length decides it, whatever the model picked, so
+ * "5 minutes" can never start a 10 minute timer. Returns null when the length
+ * spoken is not one the app has.
+ */
+export function pickTimerPreset(
+  presets: ReadonlyArray<{ label: string; seconds: number }>,
+  item: string,
+  transcript: string,
+): string | null {
+  if (presets.length === 0) return item;
+  const asked = presets.find(
+    (p) => p.label.toLocaleLowerCase() === item.toLocaleLowerCase(),
+  );
+  const spoken = [...extractNumbersFromTranscript(transcript)];
+  const byLength = presets.filter((p) =>
+    [p.seconds / 60, p.seconds / 3600, p.seconds].some((n) => spoken.includes(n)),
+  );
+  if (byLength.length > 0) {
+    return asked && byLength.includes(asked) ? asked.label : byLength[0]!.label;
+  }
+  // A length was spoken and no timer has it ("one" alone is rarely a length)
+  if (spoken.some((n) => n > 1)) return null;
+  return asked?.label ?? item;
+}
+
+/** Boxes for numbers and times that stayed empty although digits were spoken. */
+export function droppedNumberBoxes(
+  action: UseAction,
+  spec: AppSpec,
+  transcript: string,
+): string[] {
+  if (action.do !== "add" || !/\p{Nd}/u.test(transcript)) return [];
+  if (spec.kind === "counter" || spec.kind === "calculator") return [];
+  const filled = action.entries.some((e) =>
+    Object.values(e.values).some((v) => typeof v === "number" || /\p{Nd}/u.test(String(v))),
+  );
+  if (filled) return [];
+  return spec.fields
+    .filter(
+      (f) =>
+        f.formula === undefined &&
+        (f.type === "money" || f.type === "number" || f.type === "time"),
+    )
+    .map((f) => f.id);
+}
+
 export async function textToUseAction(opts: {
   spec: AppSpec;
   transcript: string;
@@ -1229,6 +1321,8 @@ export async function textToUseAction(opts: {
   let totalCost = 0;
   let totalChatMs = 0;
   const maxAttempts = 2;
+  // A usable first reply that seemed to miss something, in case the second is worse
+  let kept: UseAction | null = null;
 
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     let chatRes;
@@ -1241,6 +1335,7 @@ export async function textToUseAction(opts: {
         responseFormat: { type: "json_object" },
       });
     } catch {
+      if (kept) break;
       return {
         ok: false,
         code: "MODEL_FAILED",
@@ -1267,6 +1362,7 @@ export async function textToUseAction(opts: {
         );
         continue;
       }
+      if (kept) break;
       return {
         ok: true,
         action: { do: "unclear", reason: "invalid_json" },
@@ -1284,6 +1380,18 @@ export async function textToUseAction(opts: {
       opts.pending !== null,
     );
     if (checked.ok) {
+      const dropped = droppedNumberBoxes(checked.action, opts.spec, trimmed);
+      if (dropped.length > 0 && attempt < maxAttempts) {
+        messages.push(
+          { role: "assistant", content: chatRes.content },
+          {
+            role: "user",
+            content: `The user spoke a number or time that is missing from values. If it belongs in one of these boxes, fill it: ${dropped.join(", ")}. Return ONLY one valid JSON action.`,
+          },
+        );
+        kept = checked.action;
+        continue;
+      }
       return {
         ok: true,
         action: checked.action,
@@ -1304,6 +1412,7 @@ export async function textToUseAction(opts: {
       continue;
     }
 
+    if (kept) break;
     // Retry also failed -> fail kindly with unclear instead of guessing
     return {
       ok: true,
@@ -1319,7 +1428,7 @@ export async function textToUseAction(opts: {
 
   return {
     ok: true,
-    action: { do: "unclear" },
+    action: kept ?? { do: "unclear" },
     costInr: totalCost,
     chatMs: totalChatMs,
     attempts: maxAttempts,

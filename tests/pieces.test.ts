@@ -394,7 +394,9 @@ describe("Piece 2: Total op 'change'", () => {
     );
     expect(oneVoice.found).toBe(false);
     expect(oneVoice.notKept).toBeFalsy();
-    expect(formatLookupAnswerForScreen(billSpec, oneVoice).detail).toBe("No entries yet");
+    expect(formatLookupAnswerForScreen(billSpec, oneVoice).detail).toBe(
+      "Needs one more entry to compare",
+    );
 
     // 2 entries where second has blank bill -> still null for bill_change, computed for unit_change
     const withBlank = [

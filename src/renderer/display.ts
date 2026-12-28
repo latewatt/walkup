@@ -199,8 +199,8 @@ export function explainMissingTotal(
     return records.length > 0 ? strings.noUpcomingDate : strings.noEntriesYet;
   }
 
-  if (records.length === 0) {
-    return strings.noEntriesYet;
+  if (totalSpec.op === "change" && records.length > 0) {
+    return strings.needsOneMore;
   }
 
   return strings.noEntriesYet;

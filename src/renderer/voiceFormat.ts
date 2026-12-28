@@ -79,7 +79,7 @@ export function formatLookupAnswerForScreen(
     prepareTextForBulbul(rawSpoken, spec.lang, now);
 
   if (!ans.found && ans.kind === "missing") {
-    const why = ans.notKept ? s.notKept : s.noEntriesYet;
+    const why = ans.notKept ? s.notKept : ans.needsOneMore ? s.needsOneMore : s.noEntriesYet;
     return {
       headline: "-",
       label: ans.label,

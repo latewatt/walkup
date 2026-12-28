@@ -105,6 +105,7 @@ export type StringKey =
   | "stopTimer"
   | "repeatTimerNote"
   | "noEntriesYet"
+  | "needsOneMore"
   | "notKept"
   | "noUpcomingDate"
   | "cannotCompute"
@@ -249,6 +250,7 @@ export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
     stopTimer: "Stop",
     repeatTimerNote: "Cannot ring when the app is closed.",
     noEntriesYet: "No entries yet",
+    needsOneMore: "Needs one more entry to compare",
     notKept: "This app doesn't keep that.",
     noUpcomingDate: "No upcoming date",
     cannotCompute: "Cannot divide by zero",
@@ -392,6 +394,7 @@ export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
     stopTimer: "बंद करें",
     repeatTimerNote: "ऐप बंद होने पर घंटी नहीं बज सकती।",
     noEntriesYet: "अभी कोई एंट्री नहीं",
+    needsOneMore: "तुलना के लिए एक और एंट्री चाहिए",
     notKept: "इस ऐप में यह जानकारी नहीं है।",
     noUpcomingDate: "आगे कोई तारीख़ नहीं",
     cannotCompute: "शून्य से भाग नहीं होगा",
@@ -535,6 +538,7 @@ export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
     stopTimer: "ನಿಲ್ಲಿಸಿ",
     repeatTimerNote: "ಆ್ಯಪ್ ಮುಚ್ಚಿದಾಗ ಗಂಟೆ ಬಾರಿಸುವುದಿಲ್ಲ.",
     noEntriesYet: "ಇನ್ನೂ ದಾಖಲೆ ಇಲ್ಲ",
+    needsOneMore: "ಹೋಲಿಸಲು ಇನ್ನೊಂದು ದಾಖಲೆ ಬೇಕು",
     notKept: "ಈ ಆ್ಯಪ್‌ನಲ್ಲಿ ಆ ಮಾಹಿತಿ ಇಲ್ಲ.",
     noUpcomingDate: "ಮುಂದಿನ ದಿನಾಂಕ ಇಲ್ಲ",
     cannotCompute: "ಸೊನ್ನೆಯಿಂದ ಭಾಗಿಸಲು ಆಗುವುದಿಲ್ಲ",
@@ -678,6 +682,7 @@ export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
     stopTimer: "நிறுத்து",
     repeatTimerNote: "ஆப் மூடியிருந்தால் மணி அடிக்காது.",
     noEntriesYet: "இன்னும் பதிவு இல்லை",
+    needsOneMore: "ஒப்பிட இன்னொரு பதிவு வேண்டும்",
     notKept: "இந்த ஆப்பில் அந்தத் தகவல் இல்லை.",
     noUpcomingDate: "வரும் தேதி இல்லை",
     cannotCompute: "பூஜ்ஜியத்தால் பிரிக்க முடியாது",
@@ -821,6 +826,7 @@ export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
     stopTimer: "ఆపు",
     repeatTimerNote: "యాప్ మూసి ఉంటే గంట మోగదు.",
     noEntriesYet: "ఇంకా నమోదులు లేవు",
+    needsOneMore: "పోల్చడానికి ఇంకొక నమోదు కావాలి",
     notKept: "ఈ యాప్‌లో ఆ సమాచారం లేదు.",
     noUpcomingDate: "రాబోయే తేదీ లేదు",
     cannotCompute: "సున్నాతో భాగించలేము",
@@ -964,6 +970,7 @@ export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
     stopTimer: "থামান",
     repeatTimerNote: "অ্যাপ বন্ধ থাকলে ঘণ্টা বাজতে পারবে না।",
     noEntriesYet: "এখনও কোনও হিসাব নেই",
+    needsOneMore: "তুলনার জন্য আরও একটি হিসাব চাই",
     notKept: "এই অ্যাপে সেই তথ্য নেই।",
     noUpcomingDate: "সামনে কোনও তারিখ নেই",
     cannotCompute: "শূন্য দিয়ে ভাগ হবে না",
@@ -1107,6 +1114,7 @@ export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
     stopTimer: "थांबवा",
     repeatTimerNote: "ॲप बंद असताना घंटा वाजू शकत नाही.",
     noEntriesYet: "अजून नोंद नाही",
+    needsOneMore: "तुलनेसाठी आणखी एक नोंद हवी",
     notKept: "या अ‍ॅपमध्ये ती माहिती नाही.",
     noUpcomingDate: "पुढची तारीख नाही",
     cannotCompute: "शून्याने भाग जाणार नाही",
@@ -1250,6 +1258,7 @@ export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
     stopTimer: "બંધ કરો",
     repeatTimerNote: "એપ બંધ હોય ત્યારે ઘંટડી નહીં વાગે.",
     noEntriesYet: "હજી કોઈ નોંધ નથી",
+    needsOneMore: "સરખામણી માટે હજી એક નોંધ જોઈએ",
     notKept: "આ એપમાં એ માહિતી નથી.",
     noUpcomingDate: "આગળ કોઈ તારીખ નથી",
     cannotCompute: "શૂન્યથી ભાગાકાર ન થાય",
@@ -1393,6 +1402,7 @@ export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
     stopTimer: "നിർത്തുക",
     repeatTimerNote: "ആപ്പ് അടച്ചിരുന്നാൽ മണി അടിക്കില്ല.",
     noEntriesYet: "ഇതുവരെ രേഖകൾ ഇല്ല",
+    needsOneMore: "താരതമ്യത്തിന് ഒരു രേഖ കൂടി വേണം",
     notKept: "ഈ ആപ്പിൽ ആ വിവരമില്ല.",
     noUpcomingDate: "വരാനുള്ള തീയതി ഇല്ല",
     cannotCompute: "പൂജ്യം കൊണ്ട് ഹരിക്കാനാവില്ല",
@@ -1536,6 +1546,7 @@ export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
     stopTimer: "ਬੰਦ ਕਰੋ",
     repeatTimerNote: "ਐਪ ਬੰਦ ਹੋਣ ਤੇ ਘੰਟੀ ਨਹੀਂ ਵੱਜ ਸਕਦੀ।",
     noEntriesYet: "ਅਜੇ ਕੋਈ ਇੰਦਰਾਜ ਨਹੀਂ",
+    needsOneMore: "ਤੁਲਨਾ ਲਈ ਇੱਕ ਹੋਰ ਇੰਦਰਾਜ ਚਾਹੀਦਾ ਹੈ",
     notKept: "ਇਸ ਐਪ ਵਿੱਚ ਇਹ ਜਾਣਕਾਰੀ ਨਹੀਂ ਹੈ।",
     noUpcomingDate: "ਅੱਗੇ ਕੋਈ ਤਾਰੀਖ਼ ਨਹੀਂ",
     cannotCompute: "ਸਿਫ਼ਰ ਨਾਲ ਭਾਗ ਨਹੀਂ ਹੋਵੇਗਾ",
@@ -1679,6 +1690,7 @@ export const STRINGS: Record<UiLang, Record<StringKey, string>> = {
     stopTimer: "ବନ୍ଦ କରନ୍ତୁ",
     repeatTimerNote: "ଆପ୍ ବନ୍ଦ ଥିଲେ ଘଣ୍ଟି ବାଜିପାରିବ ନାହିଁ।",
     noEntriesYet: "ଏପର୍ଯ୍ୟନ୍ତ କିଛି ହିସାବ ନାହିଁ",
+    needsOneMore: "ତୁଳନା ପାଇଁ ଆଉ ଗୋଟିଏ ହିସାବ ଦରକାର",
     notKept: "ଏହି ଆପ୍‌ରେ ସେହି ତଥ୍ୟ ନାହିଁ।",
     noUpcomingDate: "ଆଗକୁ କୌଣସି ତାରିଖ ନାହିଁ",
     cannotCompute: "ଶୂନ୍ୟରେ ଭାଗ ହେବ ନାହିଁ",

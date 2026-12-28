@@ -47,6 +47,8 @@ export interface LookupAnswer {
   matchedName?: string;
   /** True when the app has no way to know this, which is not the same as having no entries */
   notKept?: boolean;
+  /** True when a change is asked for and there is only one entry to go by */
+  needsOneMore?: boolean;
   /** Non-null when `what === "due"` lists multiple items */
   items?: string[];
   /** Non-null when `what === "turn"` reports who is next */
@@ -106,6 +108,9 @@ export function answerLookup(
   now: Date = new Date(),
 ): LookupAnswer {
   const ans = findAnswer(spec, state, lookup, now);
+  if (!ans.found && ans.totalOp === "change" && state.records.length > 0) {
+    return { ...ans, needsOneMore: true };
+  }
   // "No entries yet" is untrue once there are entries
   return !ans.found &&
     ans.kind === "missing" &&
