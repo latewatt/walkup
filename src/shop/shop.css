@@ -131,7 +131,6 @@
 }
 .sh-mic:active { transform: scale(0.95); }
 .sh-ring { position: absolute; inset: -7px; border-radius: 50%; background: var(--white); opacity: 0.45; z-index: -1; transition: transform 0.12s linear; }
-.sh-mic--work .sh-bar { animation: sh-work 0.9s linear infinite; }
 .sh-spin { position: absolute; inset: -7px; border-radius: 50%; border: 7px solid var(--red); border-top-color: var(--ink); animation: sh-turn 0.8s linear infinite; }
 @keyframes sh-turn { to { transform: rotate(360deg); } }
 
@@ -179,3 +178,8 @@
 @media (prefers-reduced-motion: reduce) {
   .sh *, .sh *::before, .sh *::after { animation: none !important; transition: none !important; }
 }
+
+/* The bar with "back" sits above the details, so together they are one screen tall */
+.sh-back ~ .wu-shell { min-height: calc(100dvh - 48px); }
+/* Both say "saved" on a short phone, so the one with "undo" stands below the other */
+body:has(.wu-toast-wrap) .wu-summary-wrap { bottom: calc(172px + env(safe-area-inset-bottom, 0px)); }
