@@ -77,6 +77,54 @@ export function withRoomForWords(spec: AppSpec): AppSpec {
   return next.ok ? next.value : spec;
 }
 
+/** After these a small number is an hour, a day of the month or a place in a row, and that is not a count */
+const NOT_A_COUNT_RE = /^(?:am|pm|a\.m|p\.m|o'?clock|baje|th|st|nd|rd|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|बजे|वाज|जन|फर|मार्च|अप्रैल|मई|जून|जुल|अग|सित|अक्|नव|दिस|মি|টায়|বাজে|વાગ|ਵਜੇ|மணி|గంట|ಗಂಟೆ|മണി|ଟା)/iu;
+
+/** "6 minutes", "2 parcels": a small number written as a digit, with what it counts behind it, that is in no row and not in the app */
+export function smallLeft(text: string, rows: readonly TellRow[], doc: AppDoc): string[] {
+  if (rows.length === 0) return [];
+  const held = new Set(rows.flatMap((r) => [r.times, r.seconds, r.seconds === undefined ? undefined : r.seconds / 60, ...Object.values(r.values)]).filter((v): v is number => typeof v === "number"));
+  for (const r of rows) for (const v of [r.item, ...Object.values(r.values)]) if (typeof v === "string") for (const m of normalizeIndicDigits(v).match(/\d+/g) ?? []) held.add(Number(m));
+  for (const p of partsOf(doc)) for (const m of JSON.stringify([p.spec.name, p.spec.fields.map((f) => f.label), p.spec.timer?.presets, p.spec.counter?.items]).match(/\d+/g) ?? []) held.add(Number(m));
+  // "Tomorrow at 7:00" with no box for the hour
+  const hours = rows.some((r) => Object.values(r.values).some((v) => typeof v === "string" && /\d{1,2}:\d{2}/.test(v)))
+    ? []
+    : [...normalizeIndicDigits(text).matchAll(/(?<![\d:.,])(\d{1,2})(?::\d{2}(?!\d)|\s*(?:am|pm|a\.m|p\.m|o'?clock|baje|बजे|वाजत|টায়|টার|বাজে|વાગ|ਵਜੇ|மணி|గంటల|ಗಂಟೆ|മണി|ଟାରେ)[\p{L}\p{M}]*)/giu)].filter(([, h]) => Number(h) <= 24 && !held.has(Number(h))).map(([whole]) => whole);
+  return [...hours, ...[...normalizeIndicDigits(text).matchAll(/(?<![\d:.,/₹\-])(?<!₹\s)(\d{1,2})(?![\d:.,/%])\s*(\p{L}[\p{L}\p{M}]*)/gu)]
+    .filter(([, d, unit]) => Number(d) >= 2 && Number(d) < 20 && !held.has(Number(d)) && Number(d) !== rows.length && !NOT_A_COUNT_RE.test(unit!))
+    .map(([whole]) => whole)];
+}
+
+/** The name of a box is not what goes in it, the same words don't go in two boxes, and one thing is one row */
+export function cleanRows(rows: readonly TellRow[], doc: AppDoc): TellRow[] {
+  const specs = new Map(partsOf(doc).map((p) => [p.id, p.spec]));
+  const plain = (s: unknown) => String(s).trim().toLocaleLowerCase();
+  for (const r of rows) {
+    const spec = specs.get(r.part);
+    if (!spec) continue;
+    const seen = new Set(spec.fields.filter((f) => f.type === "person" && r.values[f.id] !== undefined).map((f) => plain(r.values[f.id])));
+    for (const f of spec.fields) {
+      const v = r.values[f.id];
+      if (f.type !== "text" || typeof v !== "string") continue;
+      if (seen.has(plain(v)) || spec.fields.some((x) => plain(x.label) === plain(v))) delete r.values[f.id];
+      else seen.add(plain(v));
+    }
+  }
+  // "3 full cans at Ramesh's, took 2 empty ones" came back as a row with the name and one without
+  return rows.filter((r) => {
+    const spec = specs.get(r.part);
+    if (spec?.kind !== "list" || r.mode !== "add") return true;
+    const names = spec.fields.filter((f) => f.type === "person" || f.type === "text").map((f) => f.id);
+    const given = Object.entries(r.values);
+    if (given.length === 0 || given.some(([k]) => names.includes(k))) return true;
+    const named = rows.filter((o) => o !== r && o.part === r.part && o.mode === "add" && names.some((k) => o.values[k] !== undefined));
+    if (named.some((o) => given.every(([k, v]) => o.values[k] === v))) return false;
+    if (named.length !== 1 || !given.every(([k, v]) => named[0]!.values[k] === undefined || named[0]!.values[k] === v)) return true;
+    Object.assign(named[0]!.values, r.values);
+    return false;
+  });
+}
+
 /** What is left of a piece nobody used, once what did reach a row is taken out. "₹180, not paid yet" with 180 written down is "not paid yet". */
 export function leftUnsaid(piece: string, rows: readonly TellRow[], labels: string): string | null {
   const nums = [...new Set([...extractNumbersFromTranscript(piece)])];

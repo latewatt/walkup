@@ -1,5 +1,5 @@
 import type { AppDoc } from "./parts.js";
-import type { UncertainName, UseAction, UseSayToken } from "./use-types.js";
+import type { UncertainName, UseAction, UseLookup, UseSayToken } from "./use-types.js";
 
 /** One row found in what a person said or in their notebook page. Nothing is saved until they keep it. */
 export interface TellRow {
@@ -58,5 +58,7 @@ export interface TellReply {
     action: UseAction;
     say?: UseSayToken;
     answerTicket?: string;
+    /** "How many boxes went, and who is first tomorrow?": everything they asked, in that order */
+    asks?: { part: string; lookup: UseLookup }[];
   };
 }

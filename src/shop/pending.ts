@@ -104,6 +104,11 @@ export function withoutUnused(p: Pending, told: ReadonlySet<string>): Pending {
   return { ...p, steps: p.steps.map((s) => (s.unused?.some((u) => told.has(u)) ? { ...s, unused: s.unused.filter((u) => !told.has(u)) } : s)) };
 }
 
+/** A question is asked once. The second time round it's only an amount or a name that was unclear, and then nothing. */
+export function withoutAsk(p: Pending, all: boolean): Pending {
+  return { ...p, steps: p.steps.map((s) => ({ ...s, ask: undefined, ...(all ? { rows: s.rows.map((r) => ({ ...r, unsure: undefined })) } : {}) })) };
+}
+
 /** "Three. No, five": the count is five, not eight. */
 export function withoutCount(p: Pending, reply: TellReply, now: Date): Pending {
   const counters = new Set(partsOf(p.doc).filter((x) => x.spec.kind === "counter").map((x) => x.id));

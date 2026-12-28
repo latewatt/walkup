@@ -22,7 +22,9 @@ import {
   formatElapsedMinutes,
   formatIndianNumber,
   formatMoneyPaise,
+  formatShortDate,
   fromPaise,
+  localDateKey,
   toPaise,
 } from "./format.js";
 import { matchKnownName } from "./names.js";
@@ -242,6 +244,66 @@ function answerWho(
   return listed(total?.label ?? "", [...sums].map(([name, paise]) => ({ name, paise })), mark.is ? "closed" : "open", money !== undefined);
 }
 
+const missing = (spec: AppSpec, state: AppState): LookupAnswer => ({
+  found: false,
+  headline: "-",
+  label: spec.name,
+  value: null,
+  kind: "missing",
+  ...(state.records.length > 0 ? { notKept: true } : {}),
+});
+
+/** Asked about the entries themselves, in an app that has no total for it */
+function answerPlain(spec: AppSpec, state: AppState, lookup: UseLookup, now: Date): LookupAnswer {
+  const texts = spec.fields.filter((f) => f.type === "person" || f.type === "text");
+  const say = (r: AppState["records"][number], id: string) => String(r.values[id] ?? "").trim();
+  const same = (r: AppState["records"][number], name: string) =>
+    matchKnownName(name, texts.map((f) => say(r, f.id)).filter(Boolean)).status !== "none" ||
+    texts.some((f) => say(r, f.id).toLocaleLowerCase().includes(name.trim().toLocaleLowerCase()));
+  const own = state.records.filter((r) => (!lookup.period || isInPeriod(entryMoment(spec, r), lookup.period, now)) && (!lookup.name || same(r, lookup.name)));
+  if (spec.kind === "counter" || spec.kind === "calculator" || own.length === 0) return missing(spec, state);
+
+  if (lookup.what === "count") {
+    return { found: true, headline: formatIndianNumber(own.length, { maxDecimals: 0 }), label: lookup.name ?? spec.name, value: own.length, kind: "count" };
+  }
+
+  if (lookup.what === "sum") {
+    const field = spec.fields.find((f) => f.id === lookup.ref);
+    // What somebody took and what they gave back can't be added up
+    if (!field || (field.type !== "number" && field.type !== "money") || spec.kind === "balance") return missing(spec, state);
+    const eff = effectiveSettings(spec, state);
+    const amounts = own.map((r) => withComputed(spec, r.values, eff, { keepSaved: true })[field.id]).filter((v): v is number => typeof v === "number");
+    if (amounts.length === 0) return missing(spec, state);
+    const label = lookup.name ? `${lookup.name}, ${field.label}` : field.label;
+    if (field.type === "money") {
+      const paise = amounts.reduce((sum, v) => sum + toPaise(v), 0);
+      return { found: true, headline: formatMoneyPaise(paise), label, value: fromPaise(paise), kind: "money" };
+    }
+    const sum = Number(amounts.reduce((a, b) => a + b, 0).toPrecision(12));
+    return { found: true, headline: formatIndianNumber(sum, { maxDecimals: 3 }), label, value: sum, kind: "number" };
+  }
+
+  // The one that comes first. What is done doesn't come any more.
+  const day = spec.fields.find((f) => f.type === "date")?.id;
+  const time = spec.fields.find((f) => f.type === "time")?.id;
+  const done = spec.totals.find((t) => t.where?.is === false)?.where?.field;
+  const at = own
+    .filter((r) => !r.done && !(done && r.values[done] === true))
+    .map((r) => ({ r, day: day ? say(r, day) : "", time: time ? say(r, time) : "" }))
+    .filter((x) => x.day || x.time)
+    .sort((a, b) => (a.day || "9999").localeCompare(b.day || "9999") || (a.time || "99").localeCompare(b.time || "99"));
+  const today = localDateKey(now);
+  const first = at.find((x) => !x.day || x.day >= today) ?? at[0];
+  const who = first && [spec.fields.find((f) => f.type === "person"), ...texts].map((f) => (f ? say(first.r, f.id) : "")).find(Boolean);
+  if (!first || !who) return missing(spec, state);
+  const [h, m] = first.time.split(":").map(Number);
+  const when = [
+    first.day ? formatShortDate(first.day, now, spec.lang) : "",
+    first.time && h !== undefined && m !== undefined ? `${h % 12 || 12}:${String(m).padStart(2, "0")} ${h < 12 ? "AM" : "PM"}` : "",
+  ].filter(Boolean);
+  return { found: true, headline: [who, ...when].join(", "), label: spec.name, value: who, kind: "name", matchedName: who };
+}
+
 function findAnswer(
   spec: AppSpec,
   state: AppState & { timer?: TimerPersistedState },
@@ -288,6 +350,9 @@ function findAnswer(
       elapsedMinutes: Math.round(remSecs / 60),
     };
   }
+
+  // How many there are, which one is first, or one box added up
+  if (lookup.what === "count" || lookup.what === "next" || lookup.what === "sum") return answerPlain(spec, state, lookup, now);
 
   // 1. TURN
   if (lookup.what === "turn" || (spec.kind === "turns" && lookup.what === "total")) {

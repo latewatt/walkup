@@ -16,7 +16,8 @@ import { daySummary, owedBy, readAsk, reminderText, type ShopAsk } from "./asks"
 import { saysMoneyCame } from "./moneyCame";
 import { upiLink } from "./upi";
 import type { Ear, EarCallbacks } from "./ear";
-import { addStep, asCorrection, answerOpen, carryAmount, withoutCount, withoutUnused, commandRows, markPaid, markPartDone, pendingReply, plainFix, replay, rowName, savePending, startPending, type Pending } from "./pending";
+import { addStep, asCorrection, answerOpen, carryAmount, withoutCount, withoutAsk, withoutUnused, commandRows, markPaid, markPartDone, pendingReply, plainFix, replay, rowName, savePending, startPending, type Pending } from "./pending";
+import type { UseLookup } from "../use-types";
 import { Said, type HearFn } from "./said";
 import { buildSayBack } from "./sayback";
 import type { PromptName } from "./voice";
@@ -452,12 +453,14 @@ export class ShopTalk {
     let voice = ticket;
     // What wasn't understood is said once. Said again after every answer, nobody would ever get to the yes.
     const told = new Set<string>();
+    let asked = 0;
     for (let turn = 0; turn < 6 && this.pending; turn += 1) {
-      const p = withoutUnused(this.pending, told);
+      const p = asked > 0 ? withoutAsk(withoutUnused(this.pending, told), asked > 1) : withoutUnused(this.pending, told);
       this.pending = p;
       for (const u of pendingReply(p).unused ?? []) told.add(u);
       const back = buildSayBack(p.doc, p.data, pendingReply(p), this.now());
       this.sayTo = back.lastPerson;
+      if (stillAsks(p)) asked += 1;
       this.set({ focus: null });
       await this.speak(back.text, back.spoken, voice);
       voice = undefined;
@@ -562,7 +565,7 @@ export class ShopTalk {
     if (res.command) {
       const { part, action } = res.command;
       if (action.do === "ask") {
-        await this.answerQuestion(p.doc, p.data, part, action, res.command.answerTicket ?? res.voice, rest);
+        await this.answerQuestion(p.doc, p.data, part, action, res.command.answerTicket ?? res.voice, rest, res.command.asks);
         return {};
       }
       if (action.do === "undo" || action.do === "no") {
@@ -664,7 +667,7 @@ export class ShopTalk {
     if (heard.missed) reply = { ...reply, unused: [...(reply.unused ?? []), this.words.missed] };
     if (res.command) {
       const { part, action } = res.command;
-      if (action.do === "ask") return this.answerQuestion(app.doc, data, part, action, res.command.answerTicket ?? res.voice, heard.text);
+      if (action.do === "ask") return this.answerQuestion(app.doc, data, part, action, res.command.answerTicket ?? res.voice, heard.text, res.command.asks);
       if (action.do === "undo") return this.undo();
       const rows = commandRows(part, action);
       if (rows) reply = { ...res, command: undefined, rows };
@@ -816,7 +819,7 @@ export class ShopTalk {
     await this.speak(this.words.undone, this.words.undone);
   }
 
-  private async answerQuestion(doc: AppDoc, data: DocData, partId: string, action: Extract<NonNullable<TellReply["command"]>["action"], { do: "ask" }>, ticket: string | undefined, asked: string): Promise<void> {
+  private async answerQuestion(doc: AppDoc, data: DocData, partId: string, action: Extract<NonNullable<TellReply["command"]>["action"], { do: "ask" }>, ticket: string | undefined, asked: string, asks: { part: string; lookup: UseLookup }[] = []): Promise<void> {
     const part = partsOf(doc).find((p) => p.id === partId) ?? partsOf(doc)[0]!;
     const bucket = data[part.id] ?? { records: [], meta: {} };
     const now = this.now();
@@ -833,9 +836,21 @@ export class ShopTalk {
       now,
     );
     const out = formatLookupAnswerForScreen(part.spec, found, action.uncertainName, now);
+    const all = asks.flatMap((a) => this.lookUp(doc, data, a.part, a.lookup, now) ?? []);
+    // Everything they asked, in that order, when it was more than one thing or the first reading found nothing
+    if (all.length > 1 || (all.length === 1 && !found.found)) {
+      const said = [...new Set(all.map((a) => [`${a.label}: ${a.headline}`, a.items && a.detail].filter(Boolean).join(", ")))];
+      this.set({ answer: { headline: all[0]!.headline, label: all[0]!.label, detail: said.slice(1).join(" · ") || all[0]!.detail }, focus: action.lookup.name ?? null });
+      const text = said.join(". ");
+      return this.speak(text, prepareTextForBulbul(text, doc.lang, now), ticket);
+    }
+    if (!found.found && found.kind === "missing") {
+      this.set({ answer: { headline: out.headline, label: out.label, detail: out.detail }, focus: null });
+      return this.speak(out.detail ?? out.label, prepareTextForBulbul(out.detail ?? out.label, doc.lang, now), ticket);
+    }
     // "How many boxes went, and how much is still to come?" asks for two of the totals
     const also = action.lookup.what === "total" ? otherTotal(doc, part.id, action.lookup.ref, asked) : null;
-    const second = also && this.lookUp(doc, data, also.part, also.id, now);
+    const second = also && this.lookUp(doc, data, also.part, { what: "total", ref: also.id }, now);
     this.set({
       answer: { headline: out.headline, label: out.label, ...(second ? { detail: `${second.label}: ${second.headline}` } : out.detail ? { detail: out.detail } : {}) },
       focus: action.lookup.name ?? null,
@@ -846,11 +861,11 @@ export class ShopTalk {
     await this.speak(both, prepareTextForBulbul(both, doc.lang, now), ticket);
   }
 
-  private lookUp(doc: AppDoc, data: DocData, partId: string, ref: string, now: Date) {
+  private lookUp(doc: AppDoc, data: DocData, partId: string, lookup: UseLookup, now: Date) {
     const part = partsOf(doc).find((p) => p.id === partId)!;
     const bucket = data[partId] ?? { records: [], meta: {} };
-    const found = answerLookup(part.spec, { records: bucket.records, settings: effectiveSettings(part.spec, { settings: bucket.meta.settings ?? {} }), turn: bucket.meta.turn, timer: bucket.meta.timer }, { what: "total", ref }, now);
-    return found.found ? formatLookupAnswerForScreen(part.spec, found, undefined, now) : null;
+    const found = answerLookup(part.spec, { records: bucket.records, settings: effectiveSettings(part.spec, { settings: bucket.meta.settings ?? {} }), turn: bucket.meta.turn, timer: bucket.meta.timer }, lookup, now);
+    return found.found ? { ...formatLookupAnswerForScreen(part.spec, found, undefined, now), items: found.items } : null;
   }
 
   /** Reads one strip aloud. */

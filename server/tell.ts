@@ -27,7 +27,8 @@ import {
 } from "./tell-prompt.js";
 import { plainList, plainMoney } from "./plain-list.js";
 import { withoutRecords } from "./redact.js";
-import { GROUP_RE, isPayWord, isTopic, leftOut, NOT_PAID_RE as UNPAID_RE, PAID_RE, sideSaid, squareWithWords, WAGE_RE, withoutUnsaidProduct, withRoomForWords, leftUnsaid } from "./settle.js";
+import { GROUP_RE, isPayWord, isTopic, leftOut, NOT_PAID_RE as UNPAID_RE, PAID_RE, sideSaid, squareWithWords, WAGE_RE, withoutUnsaidProduct, withRoomForWords, leftUnsaid, cleanRows, smallLeft } from "./settle.js";
+import { kindOf, type AskedPart } from "./kind.js";
 import { inferLangFromTranscript, isGenuineCannotRequest, textToReply, wholeSpokenNumbers } from "./understand.js";
 import { asHeard, extractJsonObject, pickTimerPreset, resolveNameWithSafety, textToUseAction, validateUseAction, wasTextSaid } from "./use.js";
 
@@ -1860,6 +1861,14 @@ export async function readRows(
       ...missing(),
     ]),
   ].sort((a, b) => a - b);
+  // "Gave 2 full cans at Sudha's" with a 2 and no Sudha: whose it is gets asked for once more
+  const nameless = [...new Set(rows.flatMap((r) => {
+    const spec = partsOf(opts.doc).find((p) => p.id === r.part)?.spec;
+    const boxes = spec?.kind === "list" ? spec.fields.filter((f) => (f.type === "person" || f.type === "text") && f.id !== "note" && f.formula === undefined) : [];
+    return r.mode === "add" && boxes.length > 0 && boxes.every((f) => r.values[f.id] === undefined) ? boxes.map((f) => `"${f.id}" (${f.label})`) : [];
+  }))];
+  const unnamed = nameless.length > 0 && left.length === 0 && pieces.length <= 3 && !isPage(opts.text) && opts.text.trim().split(/\s+/).length > 3;
+  if (unnamed) left.push(...pieces.map((_, i) => i + 1));
   if (left.length > 0) {
     const months = missedMonths(opts.text, rows);
     const late = left.filter((n) => missedMonths(pieces[n - 1]!, []).some((m) => months.includes(m)));
@@ -1875,7 +1884,7 @@ export async function readRows(
       { role: "assistant", content: first.raw },
       {
         role: "user",
-        content: `Something in ${left.length === 1 ? "piece" : "pieces"} ${left.join(", ")} is missing or had an unspoken value. Return the same JSON shape with ONLY the missing or corrected rows for ${left.length === 1 ? "it" : "them"} (never repeat an already-good row), or list the number in "wish" (nothing to write down, or corrected later) or "cannot".${hint}${swapHint}`,
+        content: `Something in ${left.length === 1 ? "piece" : "pieces"} ${left.join(", ")} is missing or had an unspoken value. Return the same JSON shape with ONLY the missing or corrected rows for ${left.length === 1 ? "it" : "them"} (never repeat an already-good row), or list the number in "wish" (nothing to write down, or corrected later) or "cannot".${hint}${swapHint}${unnamed ? ` The row has nothing in ${nameless.join(" or ")}. If they said whose, where or what it is, return the whole row again with those words in it. If they did not, return no rows.` : ""}`,
       },
     );
     try {
@@ -2021,7 +2030,7 @@ export interface TellResult extends Omit<TellReply, "ok" | "heard" | "design" | 
   /** The new design, when it changed. The caller stores it. */
   newDoc?: AppDoc;
   /** Set when this was one command for one part, to be read like /api/use does */
-  command?: { part: string; action: UseAction };
+  command?: { part: string; action: UseAction; asks?: AskedPart[] };
   /** Nothing in it could be used */
   nothing?: boolean;
   costInr: number;
@@ -2293,21 +2302,89 @@ async function designFirst(
 export async function tellOn(opts: Parameters<typeof tell>[0]): Promise<TellResult> {
   const res = await tellBest(opts);
   const doc = res.newDoc ?? opts.doc;
-  if (!res.unused || !doc) return res;
+  if (!doc) return res;
+  res.rows = cleanRows(res.rows, doc);
+  withDebt(res.rows, doc, opts.names, opts.hasRecords);
+  // Two things known about somebody is enough to write down. Anything more they can add.
+  if (res.ask && res.rows.length > 0 && res.rows.every((r) => !r.unsure?.length && Object.keys(r.values).length + (r.item ? 2 : 0) >= 2)) delete res.ask;
+  // "2 parcels" with only "parcel" written down, and no box for how many
+  for (const p of smallLeft(opts.text, res.rows, doc)) {
+    const what = p.replace(/^\d+\s*/, "").toLowerCase();
+    const at = res.rows.flatMap((r) => Object.entries(r.values).flatMap(([k, v]) => (typeof v === "string" && v.toLowerCase() === what ? [{ r, k, v }] : [])));
+    if (/^\d+\s*\p{L}/u.test(p) && at.length === 1) at[0]!.r.values[at[0]!.k] = p;
+  }
+  if (!res.newDoc && !res.command) for (const p of smallLeft(opts.text, res.rows, doc)) if (!res.unused?.some((u) => u.includes(p) || p.includes(u))) res.unused = [...(res.unused ?? []), p];
+  if (!res.unused) return res;
   const labels = partsOf(doc).flatMap((p) => p.spec.counter?.items.map((i) => i.label) ?? []).join(" ");
   const unused = res.unused.flatMap((u) => leftUnsaid(u, res.rows, labels) ?? []);
   const { unused: _, ...rest } = res;
   return unused.length > 0 ? { ...rest, unused } : rest;
 }
 
+const EMPTY_PLAN: TellPlan = { partial: "", command: "", name: "", records: false, renames: [], people: null, parts: null };
+
+/** Somebody new who paid 800 owed that 800. Without it the board would say they gave 800 too much. */
+function withDebt(rows: TellRow[], doc: AppDoc, names: readonly string[], hasRecords: readonly string[]): void {
+  const { people } = isPartsApp(doc) ? doc : { people: undefined };
+  const advance = people?.facts.find((f) => f.type === "money" && ADVANCE_RE.test(`${f.id} ${f.label}`))?.id;
+  for (const { id, spec } of partsOf(doc)) {
+    if (!spec.balance) continue;
+    const { person, amount } = spec.balance;
+    const own = (name: unknown, direction: "gave" | "got") => rows.filter((r) => r.part === id && r.direction === direction && r.values[person] === name);
+    // "4,000 for the cupboard, 1,500 advance": the advance is money that came in
+    for (const p of rows.filter((r) => advance && r.part === PEOPLE_PART && typeof r.values[advance] === "number")) {
+      const due = own(p.values.name, "gave");
+      const n = p.values[advance!] as number;
+      if (due.length === 1 && own(p.values.name, "got").length === 0 && Number(due[0]!.values[amount]) > n) rows.push({ part: id, mode: "add", direction: "got", values: { [person]: p.values.name!, [amount]: n } });
+      // It came back as one more debt
+      const twin = due.find((r) => r.values[amount] === n);
+      if (due.length === 2 && twin && due.some((r) => Number(r.values[amount]) > n)) twin.direction = "got";
+    }
+    if (!hasRecords.includes(id)) continue;
+    for (const r of rows.filter((x) => x.part === id && x.mode === "add" && x.direction === "got" && typeof x.values[amount] === "number")) {
+      const name = r.values[person];
+      if (typeof name !== "string" || r.uncertain || names.includes(name) || own(name, "gave").length > 0) continue;
+      rows.splice(rows.indexOf(r), 0, { part: id, mode: "add", direction: "gave", assumed: true, values: { ...r.values } });
+    }
+  }
+}
+
 async function tellBest(opts: Parameters<typeof tell>[0]): Promise<TellResult> {
-  const first = await tell(opts);
   const { doc, text } = opts;
+  const beside: Spent = { costInr: 0, calls: 0 };
+  const short = doc !== null && text.trim().split(/\s+/).length <= 40;
+  const [first, said] = await Promise.all([tell(opts), short ? kindOf({ text, doc, names: opts.names, client: opts.client }, beside) : null]);
+  first.costInr += beside.costInr;
+  first.calls += beside.calls;
   // Every number they said is in a row, or in the app itself ("a 5 minute timer too")
   const dropped = (r: TellResult) => {
     const design = r.newDoc ? new Set(JSON.stringify(r.newDoc).match(/\d+(?:\.\d+)?/g)?.map(Number)) : new Set<number>();
-    return missedNumbers(text, r.rows).filter((n) => !design.has(n) && !design.has(n * 60)).length;
+    return missedNumbers(text, r.rows).filter((n) => !design.has(n) && !design.has(n * 60)).length + (r.newDoc && r.rows.length === 0 ? 0 : smallLeft(text, r.rows, r.newDoc ?? doc!).length);
   };
+  const asksSomething = /[?？]\s*$/.test(text);
+  if (doc && said && first.command?.action.do === "ask") {
+    // Something that happened, taken for a question: "alert from the payment service, 25 minutes gone"
+    if (said.kind === "record" && !asksSomething) {
+      const told = await tell({ ...opts, plan: { ...EMPTY_PLAN, records: true } }).catch(() => null);
+      if (told && told.rows.length > 0) return { ...told, costInr: told.costInr + first.costInr, calls: told.calls + first.calls };
+    }
+    if (said.kind !== "change" || asksSomething) return said.asks.length > 0 ? { ...first, command: { ...first.command, asks: said.asks } } : first;
+  }
+  // "Give me a tick for what is done", written down as if it were one more thing to do
+  if (doc && said?.kind === "change" && !first.newDoc && first.renames.length === 0 && !asksSomething && first.rows.every((r) => Object.values(r.values).every((v) => typeof v === "string"))) {
+    const parts = partsOf(doc);
+    const changed = await tell({
+      ...opts,
+      plan: { ...EMPTY_PLAN, parts: parts.map((p) => ({ id: p.id, name: "", need: "", edit: p.id === (said.part ?? parts[0]!.id) ? text : "", money: "none" as const, owes: "they" as const, tick: false })) },
+    }).catch(() => null);
+    if (changed?.newDoc) return { ...changed, costInr: changed.costInr + first.costInr, calls: changed.calls + first.calls };
+  }
+  // Only the app was to change, and it did ("डाल दो" is no number)
+  if (doc && said?.kind === "change" && first.newDoc && first.rows.length === 0 && missedNumbers(text, []).length === 0) return first;
+  // A question that was written down as a note
+  if (doc && said?.kind === "question" && said.asks.length > 0 && !first.command && !first.newDoc && extractNumbersFromTranscript(text).size === 0 && first.rows.every((r) => Object.values(r.values).every((v) => typeof v === "string"))) {
+    return { rows: [], renames: [], did: [], command: { part: said.asks[0]!.part, action: { do: "ask", lookup: said.asks[0]!.lookup }, asks: said.asks }, costInr: first.costInr, calls: first.calls };
+  }
   if (!doc || first.command || first.renames.length > 0 || /[?？]\s*$/.test(text) || text.trim().split(/\s+/).length < 3) return first;
   if (first.rows.length > 0 && dropped(first) === 0) return first;
   const spent: Spent = { costInr: first.costInr, calls: first.calls };
@@ -2342,7 +2419,7 @@ async function tellBest(opts: Parameters<typeof tell>[0]): Promise<TellResult> {
   const grown =
     opts.hasRecords.length === 0 && parts.length === 1
       ? await again(tellFirst({ text, lang: doc.lang, today: opts.today, client: opts.client, plan }, null))
-      : parts.length < 3
+      : parts.length < 3 && missedNumbers(text, best.rows).length > 0
         ? await again(
             tell({
               ...opts,

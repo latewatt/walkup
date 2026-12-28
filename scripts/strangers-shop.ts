@@ -216,14 +216,13 @@ async function runOne(person: StrangerSpec, idx: number, o: { base: string; out:
   const skip = (step: StepName, why: string): StepRecord => ({ step, skipped: true, skipReason: why, screenshotPath: "", seconds: 0, heard: null, detectedLang: null, visibleText: "(skipped)", appId, savedDesign: null, records: [], meta: {}, recordsByPart: {}, metaByPart: {}, errors: [], codeChecks: { overflows: [], languageIssues: [], numberMismatches: [], pageErrors: [] } });
 
   /** They listen to the app and answer until there is nothing more to answer. */
-  const converse = async (key: string, context: string, onSaidBack?: () => Promise<void>) => {
+  const converse = async (key: string, context: string) => {
     let question: string | null = null;
     let answer: string | null = null;
     for (let turn = 0; turn < 5; turn += 1) {
       // It is either waiting for an answer, or it is over
       await until(page, (s) => (s.phase === "open" && s.listening) || (!s.busy && !s.listening), 45_000);
       const s = await look(page);
-      if (turn === 0) await onSaidBack?.();
       if (!s.listening || s.phase !== "open") break;
       const last = s.said.at(-1) ?? "";
       let reply = yesPhraseForLang(lang);
@@ -265,13 +264,10 @@ async function runOne(person: StrangerSpec, idx: number, o: { base: string; out:
     await press();
     await speak(step, text);
     await until(page, (s) => !s.listening, 12_000);
-    let first: StepRecord | null = null;
-    const extra = await converse(step, context, step === "add2" ? async () => void (first = await record("add2", from)) : undefined);
-    if (step === "add2") {
-      steps.confirm = await record("confirm", from, extra);
-      return first ?? steps.confirm;
-    }
-    return record(step, from, extra);
+    // Nothing is saved here before the yes, so what counts is what is there after it
+    const done = await record(step, from, await converse(step, context));
+    if (step === "add2") steps.confirm = { ...done, step: "confirm" };
+    return done;
   };
   steps.add1 = await turn("add1", person.add1, `They just said: ${person.add1}`);
   steps.add2 = await turn("add2", person.add2, `They just said: ${person.add2}`);

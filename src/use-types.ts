@@ -6,7 +6,13 @@ export type LookupWhat =
   | "due"
   | "since"
   /** Names of everybody still open: who hasn't paid, whose repair isn't done */
-  | "who";
+  | "who"
+  /** How many entries there are */
+  | "count"
+  /** Which one comes first, by its date or time */
+  | "next"
+  /** One box added up, when no total does that. `name` leaves only the entries about that person or thing. */
+  | "sum";
 
 export interface UseLookup {
   what: LookupWhat;
