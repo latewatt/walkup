@@ -16,7 +16,7 @@ import { daySummary, owedBy, readAsk, reminderText, type ShopAsk } from "./asks"
 import { saysMoneyCame } from "./moneyCame";
 import { upiLink } from "./upi";
 import type { Ear, EarCallbacks } from "./ear";
-import { addStep, asCorrection, answerOpen, carryAmount, withoutCount, withoutAsk, withoutUnused, commandRows, markPaid, markPartDone, pendingReply, plainFix, replay, rowName, savePending, startPending, type Pending } from "./pending";
+import { addStep, asCorrection, answerOpen, carryAmount, withoutCount, withoutOldRow, withoutAsk, withoutUnused, commandRows, markPaid, markPartDone, pendingReply, plainFix, replay, rowName, savePending, startPending, type Pending } from "./pending";
 import type { UseLookup } from "../use-types";
 import { Said, type HearFn } from "./said";
 import { buildSayBack } from "./sayback";
@@ -403,7 +403,7 @@ export class ShopTalk {
   private askByTap(): void {
     const p = this.pending;
     if (!p) return;
-    const back = buildSayBack(p.doc, p.data, pendingReply(p), this.now());
+    const back = buildSayBack(p.doc, p.data, pendingReply(p), this.now(), { before: p.baseDoc });
     this.set({ caption: { text: back.text, by: "app" }, byTap: true });
   }
 
@@ -458,7 +458,7 @@ export class ShopTalk {
       const p = asked > 0 ? withoutAsk(withoutUnused(this.pending, told), asked > 1) : withoutUnused(this.pending, told);
       this.pending = p;
       for (const u of pendingReply(p).unused ?? []) told.add(u);
-      const back = buildSayBack(p.doc, p.data, pendingReply(p), this.now());
+      const back = buildSayBack(p.doc, p.data, pendingReply(p), this.now(), { before: p.baseDoc });
       this.sayTo = back.lastPerson;
       if (stillAsks(p)) asked += 1;
       this.set({ focus: null });
@@ -597,7 +597,7 @@ export class ShopTalk {
   /** Puts a correction on top of what is waiting. If it answers what was asked, that isn't asked again. */
   private correct(p: Pending, reply: TellReply, said: string): void {
     const { pending, rest } = answerOpen(p, reply, this.now());
-    this.pending = rest ? addStep(withoutCount(pending, rest, this.now()), asCorrection(pending, rest, said), this.now()) : pending;
+    this.pending = rest ? addStep(withoutOldRow(withoutCount(pending, rest, this.now()), rest, said, this.now()), asCorrection(pending, rest, said), this.now()) : pending;
   }
 
   private showPending(): void {

@@ -128,6 +128,26 @@ function makeConjunctionJoin(andWord: string): (items: readonly string[]) => str
   };
 }
 
+const NEW_WORD: Record<UiLang, string> = {
+  en: "New", hi: "नया जोड़ा", mr: "नवीन जोडले", bn: "নতুন যোগ হল", gu: "નવું ઉમેર્યું", pa: "ਨਵਾਂ ਜੋੜਿਆ", ta: "புதுசா சேர்த்தது", te: "కొత్తగా చేర్చినవి", kn: "ಹೊಸದಾಗಿ ಸೇರಿಸಿದ್ದು", ml: "പുതിയതായി ചേർത്തത്", od: "ନୂଆ ଯୋଡ଼ାଗଲା",
+};
+
+/** The boxes, totals and parts that weren't there before a change */
+function newIn(before: AppDoc, after: AppDoc): string[] {
+  const old = new Map(partsOf(before).map((p) => [p.id, p.spec]));
+  // One app with nothing beside it becomes the first of several parts
+  const only = old.size === 1 ? [...old.values()][0] : undefined;
+  const labels = partsOf(after).flatMap(({ id, spec }) => {
+    const was = old.get(id) ?? (only?.kind === spec.kind && only.name === spec.name ? only : undefined);
+    if (!was) return [spec.name];
+    const boxes = spec.fields.filter((f) => !was.fields.some((o) => o.id === f.id)).map((f) => f.label);
+    const totals = spec.totals.filter((t) => !was.totals.some((o) => o.id === t.id || o.label === t.label)).map((t) => t.label);
+    const timers = (spec.timer?.presets ?? []).filter((t) => !was.timer?.presets.some((o) => o.seconds === t.seconds)).map((t) => t.label);
+    return [...boxes, ...(boxes.length === 0 ? totals : []), ...timers];
+  });
+  return [...new Set(labels.map((l) => l.trim()).filter(Boolean))];
+}
+
 const COPY: Record<UiLang, SayBackCopy> = {
   en: {
     end: ".",
@@ -2147,7 +2167,7 @@ export function buildSayBack(
   data: DocData,
   reply: TellReply,
   now: Date = new Date(),
-  opts: { ask?: boolean } = {},
+  opts: { ask?: boolean; before?: AppDoc } = {},
 ): SayBack {
   const ui = resolveUiLang(doc.lang);
   const copy = COPY[ui];
@@ -2215,7 +2235,9 @@ export function buildSayBack(
         );
         mainSentences.push(copy.timerFor(untilText));
       } else {
-        mainSentences.push(copy.designReady(doc.name));
+        // "It is ready" doesn't say whether it did what they asked for
+        const added = opts.before && reply.design ? newIn(opts.before, doc) : [];
+        mainSentences.push(added.length > 0 ? `${NEW_WORD[ui]}: ${added.slice(0, 3).join(", ")}` : copy.designReady(doc.name));
       }
     }
   } else {

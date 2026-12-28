@@ -117,6 +117,29 @@ export function withoutCount(p: Pending, reply: TellReply, now: Date): Pending {
   return replay(p, p.steps.map((s) => ({ ...s, rows: s.rows.filter((r) => !again(r)) })), now);
 }
 
+const ONE_MORE_RE = /\b(?:also|more|another|too|again|aur|ek aur)\b|और|भी|आणखी|अजून|आणि|இன்னொ|இன்னும்|மேலும்|கூட|ಇನ್ನೂ|ಇನ್ನೊ|ಮತ್ತೆ|మరో|ఇంకో|ఇంకా|മറ്റൊ|ഇനിയും|കൂടി|আরও|আরো|আর একটা|વધુ|બીજ|પણ|ਹੋਰ|ਵੀ|ଆହୁରି|ଆଉ/iu;
+/**
+ * "Eighteen calls", then "thirty calls in all": nobody is named, so the second one takes the place
+ * of the first unless they said it is one more. Both would be counted together.
+ */
+export function withoutOldRow(p: Pending, reply: TellReply, said: string, now: Date): Pending {
+  if (ONE_MORE_RE.test(said)) return p;
+  const lists = new Set(partsOf(p.doc).filter((x) => x.spec.kind === "list").map((x) => x.id));
+  const nameless = (r: TellRow) => r.mode === "add" && lists.has(r.part) && rowName(p.doc, r) === null;
+  const numbers = (r: TellRow) => Object.entries(r.values).filter(([, v]) => typeof v === "number");
+  const waiting = p.steps.flatMap((s) => s.rows).filter(nameless);
+  const old = new Set<TellRow>();
+  for (const part of lists) {
+    const [was, is] = [waiting.filter((r) => r.part === part), reply.rows.filter((r) => nameless(r) && r.part === part)];
+    if (was.length !== 1 || is.length !== 1) continue;
+    const same = Object.entries(is[0]!.values).every(([k, v]) => typeof v === "number" || was[0]!.values[k] === undefined || was[0]!.values[k] === v);
+    if (!same || numbers(is[0]!).length === 0 || !numbers(is[0]!).some(([k]) => was[0]!.values[k] !== undefined)) continue;
+    is[0]!.values = { ...was[0]!.values, ...is[0]!.values };
+    old.add(was[0]!);
+  }
+  return old.size === 0 ? p : replay(p, p.steps.map((s) => ({ ...s, rows: s.rows.filter((r) => !old.has(r)) })), now);
+}
+
 /**
  * "No, eight thousand" about somebody who is already on the shutter corrects their row.
  * It never adds a second one next to it.
@@ -127,10 +150,12 @@ export function asCorrection(p: Pending, reply: TellReply, said = ""): TellReply
   const waiting = p.steps.flatMap((s) => s.rows).filter((w) => w.mode === "add");
   return {
     ...reply,
-    rows: reply.rows.map((row) => {
+    rows: reply.rows.flatMap((row) => {
       if (row.mode !== "add" || row.part === PEOPLE_PART) return row;
       const name = rowName(p.doc, row);
       const same = waiting.filter((w) => w.part === row.part && name !== null && namesMatchExact(rowName(p.doc, w) ?? "", name));
+      // Said once more, word for word: it is on the shutter already
+      if (same.length > 1 && same.some((w) => w.direction === row.direction && Object.entries(row.values).every(([k, v]) => w.values[k] === v))) return [];
       if (same.length !== 1) return row;
       const old = same[0]!;
       if (old.direction !== row.direction) return aboutPaying ? row : { ...row, mode: "update" as const, direction: old.direction };

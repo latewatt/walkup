@@ -4,6 +4,7 @@ import type { TellRename, TellReply, TellRow } from "../tell-types";
 import type {
   PendingEntryPayload,
   UseAction,
+  UseLookup,
   UseSayToken,
 } from "../use-types";
 import type { HearPieceResult } from "./longSpeech";
@@ -205,11 +206,15 @@ export function parseTellReply(raw: unknown): TellReply | null {
         typeof c.answerTicket === "string" && c.answerTicket.trim()
           ? c.answerTicket.trim()
           : undefined;
+      const asks = (Array.isArray(c.asks) ? c.asks : []).filter(
+        (a): a is { part: string; lookup: UseLookup } => typeof a?.part === "string" && typeof a?.lookup?.what === "string",
+      );
       command = {
         part: c.part.trim(),
         action,
         ...(sayObj ? { say: sayObj } : {}),
         ...(answerTicket ? { answerTicket } : {}),
+        ...(asks.length > 0 ? { asks } : {}),
       };
     }
   }

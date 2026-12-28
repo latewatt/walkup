@@ -95,6 +95,13 @@ export function smallLeft(text: string, rows: readonly TellRow[], doc: AppDoc): 
     .map(([whole]) => whole)];
 }
 
+const DAY_WORD = "today|tomorrow|yesterday|day|after|the|of|(?:mon|tues|wednes|thurs|fri|satur|sun)day|jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?|आज|कल|परसों|उद्या|परवा|काल|सोमवार|मंगलवार|बुधवार|गुरुवार|शुक्रवार|शनिवार|रविवार|तारीख|दिसंबर|डिसेंबर|जनवरी|இன்னைக்கு|இன்று|நாளைக்கு|நாளை|நேத்து|டிசம்பர்|ఈరోజు|ఇవాళ|రేపు|ఎల్లుండి|నిన్న|డిసెంబర్|ಇವತ್ತು|ನಾಳೆ|ನಾಡಿದ್ದು|ನಿನ್ನೆ|ಡಿಸೆಂಬರ್|ഇന്ന്|നാളെ|മറ്റന്നാൾ|ഇന്നലെ|ഡിസംബർ|আজ|কাল|পরশু|গতকাল|আগামীকাল|ডিসেম্বর|આજે|કાલે|પરમદિવસે|ડિસેમ્બર|ਅੱਜ|ਕੱਲ੍ਹ|ਪਰਸੋਂ|ਦਸੰਬਰ|ଆଜି|କାଲି|ପଅରଦିନ|ଡିସେମ୍ବର";
+const ONLY_A_DAY_RE = new RegExp(`^(?:(?:${DAY_WORD}|\\d{1,4}(?:st|nd|rd|th)?)(?![\\p{L}\\p{M}])[\\s,./-]*)+$`, "iu");
+const A_DAY_RE = new RegExp(`(?<![\\p{L}\\p{M}])(?:${DAY_WORD.replace("day|after|the|of|", "").replace("|may|", "|")})(?![\\p{L}\\p{M}])`, "iu");
+const onlyADay = (v: unknown): boolean => typeof v === "string" && /\p{L}/u.test(v) && ONLY_A_DAY_RE.test(v.trim());
+/** Something with a day in it has happened or has to be done. It is no wish for the app alone. */
+export const saysADay = (text: string): boolean => A_DAY_RE.test(text);
+
 /** The name of a box is not what goes in it, the same words don't go in two boxes, and one thing is one row */
 export function cleanRows(rows: readonly TellRow[], doc: AppDoc): TellRow[] {
   const specs = new Map(partsOf(doc).map((p) => [p.id, p.spec]));
@@ -102,6 +109,10 @@ export function cleanRows(rows: readonly TellRow[], doc: AppDoc): TellRow[] {
   for (const r of rows) {
     const spec = specs.get(r.part);
     if (!spec) continue;
+    // "Day after tomorrow, 31 December 2026" is nobody and nothing
+    if (spec.fields.some((f) => f.type === "date")) {
+      for (const f of spec.fields) if ((f.type === "person" || f.type === "text") && onlyADay(r.values[f.id])) delete r.values[f.id];
+    }
     const seen = new Set(spec.fields.filter((f) => f.type === "person" && r.values[f.id] !== undefined).map((f) => plain(r.values[f.id])));
     for (const f of spec.fields) {
       const v = r.values[f.id];
@@ -146,7 +157,7 @@ export function leftUnsaid(piece: string, rows: readonly TellRow[], labels: stri
   return rest.length >= 2 ? rest.join(" ").replace(/^[\s,.]+|[\s,.]+$/gu, "") : null;
 }
 
-const ADVANCE_RE = /advance|deposit|अडवांस|एडवांस|ॲडव्हान्स|अग्रिम|डिपॉ|அட்வான்ஸ்|முன்பண|ಅಡ್ವಾನ್ಸ್|ಮುಂಗಡ|అడ్వాన్స్|അഡ്വാൻസ്|অগ্রিম|অ্যাডভান্স|એડવાન્સ|ਐਡਵਾਂਸ|ଆଡଭାନ୍ସ/iu;
+export const ADVANCE_RE = /advance|deposit|अडवांस|एडवांस|ॲडव्हान्स|अग्रिम|डिपॉ|அட்வான்ஸ்|முன்பண|ಅಡ್ವಾನ್ಸ್|ಮುಂಗಡ|అడ్వాన్స్|അഡ്വാൻസ്|অগ্রিম|অ্যাডভান্স|એડવાન્સ|ਐਡਵਾਂਸ|ଆଡଭାନ୍ସ/iu;
 /** "Paid" and "has not paid" out of "Joseph paid" are nobody's name */
 export const isPayWord = (name: string): boolean => /^(?:(?:has|have|had|is|was|not|no|yes|still|yet|paid|pending|done|due|balance|unpaid)\s*)+$/iu.test(name.trim());
 

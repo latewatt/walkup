@@ -163,21 +163,21 @@
   opacity: 1;
 }
 
-/* Stagger: 0.07s step, capped after the 6th strip */
+/* The gaps shrink, so the strips land as one wave and nothing waits long */
 .sb-open .sb-row:nth-of-type(2) {
-  transition-delay: 0.07s;
+  transition-delay: 0.05s;
 }
 .sb-open .sb-row:nth-of-type(3) {
-  transition-delay: 0.14s;
+  transition-delay: 0.09s;
 }
 .sb-open .sb-row:nth-of-type(4) {
-  transition-delay: 0.21s;
+  transition-delay: 0.12s;
 }
 .sb-open .sb-row:nth-of-type(5) {
-  transition-delay: 0.28s;
+  transition-delay: 0.14s;
 }
 .sb-open .sb-row:nth-of-type(n + 6) {
-  transition-delay: 0.35s;
+  transition-delay: 0.15s;
 }
 
 .sb-open .sb-row:active {
@@ -464,19 +464,19 @@
 }
 
 .sb-open .sb-counter-item:nth-of-type(2) {
-  transition-delay: 0.07s;
+  transition-delay: 0.05s;
 }
 .sb-open .sb-counter-item:nth-of-type(3) {
-  transition-delay: 0.14s;
+  transition-delay: 0.09s;
 }
 .sb-open .sb-counter-item:nth-of-type(4) {
-  transition-delay: 0.21s;
+  transition-delay: 0.12s;
 }
 .sb-open .sb-counter-item:nth-of-type(5) {
-  transition-delay: 0.28s;
+  transition-delay: 0.14s;
 }
 .sb-open .sb-counter-item:nth-of-type(n + 6) {
-  transition-delay: 0.35s;
+  transition-delay: 0.15s;
 }
 
 .sb-open button.sb-counter-item:active {

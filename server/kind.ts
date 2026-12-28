@@ -97,7 +97,9 @@ export function checkKind(raw: unknown, opts: { text: string; doc: AppDoc; names
     const { spec } = at;
     const lookup: UseLookup = { what: a.what as LookupWhat };
     if (["today", "week", "month"].includes(a.period)) lookup.period = a.period as "today" | "week" | "month";
-    if (a.what === "total") {
+    // A counter is one count: how many there are is its total
+    if (spec.kind === "counter" && (a.what === "count" || a.what === "sum")) lookup.what = "total";
+    else if (a.what === "total") {
       if (!spec.totals.some((t) => t.id === a.ref)) continue;
       lookup.ref = a.ref;
     }
