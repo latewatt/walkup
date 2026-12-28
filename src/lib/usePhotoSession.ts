@@ -1,3 +1,4 @@
+import type { AppDoc } from "../parts";
 import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import { preparePhoto, revokePhotoUrl } from "./photo";
 import {
@@ -200,6 +201,7 @@ export function usePhotoSession() {
     async (opts: {
       file: File;
       appId: string;
+      doc?: AppDoc;
       appLang: string;
       names: readonly string[];
       hasRecords: readonly string[];
@@ -215,6 +217,7 @@ export function usePhotoSession() {
       const outcome = await runPhotoToTellFlow({
         jpegBlob: prepped.blob,
         appId: opts.appId,
+        doc: opts.doc,
         names: opts.names,
         hasRecords: opts.hasRecords,
         today: opts.today,

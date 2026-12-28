@@ -324,3 +324,32 @@ export async function preparePhoto(
     source.close();
   }
 }
+
+/** Two or so degrees: enough for the reader to look at every number afresh */
+const TILT_DEG = 1.6;
+
+/** The same page slightly tilted, for a second reading. Null when it can't be made: one reading will do. */
+export async function tiltPhoto(photo: Blob): Promise<Blob | null> {
+  const source = await defaultDecode(photo).catch(() => null);
+  if (!source) return null;
+  try {
+    const angle = (TILT_DEG * Math.PI) / 180;
+    const width = Math.ceil(source.width * Math.cos(angle) + source.height * Math.sin(angle));
+    const height = Math.ceil(source.height * Math.cos(angle) + source.width * Math.sin(angle));
+    const tilted: DecodedPhotoSource = {
+      width,
+      height,
+      drawTo(ctx) {
+        ctx.translate(width / 2, height / 2);
+        ctx.rotate(angle);
+        ctx.translate(-source.width / 2, -source.height / 2);
+        source.drawTo(ctx, source.width, source.height);
+      },
+      close: () => undefined,
+    };
+    const blob = await defaultEncodeJpeg(tilted, width, height, 0.82);
+    return blob && blob.size <= MAX_PHOTO_BYTES ? blob : null;
+  } finally {
+    source.close();
+  }
+}

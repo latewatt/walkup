@@ -330,6 +330,7 @@ export function AppDocView({
       await photoSession.runForExistingApp({
         file,
         appId: cur.appId,
+        doc: cur.doc,
         appLang: cur.doc.lang,
         names,
         hasRecords,

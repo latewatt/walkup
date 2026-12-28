@@ -1,4 +1,7 @@
+import type { AppDoc } from "../parts";
 import type { TellReply } from "../tell-types";
+import { doubtfulNumbers, markDoubtful } from "./pageCompare";
+import { tiltPhoto } from "./photo";
 import {
   makeFromText,
   tellApp,
@@ -75,6 +78,25 @@ export async function readPhotoPage(
   }
 }
 
+/** The second reading runs beside the first and is only used to find numbers to look at again */
+function secondReading(photo: Blob, signal?: AbortSignal, fetchImpl?: typeof fetch): Promise<string[] | null> {
+  return tiltPhoto(photo)
+    .then((tilted) => (tilted ? readPhotoPage(tilted, signal, fetchImpl) : null))
+    .then((res) => (res?.ok && res.lines.length > 0 ? res.lines : null))
+    .catch(() => null);
+}
+
+async function withDoubts(
+  tell: TellReply,
+  doc: AppDoc,
+  lines: readonly string[],
+  second: Promise<string[] | null>,
+): Promise<TellReply> {
+  // The first reading stands by itself, so a slow second one isn't waited for
+  const again = await Promise.race([second, new Promise<null>((r) => setTimeout(() => r(null), 2_000))]);
+  return again ? markDoubtful(tell, doc, doubtfulNumbers(lines, again)) : tell;
+}
+
 export interface PhotoLinesEvent {
   lines: string[];
   left: number;
@@ -108,6 +130,7 @@ export async function runPhotoToAppFlow(opts: {
   makeCallbacks?: MakeCallbacks;
   fetchImpl?: typeof fetch;
 }): Promise<PhotoToAppOutcome> {
+  const second = secondReading(opts.jpegBlob, opts.signal, opts.fetchImpl);
   const readRes = await readPhotoPage(opts.jpegBlob, opts.signal, opts.fetchImpl);
   if (opts.signal?.aborted) return { ok: false, code: "ABORTED" };
   if (!readRes.ok) {
@@ -150,6 +173,12 @@ export async function runPhotoToAppFlow(opts: {
     };
   }
 
+  const design = makeRes.tell?.design?.spec;
+  if (makeRes.tell && design) {
+    makeRes.tell = await withDoubts(makeRes.tell, design, readRes.lines, second);
+    if (opts.signal?.aborted) return { ok: false, code: "ABORTED" };
+  }
+
   return {
     ok: true,
     make: makeRes,
@@ -182,6 +211,8 @@ export type PhotoToTellOutcome =
 export async function runPhotoToTellFlow(opts: {
   jpegBlob: Blob;
   appId: string;
+  /** The app as it is now */
+  doc?: AppDoc;
   names: readonly string[];
   hasRecords: readonly string[];
   today: string;
@@ -189,6 +220,7 @@ export async function runPhotoToTellFlow(opts: {
   onLinesRead?: (ev: PhotoLinesEvent) => void;
   fetchImpl?: typeof fetch;
 }): Promise<PhotoToTellOutcome> {
+  const second = secondReading(opts.jpegBlob, opts.signal, opts.fetchImpl);
   const readRes = await readPhotoPage(opts.jpegBlob, opts.signal, opts.fetchImpl);
   if (opts.signal?.aborted) return { ok: false, code: "ABORTED" };
   if (!readRes.ok) {
@@ -232,9 +264,12 @@ export async function runPhotoToTellFlow(opts: {
     return { ok: false, code: "READ_FAILED", lang: readRes.lang };
   }
 
+  const doc = tellRes.design?.spec ?? opts.doc;
+  const tell = doc ? await withDoubts(tellRes, doc, readRes.lines, second) : tellRes;
+  if (opts.signal?.aborted) return { ok: false, code: "ABORTED" };
   return {
     ok: true,
-    tell: tellRes,
+    tell,
     lines: readRes.lines,
     left: readRes.left,
     lang: readRes.lang,
