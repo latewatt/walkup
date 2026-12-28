@@ -27,7 +27,7 @@ import {
 } from "./tell-prompt.js";
 import { plainList, plainMoney } from "./plain-list.js";
 import { withoutRecords } from "./redact.js";
-import { GROUP_RE, isPayWord, isTopic, leftOut, NOT_PAID_RE as UNPAID_RE, PAID_RE, sideSaid, squareWithWords, WAGE_RE, saysADay, withoutUnsaidProduct, withRoomForWords, leftUnsaid, aboutSomebody, cleanRows, smallLeft } from "./settle.js";
+import { GROUP_RE, isPayWord, isTopic, leftOut, NOT_PAID_RE as UNPAID_RE, PAID_RE, sideSaid, squareWithWords, WAGE_RE, saysADay, withoutUnsaidProduct, withRoomForWords, leftUnsaid, aboutSomebody, cleanRows, hourSaid, smallLeft } from "./settle.js";
 import { earnsAndSpends, fitToWords, splitPartPayment } from "./fit.js";
 import { kindOf, type AskedPart } from "./kind.js";
 import { inferLangFromTranscript, isGenuineCannotRequest, textToReply, wholeSpokenNumbers } from "./understand.js";
@@ -2305,6 +2305,7 @@ export async function tellOn(opts: Parameters<typeof tell>[0]): Promise<TellResu
   const doc = res.newDoc ?? opts.doc;
   if (!doc) return res;
   res.rows = cleanRows(res.rows, doc);
+  hourSaid(res.rows, doc, opts.text);
   withDebt(res.rows, doc, opts.names, opts.hasRecords);
   splitPartPayment(res.rows, doc, opts.text);
   // Two things known about somebody is enough to write down. Anything more they can add.
@@ -2386,7 +2387,7 @@ async function tellBest(opts: Parameters<typeof tell>[0]): Promise<TellResult> {
     }).catch(() => null);
     if (changed?.newDoc) return { ...changed, costInr: changed.costInr + first.costInr, calls: changed.calls + first.calls };
     // It can't be done, and they are told so. An answer to a question they never asked would only confuse them.
-    if (first.command) return { rows: [], renames: [], did: [], unused: [text], costInr: first.costInr + (changed?.costInr ?? 0), calls: first.calls + (changed?.calls ?? 0) };
+    if (first.command || (first.rows.length > 0 && !saysADay(text))) return { rows: [], renames: [], did: [], unused: [text], costInr: first.costInr + (changed?.costInr ?? 0), calls: first.calls + (changed?.calls ?? 0) };
   }
   // Only the app was to change, and it did ("डाल दो" is no number)
   if (doc && said?.kind === "change" && first.newDoc && first.rows.length === 0 && missedNumbers(text, []).length === 0 && !saysADay(text)) return first;

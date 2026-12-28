@@ -152,9 +152,26 @@ export function aboutSomebody(rows: readonly TellRow[], doc: AppDoc): TellRow[] 
     const spec = specs.get(r.part);
     if ((spec?.kind !== "list" && spec?.kind !== "jobs") || r.mode !== "add") return true;
     const boxes = spec.fields.filter((f) => f.type === "person" || f.type === "text");
+    // "Some client says send it by Friday"
+    if (spec.fields.some((f) => f.type === "person" && CALLED_RE.test(String(r.values[f.id] ?? "").trim())) && !Object.values(r.values).some((v) => typeof v === "number")) return false;
     if (boxes.length === 0 || boxes.some((f) => r.values[f.id] && !CALLED_RE.test(String(r.values[f.id]).trim()))) return true;
     return Object.entries(r.values).some(([k, v]) => typeof v === "number" || v === true || !["date", "yesno", "person", "text"].includes(spec.fields.find((f) => f.id === k)?.type ?? ""));
   });
+}
+
+const MORNING_RE = /\ba\.?m\b|morning|subah|सुबह|सवेरे|सकाळी|காலை|ఉదయం|పొద్దున|ಬೆಳಗ್ಗೆ|ಬೆಳಿಗ್ಗೆ|ಬೆಳಗಿನ|രാവിലെ|সকাল|સવાર|ਸਵੇਰ|ସକାଳ/iu;
+const EVENING_RE = /\bp\.?m\b|evening|night|afternoon|shaam|शाम|दोपहर|रात|संध्याकाळ|दुपार|மாலை|சாயந்த|ராத்திரி|மதிய|సాయంత్రం|రాత్రి|మధ్యాహ్న|ಸಂಜೆ|ರಾತ್ರಿ|ಮಧ್ಯಾಹ್ನ|വൈകുന്നേ|വൈകിട്ട്|രാത്രി|ഉച്ച|বিকেল|সন্ধ্যা|রাত|দুপুর|સાંજ|રાત|બપોર|ਸ਼ਾਮ|ਰਾਤ|ਦੁਪਹਿਰ|ସନ୍ଧ୍ୟା|ରାତି|ଖରାବେଳେ/iu;
+/** "Tomorrow morning at 7:00" for the one row there is, when its hour was left empty. Without a morning or an evening it isn't guessed. */
+export function hourSaid(rows: readonly TellRow[], doc: AppDoc, text: string): void {
+  const [r] = rows;
+  const box = rows.length === 1 ? partsOf(doc).find((p) => p.id === r!.part)?.spec.fields.filter((f) => f.type === "time" && f.formula === undefined) : undefined;
+  if (box?.length !== 1 || r!.mode !== "add" || r!.values[box[0]!.id] !== undefined) return;
+  const said = [...normalizeIndicDigits(text).matchAll(/(?<![\d:.,])(\d{1,2}):(\d{2})(?!\d)/g)];
+  const [am, pm] = [MORNING_RE.test(text), EVENING_RE.test(text)];
+  const [h, m] = [Number(said[0]?.[1]), Number(said[0]?.[2])];
+  if (said.length !== 1 || am === pm || !(h >= 1 && h <= 12) || !(m < 60)) return;
+  r!.values[box[0]!.id] = `${String((h % 12) + (pm ? 12 : 0)).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
+  known(r!, box[0]!.id);
 }
 
 /** What is left of a piece nobody used, once what did reach a row is taken out. "₹180, not paid yet" with 180 written down is "not paid yet". */
@@ -180,7 +197,10 @@ export function leftUnsaid(piece: string, rows: readonly TellRow[], labels: stri
 
 export const ADVANCE_RE = /advance|deposit|अडवांस|एडवांस|ॲडव्हान्स|अग्रिम|डिपॉ|அட்வான்ஸ்|முன்பண|ಅಡ್ವಾನ್ಸ್|ಮುಂಗಡ|అడ్వాన్స్|അഡ്വാൻസ്|অগ্রিম|অ্যাডভান্স|એડવાન્સ|ਐਡਵਾਂਸ|ଆଡଭାନ୍ସ/iu;
 /** "Paid" and "has not paid" out of "Joseph paid" are nobody's name */
-export const isPayWord = (name: string): boolean => /^(?:(?:has|have|had|is|was|not|no|yes|still|yet|paid|pending|done|due|balance|unpaid)\s*)+$/iu.test(name.trim());
+export const isPayWord = (name: string): boolean =>
+  /^(?:(?:has|have|had|is|was|not|no|yes|still|yet|paid|pending|done|due|balance|unpaid)\s*)+$/iu.test(name.trim()) ||
+  // "दे दिए", "नहीं दिए", "இன்னும் கொடுக்கல": every word of it is about paying
+  (/[^\x00-\x7f]/.test(name) && (PAID_RE.test(name) || NOT_PAID_RE.test(name)) && wordsOf(name).every((w) => PAID_RE.test(w) || NOT_PAID_RE.test(w) || /^(?:दे|नहीं|नाही|अभी|अजून|இன்னும்|ఇంకా|ಇನ್ನೂ|ഇനിയും|এখনও|હજી|ਅਜੇ|ଏବେ)$/u.test(w)));
 
 /** The work is ready. That says nothing about the money. */
 const READY_RE = /\b(?:done|ready|finished|completed|ho gaya|ho gaye|taiyar)\b|हो गए|हो गया|हो गई|तैयार|झाले|झाला|হয়ে গে|તૈયાર|થઈ ગય|ਤਿਆਰ|ਹੋ ਗ|முடிஞ்ச|ரெடி|தயார்|అయిపో|రెడీ|సిద్ధ|ಆಗಿದೆ|ಆಯ್ತು|ರೆಡಿ|ಮುಗಿ|തയ്യാർ|കഴിഞ്ഞു|ହୋଇଗ|ପ୍ରସ୍ତୁତ/iu;

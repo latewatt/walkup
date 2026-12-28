@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { asksWhoIsFirst, fitToWords, splitPartPayment } from "../server/fit";
-import { aboutSomebody, cleanRows, saysADay } from "../server/settle";
+import { aboutSomebody, cleanRows, hourSaid, isPayWord, saysADay } from "../server/settle";
 import { plainList, plainMoney } from "../server/plain-list";
 import { parseTellReply } from "../src/lib/api";
 import { parseSpec, type AppSpec } from "../src/spec";
@@ -119,4 +119,19 @@ it("somebody who says Friday is nobody", () => {
   const book = spec({ fields: [{ id: "review", label: "Review", type: "person" }, { id: "due", label: "Due", type: "date" }, { id: "minutes", label: "Minutes", type: "number" }, { id: "is_done", label: "Done", type: "yesno" }] });
   const rows = aboutSomebody([row({ due: "2027-01-02", is_done: false }), row({ review: "भाई", due: "2026-12-30" }), row({ review: "Varun", minutes: 45 })], book);
   expect(rows.map((r) => r.values)).toEqual([{ review: "Varun", minutes: 45 }]);
+});
+
+it("some client who says Friday is nobody, and paying is nobody's name", () => {
+  const book = spec({ fields: [{ id: "client", label: "Client", type: "person" }, { id: "status", label: "Status", type: "text" }] });
+  expect(aboutSomebody([row({ client: "कोई", status: "शुक्रवार तक" }), row({ client: "Varun", status: "शुक्रवार तक" })], book)).toHaveLength(1);
+  for (const n of ["दे दिए", "नहीं दिए", "not paid"]) expect(isPayWord(n), n).toBe(true);
+  for (const n of ["सुनीता", "Mila", "दीपा", "Rahul"]) expect(isPayWord(n), n).toBe(false);
+});
+
+it("the hour they said goes in, and an unclear one is left to ask", () => {
+  const book = spec({ fields: [{ id: "person", label: "Name", type: "person" }, { id: "at", label: "Time", type: "time" }] });
+  const at = (text: string) => { const r = row({ person: "Ravi" }, { unsure: ["at"] }); hourSaid([r], book, text); return [r.values.at, r.unsure]; };
+  expect(at("Ravi ನಾಳೆ ಬೆಳಗ್ಗೆ 6:00")).toEqual(["06:00", undefined]);
+  expect(at("Ravi at 6:30 in the evening")).toEqual(["18:30", undefined]);
+  expect(at("Ravi tomorrow 6:00")).toEqual([undefined, ["at"]]);
 });
