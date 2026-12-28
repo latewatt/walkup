@@ -392,7 +392,7 @@ export function PartsAppView({
 
       const res = await tellApp({
         text: trimmed,
-        spec: doc,
+        appId: appId,
         names,
         hasRecords,
       });

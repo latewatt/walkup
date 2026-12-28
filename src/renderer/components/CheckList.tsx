@@ -512,7 +512,7 @@ export function CheckList({
                             aria-label={`${group.title}, ${strings.tapToFix}`}
                           >
                             <div class="wu-checklist-badges">
-                              {row.mode === "update" && (
+                              {row.mode === "update" && row.part !== PEOPLE_PART && (
                                 <span class="wu-badge wu-badge--accent">
                                   {strings.updated}
                                 </span>

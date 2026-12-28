@@ -1,6 +1,7 @@
 import { isPartsApp, parseDoc, type AppDoc } from "../parts";
 import { parseReply, parseSpec, type AppSpec, type Reply } from "../spec";
 import type { TellRename, TellReply, TellRow } from "../tell-types";
+import { localDateKey } from "../logic/format";
 import type {
   PendingEntryPayload,
   UseAction,
@@ -766,7 +767,7 @@ export type TellResult =
  */
 export async function tellApp(opts: {
   text: string;
-  spec: AppDoc;
+  appId: string;
   names: readonly string[];
   hasRecords: readonly string[];
 }): Promise<TellResult> {
@@ -776,8 +777,9 @@ export async function tellApp(opts: {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         text: opts.text,
-        spec: opts.spec,
+        appId: opts.appId,
         names: opts.names.slice(0, 40),
+        today: localDateKey(new Date()),
         hasRecords: [...opts.hasRecords],
       }),
     });

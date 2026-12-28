@@ -222,9 +222,20 @@ export function formatShortDate(
   lang: AppSpec["lang"] | string,
   options?: { hideYear?: boolean },
 ): string {
+  const locale = normalizeLang(lang);
+  // "2024-01": only the month is known, so no day is made up
+  const monthOnly = /^(\d{4})-(0[1-9]|1[0-2])$/.exec(dateKey);
+  if (monthOnly) {
+    try {
+      return new Intl.DateTimeFormat(locale, { month: "long", year: "numeric" }).format(
+        new Date(Number(monthOnly[1]), Number(monthOnly[2]) - 1, 1),
+      );
+    } catch {
+      return dateKey;
+    }
+  }
   const d = parseLocalDateKey(dateKey);
   if (!d) return dateKey;
-  const locale = normalizeLang(lang);
   const omitYear =
     Boolean(options?.hideYear) || d.getFullYear() === now.getFullYear();
   try {

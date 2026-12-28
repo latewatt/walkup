@@ -25,7 +25,8 @@ body {
   background: #f6f5f1;
 }
 
-.wu-shell {
+/* On the root, so sheets drawn outside the shell have a background too */
+:root {
   --wu-bg: #f6f5f1;
   --wu-surface: #ffffff;
   --wu-ink: #151412;
@@ -38,6 +39,9 @@ body {
   --wu-warn: #8c4500;
   --wu-warn-bg: #fdf1e2;
   --wu-ease: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.wu-shell {
 
   position: relative;
   display: flex;

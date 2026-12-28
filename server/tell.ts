@@ -190,7 +190,12 @@ export async function buildDoc(
       const design = async () => {
         // One thing said briefly: their own words hold items and prices a summary may lose
         const wish = !doc && wanted.length === 1 && opts.text.split(/\s+/).length <= 40 && !plan.records ? opts.text : w.need;
-        const got = await textToReply(`${wish}${MONEY_SHAPE[w.money]}${w.tick && w.money === "none" ? TICK_SHAPE : ""}${people ? " (with one box for the person's name)" : ""}`, doc?.lang ?? opts.lang, null, { client });
+        const got = await textToReply(`${wish}${MONEY_SHAPE[w.money]}${w.tick && w.money === "none" ? TICK_SHAPE : ""}${people ? " (with one box for the person's name)" : ""}`, doc?.lang ?? opts.lang, null, {
+          client,
+          ...(process.env.WALKUP_TELL_TRACE
+            ? { onRawChat: (n: number, inp: { messages: ChatMessage[] }) => n > 1 && console.warn("RETRY", w.need, String(inp.messages.at(-1)?.content).slice(0, 700)) }
+            : {}),
+        });
         spent.costInr += got.costInr;
         spent.calls += got.ok ? got.calls : 1;
         return got;
@@ -538,11 +543,12 @@ function isLeftover(
  * "Joshi paid 2,000" in an account that starts today: without what was due first,
  * he would seem to be 2,000 ahead. The same amount is put down as due, to be checked.
  */
-function debtBeforePayment(rows: TellRow[], doc: AppDoc, hasRecords: readonly string[]): void {
+function debtBeforePayment(rows: TellRow[], doc: AppDoc, hasRecords: readonly string[], pieces: readonly string[]): void {
   for (const { id, spec } of partsOf(doc)) {
     if (spec.kind !== "balance" || !spec.balance || hasRecords.includes(id)) continue;
     const { person, amount } = spec.balance;
     const names = new Set(rows.filter((r) => r.part === id).map((r) => r.values[person]));
+    const dues: [TellRow, TellRow][] = [];
     for (const name of names) {
       const own = rows.filter((r) => r.part === id && r.values[person] === name);
       const sum = (way: "gave" | "got") =>
@@ -558,13 +564,43 @@ function debtBeforePayment(rows: TellRow[], doc: AppDoc, hasRecords: readonly st
         first.unsure = [...new Set([...(first.unsure ?? []), amount])];
         continue;
       }
-      rows.splice(rows.indexOf(own[0]!), 0, {
-        ...own[0]!,
-        values: { ...own[0]!.values, [amount]: paid },
-        direction: "gave",
-        unsure: [amount],
-      });
+      // "1,500 each, Meera gave 1,200": what everybody else owes was due from her too, so 300 is left
+      const usual = [...new Set(rows.filter((r) => r.part === id && r.direction === "gave").map((r) => r.values[amount]))];
+      const times = rows.filter((r) => r.part === id && r.direction === "gave").length;
+      const each = usual.length === 1 && times >= 2 && typeof usual[0] === "number" && usual[0] >= paid &&
+        // One price said once for all of them, not two people who happen to owe the same
+        pieces.filter((p) => extractNumbersFromTranscript(p).has(usual[0] as number)).length < times
+        ? usual[0]
+        : null;
+      const { unsure: _, ...plain } = own[0]!;
+      dues.push([
+        own[0]!,
+        { ...plain, values: { ...plain.values, [amount]: each ?? paid }, direction: "gave", ...(each === paid ? {} : { unsure: [amount] }) },
+      ]);
     }
+    for (const [before, due] of dues) rows.splice(rows.indexOf(before), 0, due);
+  }
+}
+
+const whoIn = (doc: AppDoc, part: string): string | undefined => {
+  const spec = partsOf(doc).find((p) => p.id === part)?.spec;
+  return spec?.balance?.person ?? spec?.fields.find((f) => f.type === "person")?.id;
+};
+
+/** "Rahul and Vishal.": nothing but names that are already in rows, and at most one joining word for each. */
+function onlyNames(piece: string, names: readonly string[]): boolean {
+  const words = piece.split(/[^\p{L}\p{M}\p{N}]+/u).filter(Boolean);
+  const known = new Set(names.flatMap((n) => n.split(/\s+/)).map((w) => loosePhoneticKey(w) || w.toLowerCase()));
+  const hits = words.filter((w) => known.has(loosePhoneticKey(w) || w.toLowerCase())).length;
+  return hits > 0 && words.length - hits <= hits;
+}
+
+/** A person row that says only the name adds nothing when the name is already in another row. */
+function dropBareNames(rows: TellRow[], doc: AppDoc): void {
+  for (let i = rows.length - 1; i >= 0; i -= 1) {
+    const row = rows[i]!;
+    if (row.part !== PEOPLE_PART || row.unsure || Object.keys(row.values).some((k) => k !== "name")) continue;
+    if (rows.some((r) => r.values[whoIn(doc, r.part) ?? ""] === row.values.name)) rows.splice(i, 1);
   }
 }
 
@@ -807,7 +843,8 @@ export async function readRows(
   const whole = tidyRows(rows, opts.doc, pieces);
   rows.splice(0, rows.length, ...whole);
   completeFromAgreed(rows, opts.doc);
-  debtBeforePayment(rows, opts.doc, opts.hasRecords);
+  debtBeforePayment(rows, opts.doc, opts.hasRecords, pieces);
+  dropBareNames(rows, opts.doc);
   // Never drop silently: what reached no row is shown in the person's own words
   for (const n of read.used) cannot.delete(n);
   const lost = missedNumbers(opts.text, rows);
@@ -818,11 +855,18 @@ export async function readRows(
       cannot.add(i + 1);
     }
   });
+  // "Two tenants, Rahul and Vishal": both are in rows, and two is how many there are
+  const people = new Set(rows.map((r) => (r.part === PEOPLE_PART ? r.values.name : r.values[whoIn(opts.doc, r.part) ?? ""])).filter(Boolean));
+  const rest = missedNumbers(opts.text, rows).filter((n) => n !== people.size);
+  const says = (p: string) =>
+    missedNumbers(p, []).some((n) => rest.includes(n)) ||
+    missedMonths(p, []).some((m) => lostMonths.includes(m)) ||
+    (missedNumbers(p, []).length === 0 && !onlyNames(p, [...people] as string[]));
   const unused = [...cannot]
     .sort((a, b) => a - b)
     .flatMap((n) => pieces[n - 1] ?? [])
     // Its number did reach a row
-    .filter((p) => missedNumbers(p, []).length === 0 || missedNumbers(p, []).some((n) => lost.includes(n)));
+    .filter(says);
   return { rows, ask: read.ask, unused };
 }
 

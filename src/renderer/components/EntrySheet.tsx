@@ -373,7 +373,7 @@ export function EntrySheet({
           </div>
           <input
             id={inputId}
-            type="date"
+            type={/^\d{4}-\d{2}$/.test(strVal) ? "month" : "date"}
             class={`wu-input ${err ? "wu-input--error" : ""}`}
             value={strVal}
             onInput={(e) => setField(field.id, (e.target as HTMLInputElement).value)}

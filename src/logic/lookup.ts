@@ -271,6 +271,12 @@ function findAnswer(
     if (spec.kind !== "jobs" && spec.kind !== "cycle") {
       const open =
         spec.kind === "balance" ? null : spec.totals.find((t) => t.where?.is === false);
+      if (spec.kind === "list" && open && lookup.name) {
+        // "How much does Vishal owe?" is the unpaid total for that one name, 0 once all is paid
+        const asked = spec.totals.find((t) => t.where?.is === false && (t.id === lookup.ref || t.label === lookup.ref));
+        const one = answerForOneName(spec, state, { ...lookup, ref: (asked ?? open).id ?? (asked ?? open).label }, now);
+        if (one) return one;
+      }
       if (spec.kind === "balance" || (open && !lookup.name)) {
         return answerLookup(
           spec,

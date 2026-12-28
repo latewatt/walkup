@@ -3326,6 +3326,8 @@ export async function textToReply(
       if (attempt !== 2 || retryEffort === "none") return false;
       // Only a spare setting went, so nothing they asked for is missing
       if (errors.every((e) => /^app\.(?:settings|fields) \("[^"]+"\): (?:nothing uses|computed field is never shown)/.test(e)) && reply.app) return false;
+      // The same total twice under two names: one of them goes, no sum is lost
+      if (errors.every((e) => e.includes("another total has the same workings")) && reply.app?.totals.length) return false;
       fallback = reply;
       messages.push({ role: "assistant", content }, { role: "user", content: buildRetryMessage(errors) });
       return true;

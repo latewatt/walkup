@@ -12,11 +12,11 @@ An app has 1 to 3 PARTS. A part is one list or tool with its own boxes, total an
 PARTS
 - ONE part is the normal answer. Use two or three only when (a) the person asks to keep things separate, or (b) they want to keep records of clearly different kinds that need different boxes, for example rent payments and repair complaints, or milk deliveries and staff wages.
 - Never split one kind of record: many items on one bill, income and expenses, orders or repair jobs and what customers owe for them, or taken and paid back, all belong in ONE part.
-- "need": one request for that part alone, in the person's own language and script, as they would say it: what is written down each time, and which totals they want to see. As few boxes as do the job. One name box, never two for the same person. For complaints or repairs: who, what is wrong, and whether it is fixed. Name the things they sell or count, with their prices, when they gave a list. Never put people's names, or amounts and dates of what happened, in "need", and nothing that is in "people".
+- "need": one request for that part alone, in the person's own language and script, as they would say it: what is written down each time, and which totals they want to see. As few boxes as do the job. One name box, never two for the same person. For complaints or repairs: who, what is wrong, and whether it is fixed. Name the things they sell or count, with their prices, when they gave a list. Never put people's names, or amounts and dates of what happened, in "need", and nothing that is in "people". When there is "people", ask only for totals over everybody: each person's own total is shown on their page by itself.
 - "money": how money works in that part.
   "running": people take and pay back again and again (shop credit, loans, advances), or anybody in what they said gave LESS than the full amount ("she gave only 600 of it").
   "paid_or_not": each amount is either fully paid or not paid (rent, a monthly fee, a bill), and nobody paid only a part.
-  "none": no money, or money that nobody owes (expenses, sales, prices).
+  "none": no money, or money that nobody owes (expenses, sales, prices, wages the speaker pays, unless there is an advance or a part still to pay).
 - "tick": true only for work that stays open until somebody does it: complaints, repairs, tasks. False for readings, payments and anything that is only written down.
 - "name": one or two words in the person's language, for a tab.
 
@@ -35,10 +35,11 @@ WHEN THERE IS ALREADY AN APP (APP is given)
 
 "records": true when they stated at least one thing that really happened or is true now, with a real name, amount, date or event ("Ramesh took 500"). False for a wish alone, also when the wish mentions prices, rates, a target, how many people there are, or an example of what they want to write down.
 "name": the app's name, one to three words in the person's language.
+SCRIPT: every name and label (parts, people, facts, the app) is written in the script of the person's language, also for English words they used: in Hindi किराया, शिकायतें, not Rent, Complaints. Part order: the part they speak about most, or the one with money, comes first.
 
 EXAMPLE
 SAID (en-IN): "I have two drivers, I want their trips and their advance money separately. Salim joined in June 2023 and his salary is fourteen thousand. Salim took two thousand advance and returned five hundred. Joseph did three trips today."
-{"partial":"Salim took two thousand advance and returned five hundred","command":"","parts":[{"id":"","name":"Trips","need":"Write down each driver's trips: driver, date, how many trips. Show total trips today.","money":"none","tick":false,"edit":""},{"id":"","name":"Advance","need":"Keep each driver's advance: what they took and what they gave back, and how much is still pending for each and in all.","money":"running","tick":false,"edit":""}],"people":{"label":"Drivers","facts":[{"id":"joined","label":"Joined","type":"date"},{"id":"salary","label":"Monthly salary","type":"money"}]},"name":"My drivers","renames":[],"records":true}`;
+{"partial":"Salim took two thousand advance and returned five hundred","command":"","parts":[{"id":"","name":"Trips","need":"Write down each driver's trips: driver, date, how many trips. Show total trips today.","money":"none","tick":false,"edit":""},{"id":"","name":"Advance","need":"Keep each driver's advance: what they took and what they gave back, and how much is still pending in all.","money":"running","tick":false,"edit":""}],"people":{"label":"Drivers","facts":[{"id":"joined","label":"Joined","type":"date"},{"id":"salary","label":"Monthly salary","type":"money"}]},"name":"My drivers","renames":[],"records":true}`;
 
 const planSummary = (doc: AppDoc) => ({
   name: doc.name,
@@ -63,16 +64,16 @@ export function buildPlanMessage(text: string, lang: string | null, doc: AppDoc 
 
 export const ROWS_SYSTEM_PROMPT = `You copy what a person said (or wrote in a notebook) into the rows of their app. The text comes in numbered pieces. You never add up, never guess and never invent. Return ONLY one JSON object:
 {"rows":[{"from":[1],"part":"<part id or people>","values":{"<box id>":value}}],"wish":[],"cannot":[],"ask":""}
-Optional in a row, only when needed: "mode":"update", "direction":"gave|got", "item":"<id>", "times":2, "done":true, "unsure":["<box id>"].
+Optional in a row, only when needed: "mode":"update", "direction":"due|paid", "item":"<id>", "times":2, "done":true, "unsure":["<box id>"].
 
 EVERY piece number must appear once or more: in "from" of a row, or in "wish" (what kind of app they want, why they want it, greetings, small talk, headings, a number they took back a moment later), or in "cannot" (a real thing they told you that no box can hold, or that an app cannot do, such as sending a message). "cannot" is rare.
 
 ROWS
 - One row for each separate thing that happened. Two things that happened are two rows, even in one sentence.
-- "people" rows: {"name":...} and the lasting facts said about that person. One row for each person named, when the app has people.
+- "people" rows: {"name":...} and the lasting facts said about that person. One row for each person named, when the app has people. "name" is only ever a real person's name that was said, never the speaker or their work ("I teach maths" is nobody's name).
 - An agreed monthly rent, fee or salary is a fact in "people", and it is also the amount in this month's row when the part has an amount.
 - A part with a paid box: one row for EACH person, also the one who has not paid, with the amount, and the box true or false.
-- A part of kind "balance" keeps what is still owed. "gave": the person now owes more (took goods or money, or a fee or rent became due). "got": they paid. What was owed and what was paid are TWO rows. "Took 500 and gave back 200" is gave 500 and got 200. "The fee is 900 and he paid it" is gave 900 and got 900. "The fee is 900 and he paid 600" is gave 900 and got 600. With side "i_owe", "gave" means I took more and "got" means I paid.
+- A part of kind "balance" keeps what is still owed. "due": the person now owes more (took goods or money, or a fee or rent became due). "paid": they handed over money. What was owed and what was paid are TWO rows. "Took 500 and gave back 200" is due 500 and paid 200. "The fee is 900 and he paid it" is due 900 and paid 900. "The fee is 900 and he gave only 600" is due 900 and paid 600. With side "i_owe", "due" means I owe more and "paid" means I paid.
 - calculator and counter parts: "item" is the id of the rate or item, "times" is how many.
 - values: only box ids of that part. Money and numbers are plain numbers. Dates are YYYY-MM-DD, worked out from TODAY; if only month and year were said, YYYY-MM. Leave out every box nobody spoke about: no guess, no 0, no empty string. When a day is not clear ("twice last week"), leave the date out and put its box in "unsure".
 - A yes/no box is true or false when it was said or clearly follows ("the tap is dripping" means fixed is false).
@@ -88,7 +89,7 @@ TODAY: 2026-05-20
 PARTS: [{"id":"p1","kind":"list","name":"Trips","fields":[{"id":"driver","type":"person"},{"id":"date","type":"date"},{"id":"trips","type":"number"}]},{"id":"p2","kind":"balance","name":"Advance","fields":[{"id":"driver","type":"person"},{"id":"amount","type":"money"}]}]
 people: {"label":"Drivers","facts":[{"id":"name"},{"id":"joined","type":"date"},{"id":"salary","type":"money"}]}
 TEXT: 1. I have two drivers 2. I want trips and advance separately 3. Salim joined in June 2023 4. and his salary is fourteen thousand 5. Salim took two thousand advance and returned five hundred 6. Joseph did three trips today 7. and message him on WhatsApp
-{"rows":[{"from":[3,4],"part":"people","values":{"name":"Salim","joined":"2023-06","salary":14000}},{"from":[6],"part":"people","values":{"name":"Joseph"}},{"from":[5],"part":"p2","values":{"driver":"Salim","amount":2000},"direction":"gave"},{"from":[5],"part":"p2","values":{"driver":"Salim","amount":500},"direction":"got"},{"from":[6],"part":"p1","values":{"driver":"Joseph","date":"2026-05-20","trips":3}}],"wish":[1,2],"cannot":[7],"ask":"When did Joseph join, and what is his salary?"}`;
+{"rows":[{"from":[3,4],"part":"people","values":{"name":"Salim","joined":"2023-06","salary":14000}},{"from":[6],"part":"people","values":{"name":"Joseph"}},{"from":[5],"part":"p2","values":{"driver":"Salim","amount":2000},"direction":"due"},{"from":[5],"part":"p2","values":{"driver":"Salim","amount":500},"direction":"paid"},{"from":[6],"part":"p1","values":{"driver":"Joseph","date":"2026-05-20","trips":3}}],"wish":[1,2],"cannot":[7],"ask":"When did Joseph join, and what is his salary?"}`;
 
 /** The text in numbered pieces, so that no piece can be skipped without us noticing. */
 export function piecesOf(text: string): string[] {

@@ -178,7 +178,7 @@ export function AppDocView({
 
       const res = await tellApp({
         text: trimmed,
-        spec: cur.doc,
+        appId: cur.appId,
         names,
         hasRecords,
       });
