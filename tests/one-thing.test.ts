@@ -3,6 +3,7 @@ import type { AppDoc } from "../src/parts";
 import type { TellRow } from "../src/tell-types";
 import { completeFromAgreed, joinSameThing, readRows } from "../server/tell";
 import { isPage, piecesOf } from "../server/tell-prompt";
+import { doubtfulNumbers, markDoubtful } from "../src/lib/pageCompare";
 import { linesOf, createPageReader } from "../server/page";
 import type { SarvamClient } from "../server/sarvam";
 
@@ -158,5 +159,43 @@ describe("a page of a notebook", () => {
     expect(asked).toEqual(["/parse", "/j1/status", "/j1/status", "/j1/status", "/j1/results"]);
     const bad = (async () => new Response("Ramesh 500 https://signed", { status: 400 })) as unknown as typeof fetch;
     await expect(createPageReader({ apiKey: "k", fetchImpl: bad, pollMs: 1 }).read(new Uint8Array([1]), "image/jpeg")).rejects.toThrow(/^PAGE_HTTP_400$/);
+  });
+});
+
+describe("two readings of one page", () => {
+  it("a number only one of them has is marked for a look", () => {
+    const doubtful = doubtfulNumbers(["Dada 8171", "Dadi 3,348", "Bhai 200"], ["Dada 8161", "Dadi 3348", "Bhai 200"]);
+    expect(doubtful).toEqual([8171]);
+    const reply = { ok: true as const, heard: "", renames: [], did: [], rows: [rent("Dada", 8171, false), rent("Dadi", 3348, false)] };
+    expect(markDoubtful(reply, doc, doubtful).rows.map((r) => r.unsure)).toEqual([["amount"], undefined]);
+  });
+});
+
+describe("only what is written on the page", () => {
+  const page = "Rent December\nRahul 8000\nVishal 9500\nTotal 17500";
+  it("a heading makes no row, a right total needs no word, a name stays on its line", async () => {
+    const { rows, unused } = await read(page, {
+      rows: [
+        { from: [1], part: "p1", values: { tenant: "Rent December" } },
+        { from: [2], part: "p1", values: { tenant: "Rahul", amount: 8000, paid: false } },
+        { from: [3], part: "p1", values: { tenant: "Vishal", amount: 9500, paid: false } },
+      ],
+      wish: [4],
+    });
+    expect(rows.filter((r) => r.part === "p1").map((r) => r.values)).toEqual([
+      { tenant: "Rahul", amount: 8000, paid: false },
+      { tenant: "Vishal", amount: 9500, paid: false },
+    ]);
+    expect(unused).toEqual([]);
+  });
+  it("a total that doesn't add up is shown", async () => {
+    const { unused } = await read(page.replace("17500", "18500"), {
+      rows: [
+        { from: [2], part: "p1", values: { tenant: "Rahul", amount: 8000, paid: false } },
+        { from: [3], part: "p1", values: { tenant: "Vishal", amount: 9500, paid: false } },
+      ],
+      wish: [1, 4],
+    });
+    expect(unused).toEqual(["Total 18500"]);
   });
 });

@@ -42,13 +42,16 @@ EXAMPLE
 SAID (en-IN): "I have two drivers, I want their trips and their advance money separately. Salim joined in June 2023 and his salary is fourteen thousand. Salim took two thousand advance and returned five hundred. Joseph did three trips today."
 {"partial":"Salim took two thousand advance and returned five hundred","command":"","parts":[{"id":"","name":"Trips","need":"Write down each driver's trips: driver, date, how many trips. Show total trips today.","money":"none","tick":false,"edit":""},{"id":"","name":"Advance","need":"Keep each driver's advance: what they took and what they gave back, and how much is still pending in all.","money":"running","tick":false,"edit":""}],"people":{"label":"Drivers","facts":[{"id":"joined","label":"Joined","type":"date"},{"id":"salary","label":"Monthly salary","type":"money"}]},"name":"My drivers","renames":[],"records":true}`;
 
-const PAGE_PLAN = `SAID is a photo of a page from their notebook, one written line per line. They want this page as an app: every line on it must fit in a box. "records" is true, "command" is "". Decide from what the lines hold. Columns are separated by |. The heading says what the page is about. A list of who owes or paid is ONE part. Lines with "jama", "udhaar", "baki", received or balance, or with money taken and given back, are "running". A page of prices or expenses is "none". "people" only when lasting facts (a phone, a joining date, a monthly rent) are written on the page.`;
+const PAGE_PLAN = `SAID is a photo of a page from their notebook, one written line per line. They want this page as an app: every line on it must fit in a box. "records" is true, "command" is "". Decide from what the lines hold. Columns are separated by |. The heading says what the page is about. A list of who owes or paid is ONE part. Lines with "jama", "udhaar", "baki", received or balance, or with money taken and given back, are "running". A page of prices or expenses is "none". When dates are written on the page, "need" asks for a date box. A tick mark (✓) beside some lines says those are paid or done. "people" only when lasting facts (a phone, a joining date, a monthly rent) are written on the page.`;
 
 const PAGE_ROWS = `The TEXT is a photo of a notebook page. Each piece is one written line.
 - Copy each line into its own row. A line with several things that happened gives several rows.
+- Words of a line that no other box takes go in full into its text box: "Lunch - Arjun paid", not "Lunch". A date only when one is written on the page: never TODAY.
 - A heading, a column title, a shop's or person's own title at the top, or a page number is "wish". A date in a heading belongs to every line under it, until the next date.
 - A written total of the lines above ("total", "kul", "jod") is never a row: put it in "wish".
 - A line that starts with an item or an amount and no name belongs to the last name above it, when the lines are grouped under names. Ditto marks (", do) repeat the word above.
+- A name belongs to its own line only. Never copy a name to a line where it isn't written, unless the lines stand grouped under it.
+- ✓ or "paid" beside an amount: that person paid it (the paid box is true; in a "balance" part it is due AND paid). A line without the mark, among lines that have it, is not paid.
 - The reader makes small mistakes. When a name, date or amount looks garbled, copy it as it is and put its box in "unsure". Never repair an amount.`;
 
 const planSummary = (doc: AppDoc) => ({

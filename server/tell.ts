@@ -20,6 +20,7 @@ import type { ChatMessage, SarvamClient } from "./sarvam.js";
 import {
   buildPlanMessage,
   buildRowsMessage,
+  isPage,
   piecesOf,
   PLAN_SYSTEM_PROMPT,
   ROWS_SYSTEM_PROMPT,
@@ -317,7 +318,7 @@ export async function buildDoc(
   } else {
     const parsed = parseDoc({
       v: 2,
-      name: (doc && isPartsApp(doc) ? doc.name : plan.name || doc?.name || parts[0]!.spec.name).slice(0, 40),
+      name: (doc && isPartsApp(doc) ? doc.name : plan.name || doc?.name || people?.label || parts[0]!.spec.name).slice(0, 40),
       lang,
       icon: doc?.icon ?? parts[0]!.spec.icon,
       parts,
@@ -404,6 +405,15 @@ export function checkRows(
     // The model's piece numbers can be one off
     const source = r.from.map((n) => pieces.slice(Math.max(0, n - 2), n + 1).join(" ")).join(" ");
     if (r.part !== PEOPLE_PART && typeof owner === "string" && !wasSaid(owner, source) && everybody.some((n) => n !== owner && wasSaid(n, source))) continue;
+    if (isPage(text)) {
+      // "Lunch - Arjun paid": he didn't pay for the petrol two lines up
+      const own = r.from.map((n) => pieces[n - 1] ?? "").join(" ");
+      const above = pieces.slice(0, Math.max(0, ...r.from)).filter((p) => missedNumbers(p, []).length === 0).join(" ");
+      for (const f of parts.get(r.part)?.fields ?? []) {
+        const v = r.values[f.id];
+        if (f.type === "person" && typeof v === "string" && own && !wasSaid(v, own) && !wasSaid(v, above)) delete r.values[f.id];
+      }
+    }
     const values = Object.fromEntries(
       Object.entries(r.values).filter(
         ([, v]) => v !== null && v !== undefined && v !== "" && !(typeof v === "string" && /^(?:unknown|n\/?a|none|null|-)$/iu.test(v.trim())) && (v !== 0 || extractNumbersFromTranscript(text).has(0)),
@@ -625,6 +635,59 @@ function agreedFact(people: AppPeople): AppPeople["facts"][number] | undefined {
   const money = people.facts.filter((f) => f.type === "money" && !ADVANCE_RE.test(`${f.id} ${f.label}`));
   return money.length === 1 ? money[0] : undefined;
 }
+
+const DEPOSIT_RE = /jama|deposit|received|\bcr\b|जमा|প্রাপ্ত|জমা|જમા|ਜਮ੍ਹਾ|ஜமா|வரவு|జమ|ಜಮಾ|വരവ്|ଜମା/iu;
+const WRITTEN_DATE_RE = /\d{1,2}\s*[-/.]\s*\d{1,2}/u;
+
+/** What the reader added to a page goes: a day nobody wrote, and rows made of a heading */
+function onlyWritten(rows: readonly TellRow[], doc: AppDoc, text: string): TellRow[] {
+  const specs = new Map(partsOf(doc).map((p) => [p.id, p.spec]));
+  const dated = WRITTEN_DATE_RE.test(normalizeIndicDigits(text)) || missedMonths(text, []).length > 0;
+  return rows.filter((row) => {
+    const spec = specs.get(row.part);
+    if (!spec) return true;
+    const type = (id: string) => spec.fields.find((f) => f.id === id)?.type ?? "";
+    if (!dated) for (const id of Object.keys(row.values)) if (type(id) === "date") delete row.values[id];
+    const amounts = spec.fields.some((f) => ["money", "number"].includes(f.type) && f.formula === undefined);
+    const holds = Object.keys(row.values).map(type);
+    return row.item !== undefined || !amounts || holds.some((t) => ["money", "number", "yesno"].includes(t));
+  });
+}
+
+/** A date over the lines, a title, or a written total that is just what the rows add up to. A total that differs is shown. */
+function isHeadOrTotal(line: string, top: boolean, rows: readonly TellRow[], names: readonly string[]): boolean {
+  if (names.some((n) => wasSaid(n, line))) {
+    // "Asha | 30 | 60 | 1800": 1800 is 30 times 60, which the app works out
+    const own = rows.filter((r) => Object.values(r.values).some((v) => typeof v === "string" && wasSaid(v, line)));
+    return own.length > 0 && missedNumbers(line, own).every((n) => own.some((r) => products(r).includes(n)));
+  }
+  const numbers = missedNumbers(line, []);
+  // A date that reached no row isn't a heading any more
+  if (WRITTEN_DATE_RE.test(normalizeIndicDigits(line)) && !rows.some((r) => Object.values(r.values).some((v) => typeof v === "string" && parseLocalDateKey(v) !== null))) return false;
+  const dated = WRITTEN_DATE_RE.test(normalizeIndicDigits(line)) || missedMonths(line, []).length > 0;
+  if (numbers.length === 0 ? dated || top : dated && numbers.every((n) => n <= 31 || (n >= 2000 && n < 2100))) return true;
+  if (numbers.length === 0) return false;
+  const sums = new Set<number>();
+  const add = (key: string, n: number, by: Map<string, number>) => by.set(key, (by.get(key) ?? 0) + n);
+  const by = new Map<string, number>();
+  for (const r of rows) {
+    for (const [id, v] of Object.entries(r.values)) {
+      if (typeof v !== "number") continue;
+      add(`${r.part}/${id}`, v, by);
+      if (r.direction) add(`${r.part}/${id}/${r.direction}`, v, by);
+    }
+    products(r).forEach((n, i) => add(`${r.part}/product${i}`, n, by));
+  }
+  for (const n of by.values()) sums.add(Math.round(n * 100) / 100);
+  const gave = [...by].filter(([k]) => k.endsWith("/gave"));
+  for (const [k, n] of gave) sums.add(n - (by.get(k.replace(/gave$/, "got")) ?? 0));
+  return numbers.every((n) => sums.has(n));
+}
+
+const products = (r: TellRow): number[] => {
+  const n = Object.values(r.values).filter((v): v is number => typeof v === "number");
+  return n.flatMap((a, i) => n.slice(i + 1).map((b) => Math.round(a * b * 100) / 100));
+};
 
 const ENGLISH_MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
 
@@ -1109,8 +1172,11 @@ export async function readRows(
   for (const r of joined) if (r.part !== PEOPLE_PART && !opts.hasRecords.includes(r.part)) r.mode = "add";
   const whole = tidyRows(joined, opts.doc, pieces);
   rows.splice(0, rows.length, ...whole);
+  const page = isPage(opts.text);
+  if (page) rows.splice(0, rows.length, ...onlyWritten(rows, opts.doc, opts.text));
   completeFromAgreed(rows, opts.doc, opts.today);
-  debtBeforePayment(rows, opts.doc, opts.hasRecords, pieces);
+  // On a page "jama 300" stands alone. A due nobody wrote would be an invented row.
+  if (!page || !DEPOSIT_RE.test(opts.text)) debtBeforePayment(rows, opts.doc, opts.hasRecords, pieces);
   dropBareNames(rows, opts.doc);
   // Never drop silently: what reached no row is shown in the person's own words
   for (const n of read.used) cannot.delete(n);
@@ -1150,7 +1216,7 @@ export async function readRows(
     .sort((a, b) => a - b)
     .flatMap((n) => pieces[n - 1] ?? [])
     // Its number did reach a row
-    .filter((p) => says(p) && !FILLER_RE.test(p));
+    .filter((p) => says(p) && !FILLER_RE.test(p) && !(page && isHeadOrTotal(p, pieces.indexOf(p) < 2, rows, namesIn())));
   return { rows, ask: answered ? "" : read.ask, unused };
 }
 
