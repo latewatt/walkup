@@ -21,7 +21,7 @@ import { getShopWords } from "./words";
 
 /** How long somebody may think before the app asks "anything else?" */
 export const ASK_MORE_MS = 4000;
-export const AFTER_MORE_MS = 3200;
+export const AFTER_MORE_MS = 2600;
 /** A question or an answer is short, so the app may answer sooner */
 export const SHORT_QUIET_MS = 1500;
 export const START_WAIT_MS = 9000;

@@ -1,4 +1,5 @@
 import type { HearPieceResult } from "../lib/longSpeech";
+import { readSpokenAnswer } from "./answer";
 import type { EarPiece } from "./ear";
 
 export type HearFn = (piece: EarPiece, signal: AbortSignal) => Promise<HearPieceResult>;
@@ -17,6 +18,12 @@ function mainScript(text: string): string | null {
     if (n > most) [best, most] = [name, n];
   }
   return best;
+}
+
+/** Two words in the alphabet of another language are noise, or a short answer read as the neighbouring language ("બસ" for "बस"). */
+function fits(words: string, main: string | null): boolean {
+  if (words.split(/\s+/).length > 3 || [main, null].includes(mainScript(words))) return true;
+  return readSpokenAnswer(words, "hi-IN", "more").kind === "done" || readSpokenAnswer(words, "hi-IN", "confirm").kind === "yes";
 }
 
 interface Take {
@@ -80,7 +87,7 @@ export class Said {
     return [...this.takes.entries()]
       .sort((a, b) => a[0] - b[0])
       .map(([, t]) => {
-        const peeks = [...t.peeks.entries()].sort((a, b) => a[0] - b[0]).map((p) => p[1]).filter((w) => w.split(/\s+/).length > 3 || [main, null].includes(mainScript(w))).join(" ").trim();
+        const peeks = [...t.peeks.entries()].sort((a, b) => a[0] - b[0]).map((p) => p[1]).filter((w) => fits(w, main)).join(" ").trim();
         // A quick listen can make a word or two out of noise. More than that was really said.
         return t.text || (t.text === "" && peeks.split(/\s+/).length < 3 ? "" : peeks);
       })

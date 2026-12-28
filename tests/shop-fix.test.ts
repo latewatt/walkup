@@ -49,3 +49,16 @@ describe("painting", () => {
     expect(checkPaint({ lines: [{ name: "सुरेश", amount: 500, money: true, detail: "ने सामान लिया" }] }, "सुरेश ने 500 का सामान लिया")[0]).toMatchObject({ money: true });
   });
 });
+
+describe("paid, as it is said", () => {
+  const paint1 = (text: string, name: string, amount: number) => checkPaint({ lines: [{ name, amount, money: true }] }, text)[0]!;
+  it("shows the tick, or their words for not yet", () => {
+    expect(paint1("राहुल का rent 8000। इस महीने का दे दिया।", "राहुल", 8000).paid).toBe(true);
+    expect(paint1("Aarav's fee is 2000. Paid.", "Aarav", 2000).paid).toBe(true);
+    expect(paint1("विशाल का 9500। अभी नहीं दिया।", "विशाल", 9500)).toMatchObject({ paid: false, detail: "अभी नहीं दिया" });
+    expect(paint1("செல்வி 7000. இன்னும் கொடுக்கல.", "செல்வி", 7000)).toMatchObject({ paid: false, detail: "இன்னும் கொடுக்கல" });
+  });
+  it("money that was lent is not paid", () => {
+    for (const [t, n, a] of [["बबलू को 5000 उधार दिए", "बबलू", 5000], ["राजू को 500 दिए", "राजू", 500], ["Ramesh took 50 chairs, he paid 500 advance", "Ramesh", 500], ["ರಾಜು 3000 ಸಾಲ ಕೊಟ್ಟೆ", "ರಾಜು", 3000]] as const) expect(paint1(t, n, a).paid, t).toBe(false);
+  });
+});

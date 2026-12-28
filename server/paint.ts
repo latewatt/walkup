@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { SarvamClient } from "./sarvam.js";
 import { isNumberInTranscript, normalizeIndicDigits } from "./numbers.js";
 import { withoutTakenBack } from "./corrections.js";
-import { GROUP_RE, isTopic } from "./settle.js";
+import { GROUP_RE, isTopic, NOT_PAID_RE, PAID_RE } from "./settle.js";
 import { redactText } from "./redact.js";
 import { extractJsonObject, wasTextSaid } from "./use.js";
 import { loosePhoneticKey } from "../src/logic/names.js";
@@ -139,6 +139,17 @@ function isRupees(amount: number, about: string): boolean {
   return amount >= 100;
 }
 
+const LENT_RE = /\b(?:took|takes?|borrowed|credit|loan|advance|udhaar|udhar)\b|उधार|लिया|लिए|ली(?![\p{L}\p{M}])|एडवांस|अडवांस|கடன்|வாங்கி|அட்வான்ஸ்|ಸಾಲ|ತಗೊಂಡ|ಅಡ್ವಾನ್ಸ್|అప్పు|తీసుకు|అడ్వాన్స్|ধার|নিয়ে|ઉધાર|લીધ|ਉਧਾਰ|ਲਿਆ|കടം|വാങ്ങി|ଧାର|ନେଇ/iu;
+const TO_THEM_RE = /^\S+\s+(?:को|ला|ko|જી?ને|ਨੂੰ|কে|to)(?![\p{L}\p{M}])/u;
+/** Paid (true), or their own few words for "not paid yet". Null when it isn't plain, for example with two amounts. */
+function saidOfPaying(about: string): true | string | null {
+  const last = about.split(/[.,।!?;\n]+/u).map((c) => c.trim()).filter((c) => PAID_RE.test(c) || NOT_PAID_RE.test(c)).at(-1);
+  if (!last || LENT_RE.test(about) || TO_THEM_RE.test(about.trim()) || (normalizeIndicDigits(about).match(/\d[\d,]*/g) ?? []).length > 1) return null;
+  if (!NOT_PAID_RE.test(last)) return true;
+  return wordsOf(last).length <= 4 ? last : null;
+}
+
+const DULL_RE = /^(?:rent|fees?|paid|किराया|फीस|வாடகை|ஃபீஸ்|ಬಾಡಿಗೆ|ಫೀಸ್|అద్దె|ఫీజు)$/iu;
 const LOOSE_RE = /^(?:ने|का|की|के|को|से|है|हैं|तो|और|ni|ne|ka|ki|ke|ko|is|has|have|had|he|she|they|and|also|for|the|'s|அவர்|அவங்க|ಅವರ|ಅವರು|ಅವರಿಗೆ)[\s,.]+/iu;
 function tidyDetail(detail: string, name: string): string {
   let d = detail.replace(/[.,।]+$/u, "").trim();
@@ -158,16 +169,17 @@ export function checkPaint(raw: unknown, text: string): PaintLine[] {
     const name = l.name.replace(/[.,।!?]+$/u, "").trim();
     if (!name || name.length > 40 || !nameSaid(name, text)) continue;
     // "2 tenant", "दुकान का उधार": what it is about, and nobody in it
-    if (isTopic(name) || (/\d/.test(name) && GROUP_RE.test(name)) || wordsOf(name).length > 4) continue;
+    if ((isTopic(name) && l.amount === null) || (/\d/.test(name) && GROUP_RE.test(name)) || wordsOf(name).length > 4) continue;
     const amount = l.amount !== null && l.amount > 0 && isNumberInTranscript(l.amount, amounts) ? l.amount : null;
     const detail = tidyDetail(l.detail, name);
     const about = saidAbout(name, names.filter((n) => n.toLocaleLowerCase() !== l.name.toLocaleLowerCase()), text);
+    const pay = amount === null ? null : saidOfPaying(about);
     const line: PaintLine = {
       name: redactText(name),
       amount,
       money: amount !== null && l.money && isRupees(amount, about),
-      paid: l.paid !== "" && allSaid(l.paid, text) && !NOT_RE.test(l.paid) && !NOT_RE.test(detail) && reallyPaid(l.paid, about),
-      detail: detail && detail.length <= 80 && allSaid(detail, text) ? redactText(detail) : "",
+      paid: l.paid !== "" && allSaid(l.paid, text) && !NOT_RE.test(l.paid) && !NOT_RE.test(detail) && reallyPaid(l.paid, about) || pay === true,
+      detail: detail && detail.length <= 80 && !DULL_RE.test(detail) && allSaid(detail, text) ? redactText(detail) : typeof pay === "string" ? pay : "",
     };
     const same = out.find((o) => o.name.toLocaleLowerCase() === line.name.toLocaleLowerCase());
     if (!same) out.push(line);
