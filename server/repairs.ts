@@ -119,6 +119,51 @@ function keepPaidApartFromReturned(app: Obj): void {
   }
 }
 
+const MONEY_BACK_ID_RE = /(?:^|_)(?:got|received|repaid|returned|paid|payment|took_back)(?:_|$)/;
+
+/**
+ * In a give-and-take book, money coming back has its own button. A "paid" tick or
+ * a second money box does nothing there, and a sum typed into it would be ignored.
+ */
+function oneAmountPerBalanceEntry(app: Obj): void {
+  if (app.kind !== "balance" || !isObj(app.balance) || !Array.isArray(app.fields)) return;
+  const { person, amount } = app.balance;
+  const fields = objects(app.fields);
+  const main = fields.find((f) => f.id === amount && f.type === "money");
+  if (!main) return;
+  const inUse = JSON.stringify([app.totals, app.group, app.goal, fields.map((f) => f.formula)]);
+  const idle = fields.filter(
+    (f) =>
+      f.id !== amount &&
+      f.id !== person &&
+      !f.formula &&
+      !new RegExp(`\\b${String(f.id)}\\b`).test(inUse) &&
+      ((f.type === "yesno" && PAID_ID_RE.test(String(f.id))) ||
+        (f.type === "money" && MONEY_BACK_ID_RE.test(String(f.id)))),
+  );
+  if (idle.length === 0) return;
+  app.fields = fields.filter((f) => !idle.includes(f));
+  // With one box left for both directions, "Given" would be the wrong name for it
+  if (idle.some((f) => f.type === "money")) main.label = AMOUNT[String(app.lang)] ?? "Amount";
+}
+
+/** A sum asked for as a box and again as a setting is one value: keep the box. */
+function boxAskedForTwice(app: Obj): void {
+  if (app.kind !== "formula") return;
+  const fields = objects(app.fields);
+  const formulas = fields.filter((f) => f.formula);
+  const uses = (id: unknown) =>
+    formulas.some((f) => new RegExp(`\\b${String(id)}\\b`).test(String(f.formula)));
+  const idle = fields.filter((f) => !f.formula && ["number", "money"].includes(String(f.type)) && !uses(f.id));
+  const unset = objects(app.settings).filter((s) => s.value == null && s.type !== "names" && uses(s.id));
+  if (idle.length !== 1 || unset.length !== 1) return;
+  if ((idle[0]!.type === "money") !== (unset[0]!.type === "money")) return;
+  for (const f of formulas) {
+    f.formula = String(f.formula).replace(new RegExp(`\\b${String(unset[0]!.id)}\\b`, "g"), String(idle[0]!.id));
+  }
+  app.settings = objects(app.settings).filter((s) => s !== unset[0]);
+}
+
 export function repairShape(app: Obj, isPerPersonLabel: (label: string) => boolean): void {
   // A person asked for with every entry is a field. Settings have no "person" type.
   if (Array.isArray(app.settings) && Array.isArray(app.fields)) {
@@ -234,6 +279,7 @@ export function repairShape(app: Obj, isPerPersonLabel: (label: string) => boole
   }
 
   keepPaidApartFromReturned(app);
+  boxAskedForTwice(app);
 
   // Days since the last visit is not a run of days in a row
   if (app.kind === "list" || app.kind === "counter") {
@@ -551,6 +597,8 @@ export function repairShape(app: Obj, isPerPersonLabel: (label: string) => boole
       app.fields = app.fields.filter((f) => f !== got);
     }
   }
+
+  oneAmountPerBalanceEntry(app);
 
   // A total built on earlier sums is the sum of what they add up
   const sums = new Map<unknown, Obj>();

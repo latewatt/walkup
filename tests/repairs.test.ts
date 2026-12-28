@@ -420,6 +420,37 @@ describe("shape repairs", () => {
     expect(app.balance).toMatchObject({ amount: "took", gave: "Took goods", got: "Paid back" });
   });
 
+  it("drops a paid tick and a second money box that a give-and-take book would ignore", () => {
+    const balance = { person: "who", amount: "gave", gave: "Gave credit", got: "Got money", side: "they_owe" };
+    const totals = [{ id: "due", label: "Total owed", op: "balance" }];
+    const gave = { id: "gave", label: "Gave", type: "money" };
+    const ticked = appOf({
+      kind: "balance", balance, totals,
+      fields: [person, gave, { id: "paid", label: "Paid", type: "yesno" }],
+    });
+    expect(ticked.kind).toBe("balance");
+    expect(ticked.fields.map((f) => f.label)).toEqual(["Who", "Gave"]);
+    const twoBoxes = appOf({
+      kind: "balance", balance, totals,
+      fields: [person, gave, { id: "got", label: "Got", type: "money" }, { id: "phone", label: "Phone", type: "text" }],
+    });
+    expect(twoBoxes.fields.map((f) => f.label)).toEqual(["Who", "Amount", "Phone"]);
+  });
+
+  it("keeps the box when the same number was also made a setting", () => {
+    const app = appOf({
+      kind: "formula", totals: [],
+      settings: [{ id: "rate", label: "Discount", type: "number", value: null }],
+      fields: [
+        { id: "price", label: "Price", type: "money" },
+        { id: "percent", label: "Discount", type: "number" },
+        { id: "final", label: "Final price", type: "money", formula: "price - price * rate / 100" },
+      ],
+    });
+    expect(app.settings).toEqual([]);
+    expect(app.fields[2]!.formula).toBe("price - price * percent / 100");
+  });
+
   it("never guesses how often turns change", () => {
     const settings = [{ id: "names", label: "Names", type: "names", value: ["A", "B"] }];
     expect(reply({ kind: "turns", settings, fields: [], totals: [] }).ok).toBe(false);
