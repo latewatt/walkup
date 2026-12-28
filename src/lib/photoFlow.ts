@@ -152,7 +152,8 @@ export async function runPhotoToAppFlow(opts: {
     readRes.lang,
     null,
     opts.makeCallbacks,
-    { spoken: true, signal: opts.signal, fetchImpl: opts.fetchImpl },
+    // "That was too short" is for speech. A page may hold one line.
+    { spoken: readRes.lines.length > 1, signal: opts.signal, fetchImpl: opts.fetchImpl },
   );
   if (opts.signal?.aborted) return { ok: false, code: "ABORTED" };
 

@@ -28,7 +28,7 @@ export function linesOf(text: string): string[] {
     .replace(/&(amp|lt|gt|quot|nbsp|#39);/gu, (_, name: string) => ENTITIES[name]!)
     .split(/\n+/u)
     .map((line) => line.replace(/^\s*(?:#{1,6}\s+|\*\s+)/u, "").replace(/\*\*/gu, "").replace(/[ \t]+/gu, " ").replace(/^[\s|]+|[\s|]+$/gu, ""))
-    .filter((line) => /[\p{L}\p{N}]/u.test(line));
+    .filter((line) => /[\p{L}\p{N}✓✔☑✗✘]/u.test(line));
 }
 
 function textOf(result: unknown): string[] {

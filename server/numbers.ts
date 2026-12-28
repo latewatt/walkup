@@ -109,7 +109,6 @@ const MULTIPLIER_WORDS: Record<string, number> = {
 const NUMBER_WORDS: Record<string, number> = {
   // English
   zero: 0,
-  oh: 0,
   one: 1,
   single: 1,
   two: 2,

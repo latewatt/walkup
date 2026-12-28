@@ -272,6 +272,46 @@ export function redactSpec(spec: AppSpec): AppSpec {
   return out;
 }
 
+const MY_NOTEBOOK: Record<string, string> = {
+  en: "My notebook", hi: "मेरी कॉपी", kn: "ನನ್ನ ಪುಸ್ತಕ", ta: "என் நோட்டு", te: "నా పుస్తకం", bn: "আমার খাতা",
+  mr: "माझी वही", gu: "મારી નોટબુક", ml: "എന്റെ ബുക്ക്", pa: "ਮੇਰੀ ਕਾਪੀ", od: "ମୋର ଖାତା",
+};
+
+/**
+ * Anyone with the link can open a design, so nothing that belongs in a record may
+ * stand in its labels: no person's name, no amount they told us.
+ */
+export function withoutRecords<T extends AppDoc>(doc: T, names: readonly string[], amounts: readonly number[]): T {
+  const people = names.filter((n) => n.trim().length >= 2);
+  const sums = new Set(amounts.filter((n) => n >= 100));
+  const tells = (label: string) => {
+    const norm = normalizeDigitsPreserveIndex(label).toLowerCase();
+    const words = norm.split(/[^\p{L}\p{M}\p{N}]+/u);
+    return (
+      people.some((n) => { const w = n.toLowerCase().split(/\s+/); return words.some((_, i) => w.every((part, k) => words[i + k] === part)); }) ||
+      (norm.replace(/(?<=\d),(?=\d)/g, "").match(/\d+(?:\.\d+)?/g) ?? []).some((d) => sums.has(Number(d)))
+    );
+  };
+  const title = MY_NOTEBOOK[doc.lang.slice(0, 2)] ?? MY_NOTEBOOK.en!;
+  const clean = (label: string, instead: string) => (tells(label) ? instead : label);
+  const spec = (s: AppSpec, name: string): AppSpec => ({
+    ...s,
+    name: clean(s.name, name),
+    action: { ...s.action, label: clean(s.action.label, "+") },
+    fields: s.fields.map((f, i) => ({ ...f, label: clean(f.label, `${title} ${i + 1}`) })),
+    totals: s.totals.map((t, i) => ({ ...t, label: clean(t.label, `${title} ${i + 1}`) })),
+  });
+  if (!isPartsApp(doc)) return spec(doc as AppSpec, title) as T;
+  return {
+    ...doc,
+    name: clean(doc.name, title),
+    parts: doc.parts.map((p, i) => ({ ...p, spec: spec(p.spec, `${title} ${i + 1}`) })),
+    ...(doc.people
+      ? { people: { label: clean(doc.people.label, title), facts: doc.people.facts.map((f, i) => ({ ...f, label: clean(f.label, `${title} ${i + 1}`) })) } }
+      : {}),
+  } as T;
+}
+
 /** The same for an app with parts. */
 export function redactDoc(doc: AppDoc): AppDoc {
   if (!isPartsApp(doc)) return redactSpec(doc);

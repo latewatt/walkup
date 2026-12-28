@@ -25,6 +25,7 @@ import {
   PLAN_SYSTEM_PROMPT,
   ROWS_SYSTEM_PROMPT,
 } from "./tell-prompt.js";
+import { withoutRecords } from "./redact.js";
 import { inferLangFromTranscript, textToReply, wholeSpokenNumbers } from "./understand.js";
 import { asHeard, extractJsonObject, resolveNameWithSafety, textToUseAction, validateUseAction } from "./use.js";
 
@@ -203,6 +204,18 @@ function withPersonBox(spec: AppSpec): AppSpec {
 }
 
 /** The same box twice ("Month", "Month") is one box, as long as nothing is worked out from the one that goes. */
+/** Every record keeps its own date. A box to type the month only catches the month somebody moved in. */
+function withoutMonthBox(spec: AppSpec): AppSpec {
+  const month = spec.fields.find(
+    (f) => (f.type === "text" || f.type === "number") && f.formula === undefined && MONTH_BOX_RE.test(f.label.trim()),
+  );
+  if (!month || spec.fields.length < 3 || (spec.kind !== "list" && spec.kind !== "balance")) return spec;
+  const { fields: _, ...rest } = spec;
+  if (new RegExp(`"[^"]*\\b${month.id}\\b[^"]*"`).test(JSON.stringify([rest, spec.fields.map((f) => [f.formula, f.from])]))) return spec;
+  return { ...spec, fields: spec.fields.filter((f) => f !== month) };
+}
+const MONTH_BOX_RE = /^(?:(?:rent |fee |which )?month|महीना|माह|किस महीने|महिना|மாதம்|నెల|ತಿಂಗಳು|মাস|મહિનો|ਮਹੀਨਾ|മാസം|ମାସ)$/iu;
+
 function withoutTwins(spec: AppSpec): AppSpec {
   const rest = JSON.stringify({ ...spec, fields: spec.fields.map((f) => f.formula ?? "") });
   const fields = spec.fields.filter(
@@ -263,9 +276,6 @@ export async function buildDoc(
           client,
           // Tried again below when it's no good: quicker than one slow look, and it says as much
           retryReasoningEffort: "none",
-          ...(process.env.WALKUP_TELL_TRACE
-            ? { onRawChat: (n: number, inp: { messages: ChatMessage[] }) => n > 1 && console.warn("RETRY", w.need, String(inp.messages.at(-1)?.content).slice(0, 700)) }
-            : {}),
         });
         spent.costInr += got.costInr;
         spent.calls += got.ok ? got.calls : 1;
@@ -312,7 +322,7 @@ export async function buildDoc(
       p.id = `p${n}`;
       used.add(p.id);
     }
-    p.spec = { ...withoutTwins(people ? withPersonBox(p.spec) : p.spec), lang };
+    p.spec = { ...withoutMonthBox(withoutTwins(people ? withPersonBox(p.spec) : p.spec)), lang };
   }
 
   let next: AppDoc;
@@ -437,6 +447,8 @@ export function checkRows(
     }
     if (r.part === PEOPLE_PART) {
       if (!people || typeof values.name !== "string" || /^(?:a|an|the|one|another)\s/iu.test(values.name) || values.name.split(/\s+/).length > 3) continue;
+      // "I teach maths", "five students"
+      if (NOBODY_RE.test(values.name) || (!names.includes(values.name) && extractNumbersFromTranscript(values.name).size > 0 && !/\d/.test(values.name))) continue;
       if (!names.includes(values.name) && !values.name.split(/\s+/).every((w) => wasSaid(w, text))) continue;
       const known = resolveNameWithSafety(values.name, names, text);
       const clean: TellRow["values"] = { name: known.name };
@@ -448,7 +460,7 @@ export function checkRows(
         else clean[f.id] = v;
       }
       const twin = rows.find((o) => o.part === PEOPLE_PART && o.values.name === clean.name);
-      if (twin) Object.assign(twin.values, clean);
+      if (twin) mergeFacts(twin.values, clean);
       else
         rows.push({
           part: PEOPLE_PART,
@@ -579,11 +591,17 @@ export function completeFromAgreed(rows: TellRow[], doc: AppDoc, today: string):
     }
   }
   if (agreed.size === 0) return;
+  // Rent goes where rent is kept: never into the tab for advances or for something else
+  const money = doc.parts.filter((p) => p.spec.kind === "balance" || paidBoxes(p.spec));
+  const amountIn = (spec: AppSpec) => spec.balance?.amount ?? paidBoxes(spec)?.amount ?? "";
+  const holdsIt = (id: string, spec: AppSpec) =>
+    !(spec.kind === "balance" && ADVANCE_RE.test(`${spec.name} ${spec.balance?.gave ?? ""}`)) &&
+    (money.length < 2 || rows.some((r) => r.part === id && r.direction !== "got" && [...agreed.values()].includes(r.values[amountIn(spec)] as number)));
   for (const { id, spec } of doc.parts) {
     const who = spec.fields.find((f) => f.type === "person")?.id;
     if (!who) continue;
     const here = rows.filter((r) => r.part === id && r.mode === "add");
-    if (here.length === 0) continue;
+    if (here.length === 0 || !holdsIt(id, spec)) continue;
 
     if (spec.kind === "balance" && spec.balance) {
       const { person, amount, side } = spec.balance;
@@ -715,7 +733,11 @@ function lastMonthSaid(rows: readonly TellRow[], text: string, today: string): v
   for (const m of text.toLowerCase().matchAll(/\blast (january|february|march|april|may|june|july|august|september|october|november|december)\b(?! last year)/g)) {
     const month = String(ENGLISH_MONTHS.indexOf(m[1]!) + 1).padStart(2, "0");
     const year = Number(today.slice(0, 4)) - (month >= today.slice(5, 7) ? 1 : 0);
+    // "Rahul came last August. Vishal came in August 2025": only Rahul's is the latest one
+    const exact = new RegExp(`\\b${m[1]!}\\s+(?:in\\s+)?${year - 1}\\b`, "i").test(text);
+    const said = text.split(/(?<=[.!?।;\n])\s*/u).filter((s) => s.toLowerCase().includes(m[0]));
     for (const r of rows) {
+      if (exact && !Object.values(r.values).some((v) => typeof v === "string" && !/^\d{4}-/.test(v) && said.some((s) => wasSaid(v, s)))) continue;
       for (const [id, v] of Object.entries(r.values)) if (typeof v === "string" && v === `${year - 1}-${month}`) r.values[id] = `${year}-${month}`;
     }
   }
@@ -823,6 +845,16 @@ export function tidyRows(rows: readonly TellRow[], doc: AppDoc, pieces: readonly
   return out.filter((row, i) => !isLeftover(row, i, out, specs, pieces) && (Object.keys(row.values).length > 0 || row.item !== undefined));
 }
 
+const NOBODY_RE = /^(?:i|me|my|mine|we|us|our|you|he|she|him|her|they|them|it|myself|मैं|मेरा|मेरी|मुझे|हम|वो|वह|वे|मी|मला|আমি|আমার|હું|મને|ਮੈਂ|ਮੈਨੂੰ|நான்|எனக்கு|నేను|నాకు|ನಾನು|ನನಗೆ|ഞാൻ|എനിക്ക്|ମୁଁ|ମୋର)$/iu;
+
+/** "Vishal paid 9,500 and the tap is leaking": a part of it is in a row, a part of it is not */
+function saysMore(piece: string, rows: readonly TellRow[]): boolean {
+  const words = rows.flatMap((r) => Object.values(r.values)).filter((v): v is string => typeof v === "string");
+  return piece
+    .split(/\b(?:and|but|also|aur|lekin)\b|,|और|लेकिन|मगर|आणि|पण|எனவே|மேலும்|ஆனால்|మరియు|కానీ|ಮತ್ತು|ಆದರೆ|এবং|আর |কিন্তু|અને|પણ|ਅਤੇ|ਪਰ |കൂടാതെ|പക്ഷേ|ଏବଂ|କିନ୍ତୁ/iu)
+    .some((c) => c.trim().split(/\s+/).length >= 3 && extractNumbersFromTranscript(c).size === 0 && !words.some((w) => wasSaid(w, c)));
+}
+
 /** Words for what is agreed each month */
 const AGREED_RE =
   /\b(?:fees?|rent|salary|wages?|monthly|per month|a month|kiraya|tankhwah|pagar)\b|फीस|फ़ीस|किराय|भाड|पगार|तनख|वेतन|महीने का|மாத|கட்டண|வாடகை|சம்பள|ஃபீஸ்|ఫీజు|అద్దె|జీత|నెల|ಬಾಡಿಗೆ|ಸಂಬಳ|ಶುಲ್ಕ|ಫೀಸ್|ತಿಂಗಳ|ফি|ভাড়া|বেতন|ફી|ભાડ|પગાર|ഫീസ്|വാടക|ശമ്പള|ਫੀਸ|ਫ਼ੀਸ|ਕਿਰਾਇਆ|ਤਨਖਾਹ|ଫି|ଭଡ଼ା|ଦରମା/iu;
@@ -912,6 +944,7 @@ function isLeftover(
  * "Joshi paid 2,000" in an account that starts today: without what was due first,
  * he would seem to be 2,000 ahead. The same amount is put down as due, to be checked.
  */
+const LEFT_RE = /\b(?:left|remaining|remains|balance|still|baaki|baki)\b|बाकी|बाक़ी|बचा|बचे|उरल|राहिल|பாக்கி|மீதி|బాకీ|మిగ|ಬಾಕಿ|ಉಳಿ|বাকি|બાકી|ਬਾਕੀ|ബാക്കി|ବାକି/iu;
 function debtBeforePayment(rows: TellRow[], doc: AppDoc, hasRecords: readonly string[], pieces: readonly string[]): void {
   for (const { id, spec } of partsOf(doc)) {
     if (spec.kind !== "balance" || !spec.balance || hasRecords.includes(id)) continue;
@@ -928,7 +961,8 @@ function debtBeforePayment(rows: TellRow[], doc: AppDoc, hasRecords: readonly st
       const first = own.find((r) => r.direction === "gave");
       if (first) {
         // "Paid 1,500, 500 is left": 500 is what remains, so 2,000 was due
-        if (typeof first.values[amount] !== "number") continue;
+        // "Took 500, paid 700" stands as it is
+        if (typeof first.values[amount] !== "number" || !LEFT_RE.test(pieces.join(" "))) continue;
         first.values[amount] += paid;
         first.unsure = [...new Set([...(first.unsure ?? []), amount])];
         continue;
@@ -1028,7 +1062,11 @@ function checkOne(
   // "This month's rent" is not the 1st: a day nobody said isn't written down
   for (const f of spec.fields) {
     const v = values[f.id];
-    if (f.type === "date" && typeof v === "string" && (MONTH_RE.test(v) || (v.endsWith("-01") && !FIRST_RE.test(text) && !isNumberInTranscript(1, text)))) delete values[f.id];
+    if (f.type === "date" && typeof v === "string" && (MONTH_RE.test(v) || (v.endsWith("-01") && !FIRST_RE.test(text) && !isNumberInTranscript(1, text)))) {
+      delete values[f.id];
+      // "For December 2026": the month is known, the day has to come from the person
+      if (MONTH_RE.test(v)) unsure.add(f.id);
+    }
   }
   let res = attempt(values);
   if (!res.ok) {
@@ -1124,6 +1162,63 @@ export function missedMonths(text: string, rows: readonly TellRow[]): number[] {
   return [...out];
 }
 
+/** "2027-01" said later doesn't wipe out "2027-01-05" */
+function mergeFacts(into: TellRow["values"], more: TellRow["values"]): void {
+  for (const [id, v] of Object.entries(more)) {
+    const had = into[id];
+    if (typeof v === "string" && typeof had === "string" && MONTH_RE.test(v) && had.startsWith(v)) continue;
+    into[id] = v;
+  }
+}
+
+const COMING_RE =
+  /\b(?:moves? in|moving in|will|coming|comes|joins|starts|starting|shifting)\b|एगा|एगी|एंगे|येगा|येगी|वाला है|वाली है|आ रह|येणार|আসবে|আসছে|આવશે|આવવાન|ਆਵੇਗ|ਆਉਣ ਵਾਲ|வருவா|வரப்போ|வருகிற|వస్తా|రాబోతు|ಬರುತ್ತ|ಬರ್ತಾ|ಬರಲಿ|വരും|വരുന്ന|ଆସିବ/iu;
+
+const SINCE_RE =
+  /\b(?:since|came|joined|join|started|moved|living|staying|working|se)\b| से|आया|आए|आयी|आई|आला|आली|आहे|शुरू|जुड़|থেকে|এসেছ|યોગ|થી|આવ્ય|ਤੋਂ|ਆਇਆ|ਆਈ|முதல்|வந்த|சேர்ந்த|நుంచి|నుండి|నుంచి|వచ్చ|చేర|ಇಂದ|ಬಂದ|ಸೇರಿ|മുതൽ|വന്ന|ചേർന്ന|ଠାରୁ|ରୁ |ଆସିଥି/iu;
+
+/**
+ * "Vishal came last August": when the reader left it out, or put it in another box,
+ * the month and the name are both there to be read. And "moves in on 5 January" is still to come.
+ */
+function datesOfPeople(rows: TellRow[], doc: AppDoc, pieces: readonly string[], today: string): void {
+  const dates = isPartsApp(doc) ? (doc.people?.facts ?? []).filter((f) => f.type === "date") : [];
+  if (dates.length !== 1) return;
+  const id = dates[0]!.id;
+  const people = rows.filter((r) => r.part === PEOPLE_PART && typeof r.values.name === "string");
+  let last: TellRow | undefined;
+  for (const piece of pieces) {
+    const named = people.filter((r) => wasSaid(r.values.name as string, piece));
+    if (named.length > 0) last = named.length === 1 ? named[0] : undefined;
+    const months = missedMonths(piece, []);
+    const owner = named[0] ?? last;
+    if (!owner || named.length > 1 || months.length !== 1) continue;
+    const plain = normalizeIndicDigits(piece);
+    const year = /(?<!\d)((?:19|20)\d{2})(?!\d)/.exec(plain)?.[1];
+    const coming = COMING_RE.test(piece);
+    if (owner.values[id] === undefined) {
+      // "Rahul paid for March" doesn't say since when he is there
+      if (!coming && !SINCE_RE.test(piece)) continue;
+      // An amount in the same breath: the month may belong to the payment
+      const numbers = (plain.match(/\d[\d,]*/g) ?? []).map((n) => Number(n.replace(/,/g, ""))).filter((n) => String(n) !== year);
+      if (numbers.some((n) => n > 31) || numbers.length > 1) continue;
+      const month = String(months[0]).padStart(2, "0");
+      const day = numbers[0] ? `-${String(numbers[0]).padStart(2, "0")}` : "";
+      const now = Number(today.slice(0, 4));
+      const at = (y: number) => `${y}-${month}${day}`;
+      const past = at(now) <= today.slice(0, at(now).length) ? at(now) : at(now - 1);
+      const value = year ? at(Number(year)) : coming ? (at(now) >= today.slice(0, at(now).length) ? at(now) : at(now + 1)) : past;
+      if (MONTH_RE.test(value) || parseLocalDateKey(value) !== null) owner.values[id] = value;
+      continue;
+    }
+    const v = owner.values[id];
+    if (coming && !year && typeof v === "string" && v < today.slice(0, v.length) && Number(v.slice(5, 7)) === months[0]) {
+      const ahead = [0, 1, 2].map((n) => `${Number(today.slice(0, 4)) + n}${v.slice(4)}`).find((d) => d >= today.slice(0, d.length));
+      if (ahead) owner.values[id] = ahead;
+    }
+  }
+}
+
 /** Does this piece talk about somebody we wrote down? */
 function namedIn(piece: string, rows: readonly TellRow[]): boolean {
   return rows.some((r) => typeof r.values.name === "string" && piece.includes(r.values.name));
@@ -1164,7 +1259,6 @@ export async function readRows(
     { role: "user", content: buildRowsMessage(opts) },
   ];
   const first = await askJson(opts.client, messages, 4000, spent);
-  if (process.env.WALKUP_TELL_TRACE) console.warn(first.raw);
   const read = checkRows(first.value, opts.doc, opts.text, opts.names, opts.hasRecords);
   const rows = [...read.rows];
   const cannot = new Set(read.cannot);
@@ -1205,11 +1299,10 @@ export async function readRows(
     );
     try {
       const second = await askJson(opts.client, messages, 2000, spent);
-      if (process.env.WALKUP_TELL_TRACE) console.warn("SECOND", left, second.raw);
       const more = checkRows(second.value, opts.doc, opts.text, opts.names, opts.hasRecords);
       for (const row of more.rows) {
         const twin = row.part === PEOPLE_PART ? rows.find((o) => o.part === PEOPLE_PART && o.values.name === row.values.name) : undefined;
-        if (twin) Object.assign(twin.values, row.values);
+        if (twin) mergeFacts(twin.values, row.values);
         else if (!rows.some((o) => sameRow(o, row))) rows.push(row);
       }
       for (const n of more.seen) seen.add(n);
@@ -1225,6 +1318,7 @@ export async function readRows(
       for (const n of left) if (telling(n)) cannot.add(n);
     }
   }
+  datesOfPeople(rows, opts.doc, pieces, opts.today);
   lastMonthSaid(rows, opts.text, opts.today);
   const joined = joinSameThing(rows, opts.doc);
   // Nothing is written down there yet, so there is nothing to change
@@ -1260,7 +1354,7 @@ export async function readRows(
     }
   }
   // Never drop silently: what reached no row is shown in the person's own words
-  for (const n of read.used) cannot.delete(n);
+  for (const n of read.used) if (!read.cannot.includes(n) || !saysMore(pieces[n - 1] ?? "", rows)) cannot.delete(n);
   for (const n of unheard) cannot.add(n);
   const lost = missedNumbers(opts.text, rows);
   const lostMonths = missedMonths(opts.text, rows);
@@ -1298,7 +1392,7 @@ export async function readRows(
     .sort((a, b) => a - b)
     .flatMap((n) => pieces[n - 1] ?? [])
     // Its number did reach a row
-    .filter((p) => (says(p) || unheard.has(pieces.indexOf(p) + 1)) && !FILLER_RE.test(p) && !(page && isHeadOrTotal(p, pieces.indexOf(p) < 2, rows, namesIn())));
+    .filter((p) => (says(p) || read.cannot.some((n) => pieces[n - 1] === p && saysMore(p, rows)) || unheard.has(pieces.indexOf(p) + 1)) && !FILLER_RE.test(p) && !(page && isHeadOrTotal(p, pieces.indexOf(p) < 2, rows, namesIn())));
   return { rows, ask: answered ? "" : read.ask, unused };
 }
 
@@ -1398,7 +1492,8 @@ export async function tell(opts: {
           names: opts.names,
         },
         spent,
-      )
+        // The reader failed twice: their words are shown, never dropped
+      ).catch(() => ({ rows: [], ask: "", unused: piecesOf(opts.text) }))
     : { rows: [], ask: "", unused: [] };
   const unused = [...read.unused, ...built.failed];
   return {
@@ -1407,7 +1502,15 @@ export async function tell(opts: {
     did: whatWasDone(built.doc, changed && opts.doc !== null ? built.changes : [], read.rows),
     ...(read.ask ? { ask: read.ask } : {}),
     ...(unused.length > 0 ? { unused } : {}),
-    ...(changed ? { newDoc: built.doc } : {}),
+    ...(changed
+      ? {
+          newDoc: withoutRecords(
+            built.doc,
+            [...opts.names, ...read.rows.flatMap((r) => r.values[r.part === PEOPLE_PART ? "name" : (whoIn(built.doc!, r.part) ?? "")] ?? [])].filter((v): v is string => typeof v === "string"),
+            read.rows.flatMap((r) => Object.values(r.values)).filter((v): v is number => typeof v === "number"),
+          ),
+        }
+      : {}),
     ...(!changed && read.rows.length === 0 && renames.length === 0 ? { nothing: true } : {}),
     ...spent,
   };
@@ -1445,7 +1548,9 @@ export async function tellFirst(
   // One thing, briefly put: the design from their own words is the best one we have
   if (simple && (plan.parts?.length ?? 0) < 2 && !plan.people?.facts.length && words <= 40) {
     const res = await tell({ ...base, doc: simple, plan: { ...plan, command: "", parts: null, people: null, renames: [] } });
-    return { ...res, newDoc: simple, nothing: false };
+    const names = res.rows.map((r) => r.values[whoIn(simple, r.part) ?? ""]).filter((v): v is string => typeof v === "string");
+    const amounts = res.rows.flatMap((r) => Object.values(r.values)).filter((v): v is number => typeof v === "number");
+    return { ...res, newDoc: withoutRecords(simple, names, amounts), nothing: false };
   }
   const res = await tell({ ...base, doc: null, plan });
   return res.newDoc ? res : null;
