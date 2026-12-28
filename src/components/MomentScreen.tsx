@@ -30,6 +30,12 @@ import {
   type DemoDriver,
   type DemoStepName,
 } from "../lib/demoScript";
+import {
+  isTenantsExample,
+  startTenantsDemoOnScreen,
+  type TenantsDemoBridge,
+  type TenantsDemoStepName,
+} from "../lib/tenantsDemo";
 import { SAVED_EXAMPLES, type SavedExample } from "../lib/examples";
 import {
   getMomentCopy,
@@ -119,9 +125,12 @@ export function MomentScreen({
   const [shareOpen, setShareOpen] = useState(false);
   const [revealKey, setRevealKey] = useState(0);
   const [demoActive, setDemoActive] = useState(false);
-  const [demoStep, setDemoStep] = useState<DemoStepName | null>(null);
+  const [demoStep, setDemoStep] = useState<
+    DemoStepName | TenantsDemoStepName | null
+  >(null);
   const [demoLang, setDemoLang] = useState<string>("en-IN");
   const photoSession = usePhotoSession();
+  const [demoRowStaggerMs, setDemoRowStaggerMs] = useState(0);
 
   const recorderRef = useRef<VoiceRecorder | null>(null);
   const longSpeechRef = useRef<LongSpeechSession | null>(null);
@@ -129,6 +138,7 @@ export function MomentScreen({
   const exampleTimerRef = useRef<number | null>(null);
   const demoAbortRef = useRef<AbortController | null>(null);
   const demoBridgeRef = useRef<AppViewDemoBridge | null>(null);
+  const tenantsDemoBridgeRef = useRef<TenantsDemoBridge | null>(null);
   const lastTranscriptRef = useRef<string>("");
   const hadDraftRef = useRef<boolean>(false);
   const effectiveOriginRef = useRef<string | null>(publicOrigin);
@@ -700,7 +710,13 @@ export function MomentScreen({
       setSpeaking(false);
       setDemoActive(false);
       setDemoStep(null);
+      setDemoRowStaggerMs(0);
+      setLevel(0);
+      setLiveWords("");
       demoBridgeRef.current?.clearDemoOverlays({
+        keepPendingOrAnswer: opts?.keepOverlays,
+      });
+      tenantsDemoBridgeRef.current?.clearDemoOverlays({
         keepPendingOrAnswer: opts?.keepOverlays,
       });
       if (opts?.resetHome) {
@@ -726,6 +742,65 @@ export function MomentScreen({
     (example: SavedExample) => {
       unlockAudioSession();
       stopDemo();
+
+      if (isTenantsExample(example)) {
+        const controller = new AbortController();
+        demoAbortRef.current = controller;
+        const { signal } = controller;
+        const reduced =
+          typeof window !== "undefined" &&
+          Boolean(
+            window.matchMedia?.("(prefers-reduced-motion: reduce)").matches,
+          );
+
+        setDemoActive(true);
+        setDemoLang(example.spec.lang);
+        setUiLang(example.spec.lang);
+        setStatusMessage(null);
+        setStatusToken(null);
+        setCannotOffer(null);
+        setTypingOpen(false);
+        setQuestionState(null);
+        setReadyApp(null);
+
+        const finishTenants = () => {
+          if (demoAbortRef.current === controller) {
+            demoAbortRef.current = null;
+          }
+          setDemoActive(false);
+          setDemoStep(null);
+          setDemoRowStaggerMs(0);
+          setSpeaking(false);
+        };
+
+        void startTenantsDemoOnScreen({
+          exampleId: example.id,
+          signal,
+          reducedMotion: reduced,
+          bridgeRef: tenantsDemoBridgeRef,
+          setDemoStep,
+          setUiLang,
+          setDemoLang,
+          setHeardText,
+          setLiveWords,
+          setLevel,
+          setPhaseListening: () => setPhase("listening"),
+          setDemoRowStaggerMs,
+          openApp: (id, doc, reply) =>
+            openBuiltApp(id, doc, null, undefined, null, reply),
+          playAudio: (clip, sig, onProgress) =>
+            playDemoAudioUrl(clip.url, {
+              signal: sig,
+              maxWaitMs: Math.max(clip.durationMs + 3000, 5000),
+              onState: setSpeaking,
+              onProgress,
+            }),
+          onFinish: finishTenants,
+        }).finally(() => {
+          if (demoAbortRef.current === controller) finishTenants();
+        });
+        return;
+      }
 
       const script = findDemoScript(example.id);
       if (!script) {
@@ -1104,6 +1179,10 @@ export function MomentScreen({
             doc={readyApp.spec}
             appId={readyApp.id}
             demoBridgeRef={demoBridgeRef}
+            tenantsDemoBridgeRef={tenantsDemoBridgeRef}
+            demoRowStaggerMs={demoRowStaggerMs}
+            demoSampleCommit={demoActive}
+            suppressSummarySpeech={demoActive}
             initialTell={readyApp.initialTell}
             initialPhoto={readyApp.initialPhoto}
             onAppChanged={(next) => {
@@ -1158,6 +1237,7 @@ export function MomentScreen({
   const statusLine = (() => {
     if (phase === "asking_permission") return copy.askingPermission;
     if (phase === "listening") {
+      if (demoActive) return demoCopy.listening;
       return countdown !== null ? copy.secondsLeft(countdown) : copy.tapToStop;
     }
     if (phase === "thinking") return copy.thinking;
@@ -1351,9 +1431,17 @@ export function MomentScreen({
               spacebarEnabled={!typingOpen}
               onUnlockAudio={unlockAudioSession}
               onStartRecording={() => {
+                if (demoActive) {
+                  stopDemo({ resetHome: true });
+                  return;
+                }
                 void startRecording();
               }}
               onStopRecording={() => {
+                if (demoActive) {
+                  stopDemo({ resetHome: true });
+                  return;
+                }
                 void stopRecording();
               }}
             />
@@ -1434,7 +1522,7 @@ export function MomentScreen({
                 )}
               </div>
             )}
-            {phase === "listening" && liveWords && (
+            {phase === "listening" && (liveWords || demoActive) && (
               <div
                 ref={liveWordsRef}
                 class="wm-live-words"
@@ -1442,6 +1530,14 @@ export function MomentScreen({
                 aria-live="polite"
                 data-testid="live-words"
               >
+                {demoActive && (
+                  <span
+                    class="wm-voice-gen-badge wm-live-words-badge"
+                    data-testid="generated-voice-label"
+                  >
+                    {demoCopy.generatedVoice}
+                  </span>
+                )}
                 {liveWords}
               </div>
             )}
@@ -1455,7 +1551,11 @@ export function MomentScreen({
             {copy.examplesTitle}
           </h2>
           {SAVED_EXAMPLES.map((ex) => {
-            const theme = pickTheme(ex.spec.icon, ex.spec.name, ex.spec.kind);
+            const theme = pickTheme(
+              ex.spec.icon,
+              ex.spec.name,
+              isPartsApp(ex.spec) ? undefined : ex.spec.kind,
+            );
             const cardStyle = {
               "--ex-color": theme.primary,
               "--ex-tint": theme.primaryTint,

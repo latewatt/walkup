@@ -1,15 +1,20 @@
+import demoTenantsEn from "../../fixtures/demo-tenants.en.json";
 import demoTempleHi from "../../fixtures/demo-temple.hi.json";
 import demoTentEn from "../../fixtures/demo-tent.en.json";
 import demoIroningTa from "../../fixtures/demo-ironing.ta.json";
 import counterHi from "../../fixtures/counter.hi.json";
 import balanceTa from "../../fixtures/balance.ta.json";
 import jobsTe from "../../fixtures/jobs.te.json";
-import { parseSpec, type AppSpec } from "../spec";
+import { parseDoc, type AppDoc } from "../parts";
+
+const TENANTS_EXAMPLE_ID = "ex_tena001";
+const TENANTS_REQUEST_LINE =
+  "I have two tenants, Rahul and Vishal. I want rent and complaints separate. Rahul has been here since January 2024, rent 8000, he paid this month. Vishal came last August, 9500, not paid yet. Rahul's bathroom tap is leaking and Vishal says the fan is broken, I fixed the fan yesterday. Oh and a third one, Neha, moves in on 5 January, 11000, she gave 5000 advance.";
 
 export interface SavedExample {
   id: string;
-  slug: "temple" | "tent" | "ironing";
-  spec: AppSpec;
+  slug: "tenants" | "temple" | "tent" | "ironing";
+  spec: AppDoc;
   requestLine: string;
   title: string;
   subtitle: string;
@@ -17,13 +22,13 @@ export interface SavedExample {
 
 export interface BuiltinApp {
   id: string;
-  spec: AppSpec;
+  spec: AppDoc;
   title: string;
   subtitle: string;
 }
 
-function mustParse(raw: unknown): AppSpec {
-  const res = parseSpec(raw);
+function mustParse(raw: unknown): AppDoc {
+  const res = parseDoc(raw);
   if (!res.ok) {
     throw new Error(`Invalid bundled fixture: ${res.errors.join("; ")}`);
   }
@@ -31,12 +36,21 @@ function mustParse(raw: unknown): AppSpec {
 }
 
 /**
- * The three guided first-screen examples in presentation order:
- * 1. Hindi temple rounds up to 108
- * 2. English tent house chair rentals due today
- * 3. Tamil ironing bill by the piece (shirt ₹10, saree ₹40)
+ * The four guided first-screen examples in presentation order:
+ * 1. English three tenants (rent + complaints + people, said in one go)
+ * 2. Hindi temple rounds up to 108
+ * 3. English tent house chair rentals due today
+ * 4. Tamil ironing bill by the piece (shirt ₹10, saree ₹40)
  */
 export const SAVED_EXAMPLES: readonly SavedExample[] = [
+  {
+    id: TENANTS_EXAMPLE_ID,
+    slug: "tenants",
+    spec: mustParse(demoTenantsEn),
+    requestLine: TENANTS_REQUEST_LINE,
+    title: "Three tenants",
+    subtitle: "English · said in one go",
+  },
   {
     id: "ex_mala001",
     slug: "temple",

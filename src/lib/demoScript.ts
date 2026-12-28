@@ -1,3 +1,4 @@
+import { isPartsApp } from "../parts";
 import type { AppSpec } from "../spec";
 import type { AppRecord, LookupAnswer } from "../logic";
 import { addLocalDays, localDateKey, startOfLocalDay } from "../logic";
@@ -86,12 +87,14 @@ function earlierToday(now: Date, ms: number): number {
   return Math.max(startOfLocalDay(now).getTime(), now.getTime() - ms);
 }
 
-function findExampleOrThrow(slug: SavedExample["slug"]): SavedExample {
+function findExampleOrThrow(
+  slug: "temple" | "tent" | "ironing",
+): SavedExample & { spec: AppSpec } {
   const found = SAVED_EXAMPLES.find((ex) => ex.slug === slug);
-  if (!found) {
-    throw new Error(`Missing saved example for ${slug}`);
+  if (!found || isPartsApp(found.spec)) {
+    throw new Error(`Missing plain saved example for ${slug}`);
   }
-  return found;
+  return found as SavedExample & { spec: AppSpec };
 }
 
 const templeEx = findExampleOrThrow("temple");

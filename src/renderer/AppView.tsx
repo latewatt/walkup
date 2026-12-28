@@ -1545,8 +1545,9 @@ export function AppView({
     });
     setVoiceAnswer(null);
     setPendingVoice(null);
+    onRecordsChange?.();
     showToast(strings.samplesCleared);
-  }, [appId, showToast, strings.samplesCleared]);
+  }, [appId, onRecordsChange, showToast, strings.samplesCleared]);
 
   // Expose real app actions for guided example playback (zero fake screens, zero network)
   useEffect(() => {

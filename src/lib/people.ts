@@ -184,9 +184,135 @@ export interface PersonPartSummary {
   tone: "neutral" | "warn" | "ok" | "accent";
 }
 
+export interface PersonRecordStateBadge {
+  text: string;
+  tone: "ok" | "warn" | "accent" | "neutral";
+  /** Field id already represented by this badge so callers do not repeat it in details. */
+  usedFieldId?: string;
+}
+
+/**
+ * A yes/no box is only about paying when it belongs to money: the part has a money box
+ * and a sum total that adds up that money by this yes/no box.
+ */
+export function findPaymentYesNoField(spec: AppSpec): {
+  yesNoField: AppSpec["fields"][number];
+  moneyField: AppSpec["fields"][number];
+} | null {
+  const moneyById = new Map(
+    spec.fields
+      .filter((f) => f.type === "money")
+      .map((f) => [f.id, f]),
+  );
+  if (moneyById.size === 0) return null;
+
+  for (const t of spec.totals) {
+    if (t.op !== "sum" || !t.where || t.where.field === "done") continue;
+    const yesNoField = spec.fields.find(
+      (f) => f.id === t.where!.field && f.type === "yesno",
+    );
+    if (!yesNoField) continue;
+    const moneyId = t.plus.find((pid) => moneyById.has(pid));
+    if (!moneyId) continue;
+    return { yesNoField, moneyField: moneyById.get(moneyId)! };
+  }
+  return null;
+}
+
+/**
+ * Finds the primary yes/no box for a part (payment box first, else one referenced by a total,
+ * else the first yes/no box on the part).
+ */
+export function findStatusYesNoField(
+  spec: AppSpec,
+): AppSpec["fields"][number] | null {
+  const payment = findPaymentYesNoField(spec);
+  if (payment) return payment.yesNoField;
+  for (const t of spec.totals) {
+    if (t.where && t.where.field !== "done") {
+      const f = spec.fields.find(
+        (x) => x.id === t.where!.field && x.type === "yesno",
+      );
+      if (f) return f;
+    }
+  }
+  return spec.fields.find((f) => f.type === "yesno") ?? null;
+}
+
+/**
+ * Finds the total that counts open items for a yes/no box (preferring `where.is === false`).
+ */
+export function findOpenYesNoTotal(
+  spec: AppSpec,
+  yesNoFieldId: string,
+): AppSpec["totals"][number] | null {
+  const falseTotal = spec.totals.find(
+    (t) =>
+      t.op === "count" &&
+      t.where?.field === yesNoFieldId &&
+      t.where.is === false,
+  );
+  if (falseTotal) return falseTotal;
+  return (
+    spec.totals.find(
+      (t) => t.op === "count" && t.where?.field === yesNoFieldId,
+    ) ?? null
+  );
+}
+
+/**
+ * Computes the status badge shown for one record on a person's page (`PersonSheet`).
+ * Only uses "Unpaid" when the yes/no box belongs to money; otherwise shows "<Label>: <Yes/No>".
+ */
+export function getPersonRecordStateBadge(
+  spec: AppSpec,
+  rec: AppRecord,
+  live: Record<string, FieldValue>,
+): PersonRecordStateBadge | null {
+  const strings = getStrings(spec.lang);
+
+  if (spec.kind === "jobs" && spec.jobs?.repeat !== "yearly") {
+    return rec.done
+      ? { text: spec.jobs?.doneLabel ?? strings.done, tone: "ok" }
+      : { text: strings.open, tone: "warn" };
+  }
+
+  if (spec.kind === "balance" && spec.balance) {
+    const isGot = rec.direction === "got";
+    return {
+      text: isGot ? spec.balance.got : spec.balance.gave,
+      tone: isGot ? "ok" : "accent",
+    };
+  }
+
+  const payment = findPaymentYesNoField(spec);
+  if (payment && typeof live[payment.yesNoField.id] === "boolean") {
+    const isYes = Boolean(live[payment.yesNoField.id]);
+    return {
+      text: isYes
+        ? `${payment.yesNoField.label}: ${strings.yes}`
+        : strings.unpaid,
+      tone: isYes ? "ok" : "warn",
+      usedFieldId: payment.yesNoField.id,
+    };
+  }
+
+  const statusField = findStatusYesNoField(spec);
+  if (statusField && typeof live[statusField.id] === "boolean") {
+    const isYes = Boolean(live[statusField.id]);
+    return {
+      text: `${statusField.label}: ${isYes ? strings.yes : strings.no}`,
+      tone: isYes ? "ok" : "warn",
+      usedFieldId: statusField.id,
+    };
+  }
+
+  return null;
+}
+
 /**
  * Computes a concise one-line summary for one person in one part
- * (for example "₹9,500 pending" or "1 open").
+ * (for example "₹9,500 pending", "1 open", or "Not fixed yet: 1").
  */
 export function summarizePersonInPart(
   part: AppPart,
@@ -270,21 +396,10 @@ export function summarizePersonInPart(
     };
   }
 
-  // List (or other) part: check unpaid yesno field + money field
-  const moneyField = spec.fields.find((f) => f.type === "money");
-  const paidField = (() => {
-    for (const t of spec.totals) {
-      if (t.where && t.where.field !== "done") {
-        const f = spec.fields.find(
-          (x) => x.id === t.where!.field && x.type === "yesno",
-        );
-        if (f) return f;
-      }
-    }
-    return spec.fields.find((f) => f.type === "yesno") ?? null;
-  })();
-
-  if (paidField && moneyField) {
+  // List (or other) part: yes/no only means paid/unpaid when a total sums money by it
+  const payment = findPaymentYesNoField(spec);
+  if (payment) {
+    const { yesNoField: paidField, moneyField } = payment;
     let unpaidPaise = 0;
     let unpaidCount = 0;
     let paidPaise = 0;
@@ -325,6 +440,54 @@ export function summarizePersonInPart(
     }
   }
 
+  // Non-payment yes/no part: use the label of the total that counts the open ones
+  const statusField = findStatusYesNoField(spec);
+  if (statusField) {
+    const openTotal = findOpenYesNoTotal(spec, statusField.id);
+    if (openTotal && openTotal.where) {
+      const targetVal = openTotal.where.is;
+      let openCount = 0;
+      for (const r of matching) {
+        const vals = withComputed(spec, r.values, eff, { keepSaved: true });
+        if (Boolean(vals[statusField.id]) === targetVal) {
+          openCount += 1;
+        }
+      }
+      if (openCount > 0) {
+        return {
+          partId: part.id,
+          partName: spec.name,
+          text: `${openTotal.label}: ${formatIndianNumber(openCount, { maxDecimals: 0 })}`,
+          tone: "warn",
+        };
+      }
+      const doneTotal = spec.totals.find(
+        (t) =>
+          t.op === "count" &&
+          t.where?.field === statusField.id &&
+          t.where.is !== targetVal,
+      );
+      if (doneTotal) {
+        return {
+          partId: part.id,
+          partName: spec.name,
+          text: `${doneTotal.label}: ${formatIndianNumber(matching.length, { maxDecimals: 0 })}`,
+          tone: "ok",
+        };
+      }
+      return {
+        partId: part.id,
+        partName: spec.name,
+        text:
+          matching.length === 1
+            ? `${statusField.label}: ${targetVal ? strings.no : strings.yes}`
+            : `${formatIndianNumber(matching.length, { maxDecimals: 0 })} ${strings.done}`,
+        tone: "ok",
+      };
+    }
+  }
+
+  const moneyField = spec.fields.find((f) => f.type === "money");
   if (moneyField) {
     let totalPaise = 0;
     for (const r of matching) {
@@ -338,6 +501,35 @@ export function summarizePersonInPart(
         partName: spec.name,
         text: formatMoneyPaise(totalPaise),
         tone: "accent",
+      };
+    }
+  }
+
+  if (statusField) {
+    let falseCount = 0;
+    let trueCount = 0;
+    for (const r of matching) {
+      const vals = withComputed(spec, r.values, eff, { keepSaved: true });
+      if (vals[statusField.id] === false) falseCount += 1;
+      else if (vals[statusField.id] === true) trueCount += 1;
+    }
+    if (falseCount > 0) {
+      return {
+        partId: part.id,
+        partName: spec.name,
+        text:
+          falseCount === 1
+            ? `${statusField.label}: ${strings.no}`
+            : `${statusField.label}: ${strings.no} (${formatIndianNumber(falseCount, { maxDecimals: 0 })})`,
+        tone: "warn",
+      };
+    }
+    if (trueCount > 0) {
+      return {
+        partId: part.id,
+        partName: spec.name,
+        text: `${statusField.label}: ${strings.yes}`,
+        tone: "ok",
       };
     }
   }

@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
-import { isPartsApp, partsOf, type AppDoc } from "../parts";
+import { isPartsApp, partsOf, partStoreId, type AppDoc } from "../parts";
+import { answerLookup } from "../logic";
+import { loadMeta, loadRecords } from "./store";
 import type { TellReply } from "../tell-types";
 import type { SettingValue } from "./types";
 import { localDateKey } from "./format";
@@ -19,12 +21,16 @@ import { revokePhotoUrl } from "../lib/photo";
 import { usePhotoSession } from "../lib/usePhotoSession";
 import {
   shouldRejectSilentClip,
+  speakLocallyIfAvailable,
+  stopLocalSpeech,
   stopSpokenAudio,
   unlockAudioSession,
   VoiceRecorder,
   type RecordedClip,
 } from "../lib/audio";
 import { PhotoReadingView } from "../components/PhotoReadingView";
+import { buildKeepSummary, type KeepSummary } from "../lib/summary";
+import type { TenantsDemoBridge } from "../lib/tenantsDemo";
 import { AppView, type AppViewDemoBridge } from "./AppView";
 import {
   PartsAppView,
@@ -37,6 +43,7 @@ import {
   AppPhotoErrorBanner,
 } from "./components/AppPhotoButton";
 import { CheckList } from "./components/CheckList";
+import { SummaryCard } from "./components/SummaryCard";
 import { UndoToast } from "./components/UndoToast";
 import { VoiceStatusPill } from "./components/VoiceOverlays";
 
@@ -50,6 +57,10 @@ export interface AppDocViewProps {
   appId: string;
   onAppChanged?: (next: AppDocChangedPayload) => void;
   demoBridgeRef?: { current: AppViewDemoBridge | null };
+  tenantsDemoBridgeRef?: { current: TenantsDemoBridge | null };
+  demoRowStaggerMs?: number;
+  demoSampleCommit?: boolean;
+  suppressSummarySpeech?: boolean;
   /** When /api/make returns `tell: TellReply`, open the app and its CheckList at once. */
   initialTell?: TellReply | null;
   /** Optional notebook photo carried over from the first screen into the initial CheckList. */
@@ -76,6 +87,10 @@ export function AppDocView({
   appId: propAppId,
   onAppChanged,
   demoBridgeRef,
+  tenantsDemoBridgeRef,
+  demoRowStaggerMs = 0,
+  demoSampleCommit = false,
+  suppressSummarySpeech = false,
   initialTell = null,
   initialPhoto = null,
   rowImage,
@@ -118,6 +133,8 @@ export function AppDocView({
     useState<PendingPartCommand | null>(null);
   const [toast, setToast] = useState<ToastState | null>(null);
   const photoSession = usePhotoSession();
+  const [keepSummary, setKeepSummary] = useState<KeepSummary | null>(null);
+  const [demoKeepPressed, setDemoKeepPressed] = useState(false);
 
   const activeRef = useRef(active);
   activeRef.current = active;
@@ -127,6 +144,10 @@ export function AppDocView({
   const recorderRef = useRef<VoiceRecorder | null>(null);
   const speechRef = useRef<LongSpeechSession | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+  const tabSelectRef = useRef<((tabId: string) => void) | null>(null);
+  const checkListKeepRef = useRef<(() => Promise<void>) | null>(null);
+  const internalAppDemoRef = useRef<AppViewDemoBridge | null>(null);
+  const activePartDemoRef = demoBridgeRef ?? internalAppDemoRef;
   const plainCommandHandleRef = useRef<
     ((cmd: NonNullable<TellReply["command"]>, heard?: string) => Promise<void>) | null
   >(null);
@@ -512,12 +533,15 @@ export function AppDocView({
         (editedReply.design?.spec ?? cur.doc).lang,
       );
       try {
-        const { snapshot } = await commitTellToStore(
+        const { snapshot, result } = await commitTellToStore(
           cur.appId,
           cur.doc,
           editedReply,
+          new Date(),
+          demoSampleCommit ? { sample: true } : undefined,
         );
         releasePendingPhoto();
+        setDemoKeepPressed(false);
         setPendingTell(null);
         setDataVersion((v) => v + 1);
 
@@ -529,8 +553,16 @@ export function AppDocView({
           });
         }
 
+        const summary = buildKeepSummary(result.doc, result.data);
+        setKeepSummary(summary);
+        if (summary && !suppressSummarySpeech) {
+          speakLocallyIfAvailable(summary.spokenText, result.doc.lang);
+        }
+
         const runUndo = async (snap: TellCommitSnapshot) => {
           setToast(null);
+          setKeepSummary(null);
+          stopLocalSpeech();
           await undoTellFromStore(snap);
           setDataVersion((v) => v + 1);
           if (snap.newAppId !== snap.oldAppId) {
@@ -547,14 +579,16 @@ export function AppDocView({
           void runUndo(snapshot);
         });
       } catch {
+        setDemoKeepPressed(false);
         showToast(curStrings.saveFailed);
       }
     },
-    [notifyDocChanged, releasePendingPhoto, showToast],
+    [demoSampleCommit, notifyDocChanged, releasePendingPhoto, showToast, suppressSummarySpeech],
   );
 
   const handleCloseCheckList = useCallback(() => {
     releasePendingPhoto();
+    setDemoKeepPressed(false);
     setPendingTell(null);
   }, [releasePendingPhoto]);
 
@@ -568,6 +602,68 @@ export function AppDocView({
     ),
     [active.doc.lang, handlePickAppPhoto, photoSession.reading],
   );
+
+  useEffect(() => {
+    if (!tenantsDemoBridgeRef) return;
+    tenantsDemoBridgeRef.current = {
+      selectTab: (tabId) => {
+        tabSelectRef.current?.(tabId);
+      },
+      pressKeepAll: () => {
+        setDemoKeepPressed(true);
+      },
+      confirmKeepAll: async () => {
+        await checkListKeepRef.current?.();
+      },
+      dismissSummary: () => {
+        setKeepSummary(null);
+        setToast(null);
+        stopLocalSpeech();
+      },
+      showSpokenLine: (text) => {
+        if (text) {
+          setToast(null);
+          setKeepSummary(null);
+        }
+        activePartDemoRef.current?.showSpokenLine(text);
+      },
+      computeAnswer: async (part, lookup, now) => {
+        const cur = activeRef.current;
+        const storeKey = partStoreId(cur.appId, cur.doc, part.id);
+        const [records, meta] = await Promise.all([
+          loadRecords(storeKey),
+          loadMeta(storeKey),
+        ]);
+        const eff = effectiveSettings(part.spec, {
+          settings: meta.settings ?? {},
+        });
+        return answerLookup(
+          part.spec,
+          { records, settings: eff, turn: meta.turn, timer: meta.timer },
+          lookup,
+          now,
+        );
+      },
+      showAnswer: (ans, audioUrl) => {
+        setToast(null);
+        setKeepSummary(null);
+        activePartDemoRef.current?.showAnswer(ans, audioUrl);
+      },
+      clearAnswer: () => {
+        activePartDemoRef.current?.clearAnswer();
+      },
+      clearDemoOverlays: (opts) => {
+        setDemoKeepPressed(false);
+        if (!opts?.keepPendingOrAnswer) {
+          setKeepSummary(null);
+        }
+        activePartDemoRef.current?.clearDemoOverlays(opts);
+      },
+    };
+    return () => {
+      tenantsDemoBridgeRef.current = null;
+    };
+  }, [activePartDemoRef, tenantsDemoBridgeRef]);
 
   const partsMicSlot = useMemo(
     () => (
@@ -601,6 +697,8 @@ export function AppDocView({
           doc={active.doc}
           appId={active.appId}
           onAppChanged={notifyDocChanged}
+          demoBridgeRef={activePartDemoRef}
+          tabSelectRef={tabSelectRef}
           externalMicSlot={partsMicSlot}
           photoSlot={appPhotoSlot}
           onPickPhoto={(file) => void handlePickAppPhoto(file)}
@@ -662,8 +760,19 @@ export function AppDocView({
           rowImage={rowImage}
           photoUrl={pendingTell.photoUrl}
           unreadLines={pendingTell.unreadLines}
+          demoRowStaggerMs={demoRowStaggerMs}
+          demoKeepPressed={demoKeepPressed}
+          demoKeepRef={checkListKeepRef}
           onKeep={handleKeepTell}
           onClose={handleCloseCheckList}
+        />
+      )}
+
+      {keepSummary && (
+        <SummaryCard
+          text={keepSummary.text}
+          lang={active.doc.lang}
+          onDismiss={() => setKeepSummary(null)}
         />
       )}
 

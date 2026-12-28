@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "preact/hooks";
+import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { JSX } from "preact";
 import {
   isPartsApp,
@@ -43,6 +43,12 @@ export interface CheckListProps {
   photoUrl?: string | null;
   /** Number of lines at the bottom of the page that did not fit during `/api/read`. */
   unreadLines?: number;
+  /** Optional demo stagger delay (ms) between rows appearing one after another. */
+  demoRowStaggerMs?: number;
+  /** Optional demo visual press state on the real Keep all button. */
+  demoKeepPressed?: boolean;
+  /** Optional demo ref to trigger the real Keep all click handler. */
+  demoKeepRef?: { current: (() => Promise<void>) | null };
   onKeep: (editedReply: TellReply) => Promise<void> | void;
   onClose: () => void;
 }
@@ -98,6 +104,9 @@ export function CheckList({
   rowImage,
   photoUrl = null,
   unreadLines = 0,
+  demoRowStaggerMs = 0,
+  demoKeepPressed = false,
+  demoKeepRef,
   onKeep,
   onClose,
 }: CheckListProps) {
@@ -133,6 +142,27 @@ export function CheckList({
   const [editingIndex, setEditingIndex] = useState<number | null>(null);
   const [photoEnlarged, setPhotoEnlarged] = useState(false);
   const [keeping, setKeeping] = useState(false);
+
+  const reducedMotion =
+    typeof window !== "undefined" &&
+    Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
+  const effectiveStaggerMs =
+    demoRowStaggerMs > 0 && !reducedMotion ? demoRowStaggerMs : 0;
+  const [visibleRowCount, setVisibleRowCount] = useState<number>(() =>
+    effectiveStaggerMs > 0 ? Math.min(1, reply.rows.length) : reply.rows.length,
+  );
+
+  useEffect(() => {
+    if (effectiveStaggerMs <= 0) {
+      setVisibleRowCount(rows.length);
+      return;
+    }
+    if (visibleRowCount >= rows.length) return;
+    const timer = window.setTimeout(() => {
+      setVisibleRowCount((c) => Math.min(rows.length, c + 1));
+    }, effectiveStaggerMs);
+    return () => window.clearTimeout(timer);
+  }, [effectiveStaggerMs, rows.length, visibleRowCount]);
 
   const now = useMemo(() => new Date(), []);
 
@@ -315,6 +345,16 @@ export function CheckList({
     }
   };
 
+  const keepFnRef = useRef(handleKeepClick);
+  keepFnRef.current = handleKeepClick;
+  useEffect(() => {
+    if (!demoKeepRef) return;
+    demoKeepRef.current = () => keepFnRef.current();
+    return () => {
+      demoKeepRef.current = null;
+    };
+  }, [demoKeepRef]);
+
   const sheetStyle: JSX.CSSProperties = {
     "--app-primary": theme.primary,
     "--app-primary-dark": theme.primaryDark,
@@ -441,17 +481,30 @@ export function CheckList({
             </section>
           )}
 
-          {groupedRows.map((group) => {
-            const spec = specForPartId(group.partId);
-            return (
-              <section
-                key={group.partId}
-                class="wu-checklist-group"
-                data-testid={`checklist-group-${group.partId}`}
-              >
-                <h3 class="wu-checklist-group-title">{group.title}</h3>
-                <div class="wu-checklist-cards">
-                  {group.items.map(({ origIndex, row }) => {
+          {(() => {
+            let flatDisplayIndex = 0;
+            return groupedRows.map((group) => {
+              const spec = specForPartId(group.partId);
+              const indexedItems = group.items.map((item) => ({
+                ...item,
+                displayIndex: flatDisplayIndex++,
+              }));
+              const visibleItems =
+                effectiveStaggerMs > 0
+                  ? indexedItems.filter(
+                      (it) => it.displayIndex < visibleRowCount,
+                    )
+                  : indexedItems;
+              if (visibleItems.length === 0) return null;
+              return (
+                <section
+                  key={group.partId}
+                  class="wu-checklist-group"
+                  data-testid={`checklist-group-${group.partId}`}
+                >
+                  <h3 class="wu-checklist-group-title">{group.title}</h3>
+                  <div class="wu-checklist-cards">
+                    {visibleItems.map(({ origIndex, row }) => {
                     const thumb = rowImage?.(origIndex);
                     const unsureSet = new Set(row.unsure ?? []);
                     const uncertainMap = row.uncertain ?? {};
@@ -537,7 +590,7 @@ export function CheckList({
                         key={origIndex}
                         class={`wu-checklist-card ${
                           hasAnyAttention ? "wu-checklist-card--warn" : ""
-                        }`}
+                        } ${effectiveStaggerMs > 0 ? "wu-checklist-card--enter" : ""}`}
                         data-testid={`checklist-row-${origIndex}`}
                       >
                         <div class="wu-checklist-card-top">
@@ -702,10 +755,11 @@ export function CheckList({
                       </article>
                     );
                   })}
-                </div>
-              </section>
-            );
-          })}
+                  </div>
+                </section>
+              );
+            });
+          })()}
 
           {reply.ask && (
             <section class="wu-checklist-ask" data-testid="checklist-ask">
@@ -729,7 +783,10 @@ export function CheckList({
           {hasSomethingToKeep ? (
             <button
               type="button"
-              class="wu-main-btn wu-main-btn--ok"
+              class={`wu-main-btn wu-main-btn--ok ${
+                demoKeepPressed ? "wu-main-btn--demo-press" : ""
+              }`}
+              data-demo-pressed={demoKeepPressed ? "true" : undefined}
               disabled={keeping}
               onClick={() => void handleKeepClick()}
               data-testid="checklist-keep-btn"

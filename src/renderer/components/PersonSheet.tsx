@@ -17,6 +17,7 @@ import { pickTheme } from "../theme";
 import { effectiveSettings, isHoursField, withComputed } from "../totals";
 import {
   buildPeopleSpec,
+  getPersonRecordStateBadge,
   recordMatchesPerson,
   summarizePersonInPart,
 } from "../../lib/people";
@@ -225,17 +226,6 @@ export function PersonSheet({
               (spec.balance
                 ? spec.fields.find((f) => f.id === spec.balance!.amount)
                 : null) ?? spec.fields.find((f) => f.type === "money");
-            const paidYesNoField = (() => {
-              for (const t of spec.totals) {
-                if (t.where && t.where.field !== "done") {
-                  const f = spec.fields.find(
-                    (x) => x.id === t.where!.field && x.type === "yesno",
-                  );
-                  if (f) return f;
-                }
-              }
-              return spec.fields.find((f) => f.type === "yesno") ?? null;
-            })();
 
             return (
               <section
@@ -267,37 +257,8 @@ export function PersonSheet({
                           ? (live[moneyField.id] as number)
                           : null;
 
-                      // Determine state pill (paid / unpaid / open / done / gave / got)
-                      let stateBadge: {
-                        text: string;
-                        tone: "ok" | "warn" | "accent" | "neutral";
-                      } | null = null;
-
-                      if (spec.kind === "jobs" && spec.jobs?.repeat !== "yearly") {
-                        stateBadge = rec.done
-                          ? {
-                              text: spec.jobs?.doneLabel ?? strings.done,
-                              tone: "ok",
-                            }
-                          : { text: strings.open, tone: "warn" };
-                      } else if (spec.kind === "balance" && spec.balance) {
-                        const isGot = rec.direction === "got";
-                        stateBadge = {
-                          text: isGot ? spec.balance.got : spec.balance.gave,
-                          tone: isGot ? "ok" : "accent",
-                        };
-                      } else if (
-                        paidYesNoField &&
-                        typeof live[paidYesNoField.id] === "boolean"
-                      ) {
-                        const isYes = Boolean(live[paidYesNoField.id]);
-                        stateBadge = {
-                          text: isYes
-                            ? `${paidYesNoField.label}: ${strings.yes}`
-                            : strings.unpaid,
-                          tone: isYes ? "ok" : "warn",
-                        };
-                      }
+                      // Determine state pill (paid / unpaid / open / done / gave / got / "<Label>: Yes|No")
+                      const stateBadge = getPersonRecordStateBadge(spec, rec, live);
 
                       const detailParts: string[] = [];
                       for (const f of spec.fields) {
@@ -305,7 +266,7 @@ export function PersonSheet({
                           f.type === "person" ||
                           f.type === "photo" ||
                           f.id === moneyField?.id ||
-                          f.id === paidYesNoField?.id
+                          f.id === stateBadge?.usedFieldId
                         ) {
                           continue;
                         }

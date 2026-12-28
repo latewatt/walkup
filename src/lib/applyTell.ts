@@ -590,6 +590,7 @@ function applyRowToPartPure(
   now: Date,
   offsetMs: number,
   makeId: () => string,
+  sample = false,
 ): void {
   const spec = part.spec;
   const nowMs = now.getTime() + offsetMs;
@@ -617,6 +618,7 @@ function applyRowToPartPure(
       created: nowMs,
       values,
       counterItemId: item.id,
+      ...(sample ? { sample: true } : {}),
     });
     return;
   }
@@ -650,6 +652,7 @@ function applyRowToPartPure(
         quantity: bill.totalQuantity,
       },
       billItems: items,
+      ...(sample ? { sample: true } : {}),
     });
     return;
   }
@@ -731,6 +734,7 @@ function applyRowToPartPure(
           ...(row.done ? { doneAt: nowMs } : {}),
         }
       : {}),
+    ...(sample ? { sample: true } : {}),
   };
   bucket.records.unshift(newRec);
 }
@@ -738,6 +742,8 @@ function applyRowToPartPure(
 export interface ApplyTellOptions {
   now?: Date;
   createId?: () => string;
+  /** Tags newly created records as demo samples so re-running a demo does not duplicate them. */
+  sample?: boolean;
 }
 
 export interface ApplyTellResult {
@@ -810,6 +816,7 @@ export function applyTellPure(
           id: makeId(),
           created: nowMs + idx,
           values: { ...row.values, name },
+          ...(options.sample ? { sample: true } : {}),
         });
       }
       return;
@@ -820,7 +827,15 @@ export function applyTellPure(
       (!isPartsApp(targetDoc) ? partsById.get("main") : undefined);
     if (!part) return;
     if (!data[part.id]) data[part.id] = { records: [], meta: {} };
-    applyRowToPartPure(part, data[part.id]!, row, now, idx, makeId);
+    applyRowToPartPure(
+      part,
+      data[part.id]!,
+      row,
+      now,
+      idx,
+      makeId,
+      Boolean(options.sample),
+    );
   });
 
   // Also apply renames after rows so rows that still carried the pre-rename name stay consistent
@@ -881,13 +896,17 @@ export async function commitTellToStore(
   oldDoc: AppDoc,
   reply: TellReply,
   now = new Date(),
+  opts?: { sample?: boolean },
 ): Promise<{
   snapshot: TellCommitSnapshot;
   result: ApplyTellResult;
 }> {
   const oldData = await loadDocDataFromStore(oldAppId, oldDoc);
   const prevAlias = getDirectAppAlias(oldAppId);
-  const result = applyTellPure(oldDoc, oldData, reply, { now });
+  const result = applyTellPure(oldDoc, oldData, reply, {
+    now,
+    sample: opts?.sample,
+  });
 
   const newAppId = reply.design?.id ?? oldAppId;
   const newDoc = result.doc;
