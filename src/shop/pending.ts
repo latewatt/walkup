@@ -1,7 +1,9 @@
 import { applyTellPure, commitChangeToStore, type ApplyTellResult, type DocData, type TellCommitSnapshot } from "../lib/applyTell";
 import { namesMatchExact } from "../lib/people";
 import { partitionTellForKeep, sanitizeTellReply, startTimersFromTellRows } from "../lib/timerTell";
-import { matchKnownName } from "../logic/names";
+import { extractNumbersFromTranscript, normalizeIndicDigits } from "../../server/numbers";
+import { NOT_PAID_RE, PAID_RE } from "../../server/settle";
+import { loosePhoneticKey, matchKnownName } from "../logic/names";
 import { dueList, effectiveSettings, markDone } from "../logic/compute";
 import { PEOPLE_PART, partsOf, type AppDoc, type AppPart } from "../parts";
 import type { TellReply, TellRow } from "../tell-types";
@@ -98,7 +100,9 @@ export function rowName(doc: AppDoc, row: TellRow): string | null {
  * "No, eight thousand" about somebody who is already on the shutter corrects their row.
  * It never adds a second one next to it.
  */
-export function asCorrection(p: Pending, reply: TellReply): TellReply {
+export function asCorrection(p: Pending, reply: TellReply, said = ""): TellReply {
+  // "Selvi, 7,500" is a new amount. It says nothing about paid or not paid.
+  const aboutPaying = said === "" || PAID_RE.test(said) || NOT_PAID_RE.test(said);
   const waiting = p.steps.flatMap((s) => s.rows).filter((w) => w.mode === "add");
   return {
     ...reply,
@@ -106,10 +110,55 @@ export function asCorrection(p: Pending, reply: TellReply): TellReply {
       if (row.mode !== "add" || row.part === PEOPLE_PART) return row;
       const name = rowName(p.doc, row);
       const same = waiting.filter((w) => w.part === row.part && name !== null && namesMatchExact(rowName(p.doc, w) ?? "", name));
-      return same.length === 1 && same[0]!.direction === row.direction ? { ...row, mode: "update" as const } : row;
+      if (same.length !== 1) return row;
+      const old = same[0]!;
+      if (old.direction !== row.direction) return aboutPaying ? row : { ...row, mode: "update" as const, direction: old.direction };
+      const ticks = aboutPaying ? [] : (partsOf(p.doc).find((x) => x.id === row.part)?.spec.fields ?? []).filter((f) => f.type === "yesno" && old.values[f.id] !== undefined).map((f) => f.id);
+      return { ...row, mode: "update" as const, values: Object.fromEntries(Object.entries(row.values).filter(([k]) => !ticks.includes(k))) };
     }),
   };
 }
+
+const wordsOf = (s: string) => s.split(/[^\p{L}\p{M}\p{N}]+/u).filter(Boolean);
+
+/**
+ * "No, Suresh's is six hundred", "Vishal has paid": a name, and one amount or one word about
+ * paying. That can be put right on the phone at once. Anything more than that goes to the model.
+ */
+export function plainFix(p: Pending, said: string, justNamed: string | null, now: Date): Pending | null {
+  const words = wordsOf(said);
+  if (words.length === 0 || words.length > 9 || p.steps.some((s) => s.rows.some((r) => r.uncertain))) return null;
+  const rows = p.steps.flatMap((s) => s.rows).filter((r) => r.mode === "add" && r.part !== PEOPLE_PART);
+  const names = [...new Set(rows.map((r) => rowName(p.doc, r)).filter((n): n is string => n !== null))];
+  const sounds = words.map((w) => loosePhoneticKey(w)).filter((k) => k.length > 1);
+  const named = names.filter((n) => wordsOf(n).some((w) => sounds.some((k) => k === loosePhoneticKey(w))));
+  const whose = named.length === 1 ? named[0]! : named.length === 0 && justNamed && names.includes(justNamed) && words.length <= 4 ? justNamed : null;
+  if (!whose) return null;
+  const own = rows.filter((r) => rowName(p.doc, r) === whose);
+  const spec = partsOf(p.doc).find((x) => x.id === own[0]?.part)?.spec;
+  if (own.length !== 1 || !spec) return null;
+  const row = own[0]!;
+  const numbers = [...extractNumbersFromTranscript(said)];
+  const digits = normalizeIndicDigits(said).match(/\d[\d,]*/g) ?? [];
+  const pays = PAID_RE.test(said);
+  const not = NOT_PAID_RE.test(said);
+  const money = spec.fields.filter((f) => f.type === "money" && f.formula === undefined);
+  const change = (values: TellRow["values"], known: string): Pending =>
+    replay(p, p.steps.map((s) => ({ ...s, rows: s.rows.map((r) => (r !== row ? r : { ...r, values: { ...r.values, ...values }, unsure: r.unsure?.filter((u) => u !== known) })) })), now);
+  if (numbers.length > 0) {
+    if (pays || not || digits.length > 1 || money.length !== 1 || PART_RE.test(said)) return null;
+    // Number words are only sure in the languages whose every form we know
+    if (digits.length === 0 && !/[a-z\u0900-\u097f]/iu.test(said.replaceAll(whose, ""))) return null;
+    const amount = Math.max(...numbers);
+    if (!(amount >= 1) || typeof row.values[money[0]!.id] !== "number") return null;
+    return change({ [money[0]!.id]: amount }, money[0]!.id);
+  }
+  const paid = spec.totals.find((t) => t.op === "sum" && t.where?.is === false)?.where?.field;
+  if (named.length !== 1 || !paid || !(pays || not) || typeof row.values[paid] !== "boolean" || row.values[paid] === !not) return null;
+  return change({ [paid]: !not }, paid);
+}
+/** "A quarter less than two hundred", "fifty more", "for each": sums and extras are read with care */
+const PART_RE = /\b(?:more|less|each|and|also|half|per|minus|plus|litres?|liters?|kg|chairs?|pieces?)\b|पौने|और|ज़्यादा|ज्यादा|कम|लीटर|किलो|कुर्सी|पीस|மேலும்|லிட்டர்|ಲೀಟರ್|ಮತ್ತು|మరియు|లీటర్/iu;
 
 /**
  * The first open question ("Rahul or Rohit?", "is it 9,500?") answered with something else.

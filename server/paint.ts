@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { SarvamClient } from "./sarvam.js";
 import { isNumberInTranscript, normalizeIndicDigits } from "./numbers.js";
 import { withoutTakenBack } from "./corrections.js";
+import { GROUP_RE, isTopic } from "./settle.js";
 import { redactText } from "./redact.js";
 import { extractJsonObject, wasTextSaid } from "./use.js";
 import { loosePhoneticKey } from "../src/logic/names.js";
@@ -21,6 +22,7 @@ export const MAX_PAINT_LINES = 8;
 
 const str = z.string().trim().catch("");
 const ReplySchema = z.object({
+  topic: str,
   lines: z
     .array(
       z.object({
@@ -35,10 +37,11 @@ const ReplySchema = z.object({
 });
 
 const PROMPT = `Somebody is talking and has not finished. Write down what they have said SO FAR as short lines for a sign painter. Return ONLY JSON:
-{"lines":[{"name":"","amount":null,"money":false,"paid":"","detail":""}]}
-- One line for each person or thing they talk about, in the order they came up. Everything about the same person goes into the same line.
-- name: the person's or thing's name only, exactly as they said it, in the same script, without case endings or words like "ka", "ne", "ko". At most 3 words. If they only said what they want to keep track of, and named nobody and nothing yet, use that ("दूध का हिसाब").
-- amount: the main number they said for it, as a plain number (आठ हज़ार = 8000, साढ़े नौ हज़ार = 9500). null when they have not said one. NEVER guess. money: true only when it is rupees.
+{"topic":"","lines":[{"name":"","amount":null,"money":false,"paid":"","detail":""}]}
+- topic: what they want to keep track of, 2 or 3 of their own words ("दूध का हिसाब", "chairs on rent"). It is never a line.
+- lines: one for each person they named, or each thing with an amount when nobody is named, in the order they came up. Everything about the same person goes into the same line. How many people there are ("two tenants") is no line.
+- name: the person's or thing's name only, exactly as they said it, in the same script, without case endings or words like "ka", "ne", "ko". At most 3 words.
+- amount: the main number they said for it, as a plain number (आठ हज़ार = 8000, साढ़े नौ हज़ार = 9500). null when they have not said one. NEVER guess. money: true only when it is rupees. Fifty chairs or two litres are not money. When there is money as well, the money is the amount and "fifty chairs" is the detail.
 - paid: when they said this money HAS been paid, copy the words that say so. Otherwise "". Not paid, still owed, part paid: "".
 - detail: one more thing they said about it, copied from their own words, at most 6 words: a repair, a date, an advance, not paid yet. "" when there is nothing more.
 - Copy. Never translate, explain, add or finish a sentence for them. A half sentence at the end that says nothing yet is left out.
@@ -122,6 +125,28 @@ function reallyPaid(words: string, about: string): boolean {
   return last !== undefined && !NOT_RE.test(last);
 }
 
+const RUPEE_RE = /₹|\b(?:rs|rupees?|rupaye|rupiya)\b|रुप|रूप(?:ए|य)|रु(?![\p{L}\p{M}])|রুপ|টাকা|રૂપિ|ਰੁਪ|ரூபா|ரூவா|రూపా|ರೂಪಾ|രൂപ|ଟଙ୍କା/iu;
+const COUNTED_RE =
+  /^(?:chairs?|tables?|litres?|liters?|kgs?|kilos?|grams?|pieces?|pcs|plates?|cups?|packets?|boxes|bags?|days?|hours?|hrs?|months?|years?|km|trips?|times|people|blouses?|pants?|suits?|sarees?|shirts?|bottles?|dozen|metres?|meters?|कुर्सि\S*|कुर्सी|टेबल|लीटर|किलो|ग्राम|पीस|प्लेट|कप|पैकेट|दिन|घंट\S*|महीन\S*|साल|बार|लोग|ब्लाउज़?|सूट|साड़ी|बोतल|दर्जन|मीटर|லிட்டர்|கிலோ|நாள்|பேர்|மாசம்|ப்ளவுஸ்|பீஸ்|ಲೀಟರ್|ಕೆಜಿ|ಕಿಲೋ|ದಿನ|ಜನ|ತಿಂಗಳು|ಬ್ಲೌಸ್|ಪೀಸ್|లీటర్\S*|కిలో\S*|రోజు\S*|మంది)$/iu;
+/** Rupees: said so, or a big number with nothing counted right behind it */
+function isRupees(amount: number, about: string): boolean {
+  const plain = normalizeIndicDigits(about).replace(/(?<=\d),(?=\d)/g, "");
+  const at = new RegExp(`(?<!\\d)${amount}(?!\\d)`).exec(plain);
+  if (at) {
+    if (RUPEE_RE.test(plain.slice(Math.max(0, at.index - 3), at.index)) || RUPEE_RE.test(wordsOf(plain.slice(at.index + at[0].length)).slice(0, 1).join(" "))) return true;
+    if (COUNTED_RE.test(wordsOf(plain.slice(at.index + at[0].length))[0] ?? "")) return false;
+  } else if (plain.split(/[.,।!?;\n]+/u).some((c) => isNumberInTranscript(amount, c) && RUPEE_RE.test(c))) return true;
+  return amount >= 100;
+}
+
+const LOOSE_RE = /^(?:ने|का|की|के|को|से|है|हैं|तो|और|ni|ne|ka|ki|ke|ko|is|has|have|had|he|she|they|and|also|for|the|'s|அவர்|அவங்க|ಅವರ|ಅವರು|ಅವರಿಗೆ)[\s,.]+/iu;
+function tidyDetail(detail: string, name: string): string {
+  let d = detail.replace(/[.,।]+$/u, "").trim();
+  if (d.toLocaleLowerCase().startsWith(`${name.toLocaleLowerCase()} `)) d = d.slice(name.length).trim();
+  while (LOOSE_RE.test(d)) d = d.replace(LOOSE_RE, "").trim();
+  return d;
+}
+
 /** Only what was really said may be painted. Whatever wasn't is left out, never repaired. */
 export function checkPaint(raw: unknown, text: string): PaintLine[] {
   const parsed = ReplySchema.safeParse(raw);
@@ -132,13 +157,15 @@ export function checkPaint(raw: unknown, text: string): PaintLine[] {
   for (const l of parsed.data.lines) {
     const name = l.name.replace(/[.,।!?]+$/u, "").trim();
     if (!name || name.length > 40 || !nameSaid(name, text)) continue;
+    // "2 tenant", "दुकान का उधार": what it is about, and nobody in it
+    if (isTopic(name) || (/\d/.test(name) && GROUP_RE.test(name)) || wordsOf(name).length > 4) continue;
     const amount = l.amount !== null && l.amount > 0 && isNumberInTranscript(l.amount, amounts) ? l.amount : null;
-    const detail = l.detail.replace(/[.,।]+$/u, "").trim();
+    const detail = tidyDetail(l.detail, name);
     const about = saidAbout(name, names.filter((n) => n.toLocaleLowerCase() !== l.name.toLocaleLowerCase()), text);
     const line: PaintLine = {
       name: redactText(name),
       amount,
-      money: amount !== null && l.money,
+      money: amount !== null && l.money && isRupees(amount, about),
       paid: l.paid !== "" && allSaid(l.paid, text) && !NOT_RE.test(l.paid) && !NOT_RE.test(detail) && reallyPaid(l.paid, about),
       detail: detail && detail.length <= 80 && allSaid(detail, text) ? redactText(detail) : "",
     };
@@ -154,6 +181,9 @@ export function checkPaint(raw: unknown, text: string): PaintLine[] {
       same.detail ||= line.detail;
     }
   }
+  const topic = parsed.data.topic.replace(/[.,।!?]+$/u, "").trim();
+  // Until somebody is named, the shutter shows what it will be about
+  if (out.length === 0 && topic && topic.length <= 40 && wordsOf(topic).length <= 4 && allSaid(topic, text)) return [{ name: redactText(topic), amount: null, money: false, paid: false, detail: "" }];
   return out.slice(0, MAX_PAINT_LINES);
 }
 

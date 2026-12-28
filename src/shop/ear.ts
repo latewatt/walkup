@@ -62,6 +62,8 @@ interface Track {
   startedAt: number;
   peak: number;
   metered: boolean;
+  /** The longest run of loud moments in it. A knock is shorter than a word. */
+  run: number;
 }
 
 export class ShopEar implements Ear {
@@ -245,7 +247,7 @@ export class ShopEar implements Ear {
         if (ev.data?.size > 0) chunks.push(ev.data);
       };
       recorder.start(250);
-      return { recorder, chunks, startedAt: this.now(), peak: 0, metered: false };
+      return { recorder, chunks, startedAt: this.now(), peak: 0, metered: false, run: 0 };
     } catch {
       return null;
     }
@@ -295,6 +297,8 @@ export class ShopEar implements Ear {
     // The next one starts before the old one stops, so no word falls between them
     this.peek = last ? null : this.start();
     this.peekIndex += 1;
+    // Only for show, so a bang isn't sent. The take still has it.
+    if (old.metered && old.run < 3) return this.discard(old);
     this.finish(old, this.peekIndex, this.takeIndex, last, cb.onPeek);
   }
 
@@ -340,6 +344,7 @@ export class ShopEar implements Ear {
         this.loudRun += 1;
         // A knock on the table is shorter than a word
         if (this.loudRun >= 3) this._spoke = true;
+        for (const t of [this.peek, this.take]) if (t) t.run = Math.max(t.run, this.loudRun);
       } else {
         this.loudRun = 0;
       }

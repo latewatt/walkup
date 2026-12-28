@@ -2,9 +2,11 @@ import type { Context } from "hono";
 import { BodyTimeoutError, BodyTooLargeError, TooManyUploadsError, type BodyReadGate } from "./body.js";
 import type { SpendingLimiter } from "./limits.js";
 import { MAX_PAINT_CHARS, paint } from "./paint.js";
-import { meterClient, type SarvamClient } from "./sarvam.js";
+import { chatsLastMinute, meterClient, type SarvamClient } from "./sarvam.js";
 
 const MAX_PAINT_BYTES = 16 * 1024;
+/** Painting is for show. When this many calls went out in a minute, what is left of Sarvam's 60 is for making apps. */
+const PAINT_STOPS_AT = 42;
 /** 2,000 characters in and 700 tokens out, at the dearest */
 export const WORST_CASE_PAINT_INR = 0.15;
 
@@ -47,6 +49,8 @@ export function createPaintHandler(deps: PaintRouteDeps) {
     }
     if (!text || !/[\p{L}\p{N}]/u.test(text)) return fail("EMPTY_INPUT", 400);
     if (text.length > MAX_PAINT_CHARS) return fail("TEXT_TOO_LONG", 400);
+
+    if (chatsLastMinute() >= PAINT_STOPS_AT) return fail("BUSY", 429);
 
     const reserved = await deps.limits.reserveSpend(visitorId, WORST_CASE_PAINT_INR);
     if (!reserved.ok) return limited(reserved.code);

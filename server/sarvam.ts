@@ -275,6 +275,13 @@ function isRetryableStatus(status: number): boolean {
   return status === 429 || status === 503;
 }
 
+const chatTimes: number[] = [];
+/** Chat calls this server started in the last minute. Sarvam allows 60 a minute for the whole account. */
+export function chatsLastMinute(now = Date.now()): number {
+  while (chatTimes.length > 0 && now - chatTimes[0]! > 60_000) chatTimes.shift();
+  return chatTimes.length;
+}
+
 export function createSarvamClient(options: SarvamClientOptions = {}): SarvamClient {
   const baseUrl = (options.baseUrl ?? SARVAM_BASE_URL).replace(/\/+$/, "");
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
@@ -449,6 +456,7 @@ export function createSarvamClient(options: SarvamClientOptions = {}): SarvamCli
 
     async chat(input: ChatInput): Promise<ChatResult> {
       assertBudget(0);
+      chatTimes.push(Date.now());
       const start = performance.now();
       const bodyPayload = {
         model: "sarvam-105b",

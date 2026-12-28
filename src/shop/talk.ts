@@ -13,7 +13,7 @@ import { formatSpokenDuration } from "../renderer/strings";
 import type { TellReply } from "../tell-types";
 import { readSpokenAnswer } from "./answer";
 import type { Ear, EarCallbacks } from "./ear";
-import { addStep, asCorrection, answerOpen, commandRows, markPartDone, pendingReply, replay, rowName, savePending, startPending, type Pending } from "./pending";
+import { addStep, asCorrection, answerOpen, commandRows, markPartDone, pendingReply, plainFix, replay, rowName, savePending, startPending, type Pending } from "./pending";
 import { Said, type HearFn } from "./said";
 import { buildSayBack } from "./sayback";
 import type { PromptName } from "./voice";
@@ -231,21 +231,23 @@ export class ShopTalk {
     const { ear } = this.io;
     let painting = false;
     let wanted = "";
+    let askedText = "";
+    let done = "";
     const paintSoon = async (text: string) => {
       wanted = text;
       if (painting) return;
       painting = true;
-      let done = "";
-      while (wanted !== done && !this.gone(run) && this.state.phase === "hearing") {
+      // The careful reading of the same words, or one more "that's all", changes nothing on the shutter
+      const news = () => soundOf(wanted) !== soundOf(done) && readSpokenAnswer(wanted.startsWith(askedText) ? wanted.slice(askedText.length) || "-" : "-", this.state.lang, "more").kind !== "done";
+      while (news() && !this.gone(run) && this.state.phase === "hearing") {
         done = wanted;
         const lines = await this.io.paint(done);
         if (this.gone(run) || this.state.phase !== "hearing") break;
-        if (lines && lines.length > 0) this.set({ lines });
+        if (lines && lines.length > 0) this.set({ lines: keepPainted(this.state.lines, lines) });
       }
       painting = false;
     };
     let askedAt: number | null = null;
-    let askedText = "";
     const said = new Said(this.io.hear, (text) => {
       if (this.gone(run) || this.said !== said) return;
       if (said.lang && this.state.phase === "hearing" && said.lang !== this.state.lang) this.set({ lang: said.lang });
@@ -501,6 +503,13 @@ export class ShopTalk {
 
   private async fix(run: number, rest: string): Promise<"over" | { voice?: string }> {
     const p = this.pending!;
+    const quick = plainFix(p, rest, this.sayTo, this.now());
+    if (quick) {
+      this.set({ caption: { text: rest, by: "person" } });
+      this.pending = quick;
+      this.showPending();
+      return {};
+    }
     const known = mentions(rest, this.names(p.doc, p.data));
     // "No, eight thousand" is about whoever was just mentioned. It's said back again, so a wrong guess shows.
     const whose = !known && this.sayTo ? `${this.sayTo}: ${rest}` : null;
@@ -531,20 +540,25 @@ export class ShopTalk {
         return "over";
       }
       const rows = commandRows(part, action);
-      if (rows) this.correct(p, { ...res, command: undefined, rows });
+      if (rows) this.correct(p, { ...res, command: undefined, rows }, about);
       // Not a row, and what is waiting must be settled first. They are told it wasn't used.
       else this.pending = { ...p, steps: [...p.steps, { ...res, command: undefined, unused: [about] }] };
     } else {
-      this.correct(p, fillStillOwed(p.doc, p.data, res));
+      this.correct(p, fillStillOwed(p.doc, p.data, res), about);
+    }
+    // It was heard, and nothing came of it: they are told, and the old amount isn't read out as if it were new
+    const next = this.pending;
+    if (next && next !== p && !pendingReply(next).unused?.length && !next.steps.at(-1)?.ask && next.design === p.design && JSON.stringify(shape(next.data)) === JSON.stringify(shape(p.data))) {
+      this.pending = { ...p, steps: [...p.steps, { ok: true, heard: rest, rows: [], renames: [], did: [], unused: [rest] }] };
     }
     this.showPending();
     return { voice: res.voice };
   }
 
   /** Puts a correction on top of what is waiting. If it answers what was asked, that isn't asked again. */
-  private correct(p: Pending, reply: TellReply): void {
+  private correct(p: Pending, reply: TellReply, said: string): void {
     const { pending, rest } = answerOpen(p, reply, this.now());
-    this.pending = rest ? addStep(pending, asCorrection(pending, rest), this.now()) : pending;
+    this.pending = rest ? addStep(pending, asCorrection(pending, rest, said), this.now()) : pending;
   }
 
   private showPending(): void {
@@ -692,6 +706,21 @@ export class ShopTalk {
     this.io.stopVoice();
     await this.io.say(prepareTextForBulbul(text, this.state.lang, this.now()), this.state.lang, undefined);
   }
+}
+
+/** What is written down, without the ids that are new each time */
+const shape = (data: DocData) => Object.fromEntries(Object.entries(data).map(([k, v]) => [k, [v.records.map((r) => [r.values, r.done, r.direction]), v.meta]]));
+
+const soundOf = (text: string) => wordsOf(text).map((w) => loosePhoneticKey(w) || w).join(" ");
+
+/** What is painted stays as it is, in the same letters, until they say something else about it. */
+export function keepPainted(old: readonly PaintedLine[], next: readonly PaintedLine[]): PaintedLine[] {
+  return next.map((line) => {
+    const was = old.find((o) => soundOf(o.name) === soundOf(line.name));
+    if (!was) return line;
+    const same = was.amount === line.amount && was.paid === line.paid;
+    return { ...line, name: was.name, ...(same && was.detail && !soundOf(line.detail).includes(soundOf(was.detail)) ? { detail: was.detail, money: was.money || line.money } : {}) };
+  });
 }
 
 /** Does this mention anybody the app knows? */

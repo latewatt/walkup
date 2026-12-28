@@ -5,6 +5,20 @@ export type HearFn = (piece: EarPiece, signal: AbortSignal) => Promise<HearPiece
 
 const SILENT_PEAK = 0.008;
 
+const SCRIPTS = ["Devanagari", "Bengali", "Gurmukhi", "Gujarati", "Oriya", "Tamil", "Telugu", "Kannada", "Malayalam", "Arabic"].map(
+  (name) => [name, new RegExp(`\\p{Script=${name}}`, "gu")] as const,
+);
+/** The Indian script most of it is in. English words fit in any language, so they count for none. */
+function mainScript(text: string): string | null {
+  let best: string | null = null;
+  let most = 0;
+  for (const [name, re] of SCRIPTS) {
+    const n = text.match(re)?.length ?? 0;
+    if (n > most) [best, most] = [name, n];
+  }
+  return best;
+}
+
 interface Take {
   text: string | null;
   failed: boolean;
@@ -21,6 +35,8 @@ export class Said {
   private readonly stop = new AbortController();
   private _lang: string | null = null;
   private langTake = -1;
+  /** How many words told us the language. One word is a poor witness. */
+  private langWords = 0;
   private _lastWordAt = 0;
   private _error: string | null = null;
 
@@ -59,10 +75,12 @@ export class Said {
   }
 
   text(): string {
+    // A door or a horn read as two words of another language isn't what they said
+    const main = mainScript([...this.takes.values()].flatMap((t) => [t.text ?? "", ...t.peeks.values()]).join(" "));
     return [...this.takes.entries()]
       .sort((a, b) => a[0] - b[0])
       .map(([, t]) => {
-        const peeks = [...t.peeks.entries()].sort((a, b) => a[0] - b[0]).map((p) => p[1]).join(" ").trim();
+        const peeks = [...t.peeks.entries()].sort((a, b) => a[0] - b[0]).map((p) => p[1]).filter((w) => w.split(/\s+/).length > 3 || [main, null].includes(mainScript(w))).join(" ").trim();
         // A quick listen can make a word or two out of noise. More than that was really said.
         return t.text || (t.text === "" && peeks.split(/\s+/).length < 3 ? "" : peeks);
       })
@@ -116,10 +134,12 @@ export class Said {
     const words = res.text.trim();
     if (words) {
       this._lastWordAt = this.now();
-      this._lang ??= res.lang;
-      if (isTake && res.lang && piece.take > this.langTake) {
+      const count = words.split(/\s+/).length;
+      const newer = isTake ? count >= 3 && piece.take > this.langTake : this.langTake < 0 && count > this.langWords;
+      if (res.lang && (this._lang === null || newer)) {
         this._lang = res.lang;
-        this.langTake = piece.take;
+        this.langWords = Math.max(count, this.langWords);
+        if (isTake && count >= 3) this.langTake = piece.take;
       }
     }
     if (isTake) t.text = words;
