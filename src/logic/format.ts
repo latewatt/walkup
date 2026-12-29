@@ -216,6 +216,12 @@ export function formatElapsedMinutes(
   return `${sign}${mins} min`;
 }
 
+/** Chrome has no month names for these two and writes "M12 25" */
+const SHORT_MONTHS: Record<string, readonly string[]> = {
+  pa: ["ਜਨ", "ਫ਼ਰ", "ਮਾਰਚ", "ਅਪ੍ਰੈ", "ਮਈ", "ਜੂਨ", "ਜੁਲਾ", "ਅਗ", "ਸਤੰ", "ਅਕਤੂ", "ਨਵੰ", "ਦਸੰ"],
+  od: ["ଜାନୁଆରୀ", "ଫେବୃଆରୀ", "ମାର୍ଚ୍ଚ", "ଅପ୍ରେଲ", "ମଇ", "ଜୁନ", "ଜୁଲାଇ", "ଅଗଷ୍ଟ", "ସେପ୍ଟେମ୍ବର", "ଅକ୍ଟୋବର", "ନଭେମ୍ବର", "ଡିସେମ୍ବର"],
+};
+
 export function formatShortDate(
   dateKey: string,
   now: Date,
@@ -238,6 +244,8 @@ export function formatShortDate(
   if (!d) return dateKey;
   const omitYear =
     Boolean(options?.hideYear) || d.getFullYear() === now.getFullYear();
+  const months = SHORT_MONTHS[lang.slice(0, 2)];
+  if (months) return `${d.getDate()} ${months[d.getMonth()]}${omitYear ? "" : ` ${d.getFullYear()}`}`;
   try {
     return new Intl.DateTimeFormat(locale, {
       day: "numeric",

@@ -1,3 +1,4 @@
+import { formatShortDate, localDateKey } from "../logic/format";
 import {
   isPartsApp,
   PEOPLE_PART,
@@ -155,8 +156,8 @@ function newIn(before: AppDoc, after: AppDoc): string[] {
     const totals = spec.totals.filter((t) => !was.totals.some((o) => o.id === t.id || o.label === t.label)).map((t) => t.label);
     const timers = (spec.timer?.presets ?? []).filter((t) => !was.timer?.presets.some((o) => o.seconds === t.seconds)).map((t) => t.label);
     // "Keep a target of 30"
-    const set = spec.settings.flatMap((s) => (typeof s.value === "number" && was.settings.some((o) => o.id === s.id && o.value !== s.value) ? [`${s.label} ${s.type === "money" ? formatMoney(s.value) : s.value}`] : []));
-    return [...boxes, ...(boxes.length === 0 ? totals : []), ...timers, ...set];
+    const set = spec.settings.flatMap((s) => (typeof s.value === "number" && (was.settings.some((o) => o.id === s.id && o.value !== s.value) || (spec.goal?.target === s.id && !was.settings.some((o) => o.id === s.id))) ? [`${s.label} ${s.type === "money" ? formatMoney(s.value) : s.value}`] : []));
+    return [...boxes, ...(boxes.length === 0 && set.length === 0 ? totals : []), ...timers, ...set];
   });
   return [...new Set(labels.map((l) => l.trim()).filter(Boolean))];
 }
@@ -2329,6 +2330,14 @@ export function buildSayBack(
       mainSentences.push(copy.renamed(rn.from, rn.to));
       lastPerson = lastPerson ?? rn.to;
     }
+  }
+
+  // The day that got a box of its own is said back too: "28 Dec". It is easy to hear wrong and it moves the totals.
+  const days = new Set(reply.rows.flatMap((r) => (r.mode === "add" ? [r.values.on_day] : [])).filter((v): v is string => typeof v === "string"));
+  const [onlyDay] = days;
+  if (days.size === 1 && onlyDay && mainSentences.length > 0) {
+    const said = formatShortDate(onlyDay, now, doc.lang);
+    if (said && onlyDay !== localDateKey(now) && ![...mainSentences, ...openClauses, ...extras].some((x) => x.includes(said.split(",")[0]!))) mainSentences[0] = `${said}: ${mainSentences[0]}`;
   }
 
   // Build final statement list:

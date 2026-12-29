@@ -29,7 +29,7 @@ import { plainList, plainMoney } from "./plain-list.js";
 import { withoutRecords } from "./redact.js";
 import { GROUP_RE, isPayWord, isTopic, leftOut, NOT_PAID_RE as UNPAID_RE, PAID_RE, sideSaid, squareWithWords, WAGE_RE, saysADay, withoutUnsaidProduct, withRoomForWords, leftUnsaid, aboutSomebody, cleanRows, hourSaid, smallLeft } from "./settle.js";
 import { earnsAndSpends, fitToWords, splitPartPayment } from "./fit.js";
-import { countThings, moneyOnItsSide, onlyMeantRenames, stockSide, targetSaid, weekdaySaid } from "./count.js";
+import { countThings, daySaid, leftAsked, moneyOnItsSide, onlyMeantRenames, sizeIsNoRow, stillAhead, stockSide, targetSaid, weekdaySaid } from "./count.js";
 import { kindOf, type AskedPart } from "./kind.js";
 import { inferLangFromTranscript, isGenuineCannotRequest, textToReply, wholeSpokenNumbers } from "./understand.js";
 import { asHeard, extractJsonObject, pickTimerPreset, resolveNameWithSafety, textToUseAction, validateUseAction, wasTextSaid } from "./use.js";
@@ -2210,11 +2210,13 @@ const ONE_SUM_RE = /\bminus\b|\bprofit\b|\bnet\b|घटा|मुनाफ|ब�
 export async function tellFirst(opts: Parameters<typeof designFirst>[0], simple: AppSpec | null): Promise<TellResult | null> {
   const res = await designFirst(opts, simple).catch(() => null);
   if (res?.newDoc) {
-    res.rows = aboutSomebody(res.rows, res.newDoc);
+    res.rows = sizeIsNoRow(aboutSomebody(res.rows, res.newDoc), opts.text);
     splitPartPayment(res.rows, res.newDoc, opts.text);
     moneyOnItsSide(res.rows, res.newDoc, opts.text);
     stockSide(res.rows, res.newDoc, opts.text);
     weekdaySaid(res.rows, res.newDoc, opts.text, opts.today);
+    stillAhead(res.rows, res.newDoc, opts.text, opts.today);
+    res.newDoc = daySaid(res.rows, res.newDoc, opts.text, opts.today) ?? res.newDoc;
     res.newDoc = countThings(res.rows, res.newDoc, opts.text, []) ?? res.newDoc;
   }
   const { plan } = opts;
@@ -2312,13 +2314,22 @@ export async function tellOn(opts: Parameters<typeof tell>[0]): Promise<TellResu
   const res = await tellBest(opts);
   let doc = res.newDoc ?? opts.doc;
   if (!doc) return res;
-  res.rows = cleanRows(res.rows, doc);
+  if (res.command?.action.do === "ask") {
+    const { command } = res;
+    const specOf = (id: string) => partsOf(doc!).find((p) => p.id === id)?.spec ?? partsOf(doc!)[0]!.spec;
+    const action = { ...res.command.action, lookup: leftAsked(res.command.action.lookup, specOf(command.part), opts.text) };
+    res.command = { ...command, action, ...(command.asks ? { asks: command.asks.map((a) => ({ ...a, lookup: leftAsked(a.lookup, specOf(a.part), opts.text) })) } : {}) };
+  }
+  res.rows = sizeIsNoRow(cleanRows(res.rows, doc), opts.text);
   hourSaid(res.rows, doc, opts.text);
   withDebt(res.rows, doc, opts.names, opts.hasRecords);
   splitPartPayment(res.rows, doc, opts.text);
   moneyOnItsSide(res.rows, doc, opts.text);
   stockSide(res.rows, doc, opts.text);
   weekdaySaid(res.rows, doc, opts.text, opts.today);
+  stillAhead(res.rows, doc, opts.text, opts.today);
+  const dayed = daySaid(res.rows, doc, opts.text, opts.today);
+  if (dayed) doc = res.newDoc = dayed;
   const counted = countThings(res.rows, doc, opts.text, opts.hasRecords);
   if (counted) doc = res.newDoc = counted;
   // Two things known about somebody is enough to write down. Anything more they can add.

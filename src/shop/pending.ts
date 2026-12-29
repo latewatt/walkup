@@ -123,7 +123,8 @@ const ONE_MORE_RE = /\b(?:also|more|another|too|again|aur|ek aur)\b|और|भ�
  * of the first unless they said it is one more. Both would be counted together.
  */
 export function withoutOldRow(p: Pending, reply: TellReply, said: string, now: Date): Pending {
-  if (ONE_MORE_RE.test(said)) return p;
+  // "850 and 320 for gas" says the 850 again. "And 850" on its own is one more.
+  const oneMore = ONE_MORE_RE.test(said);
   const lists = new Set(partsOf(p.doc).filter((x) => x.spec.kind === "list").map((x) => x.id));
   const nameless = (r: TellRow) => r.mode === "add" && lists.has(r.part) && rowName(p.doc, r) === null;
   const numbers = (r: TellRow) => Object.entries(r.values).filter(([, v]) => typeof v === "number");
@@ -134,6 +135,8 @@ export function withoutOldRow(p: Pending, reply: TellReply, said: string, now: D
     if (was.length !== 1 || is.length !== 1) continue;
     const same = Object.entries(is[0]!.values).every(([k, v]) => typeof v === "number" || was[0]!.values[k] === undefined || was[0]!.values[k] === v);
     if (!same || numbers(is[0]!).length === 0 || !numbers(is[0]!).some(([k]) => was[0]!.values[k] !== undefined)) continue;
+    const shared = numbers(is[0]!).filter(([k]) => was[0]!.values[k] !== undefined);
+    if (oneMore && !(shared.every(([k, v]) => was[0]!.values[k] === v) && numbers(is[0]!).length > shared.length)) continue;
     is[0]!.values = { ...was[0]!.values, ...is[0]!.values };
     old.add(was[0]!);
   }

@@ -1,4 +1,5 @@
 import { HOW_MANY_ID } from "../src/how-many.js";
+import type { UseLookup } from "../src/use-types.js";
 import { parseSpec, type AppSpec } from "../src/spec.js";
 import { isPartsApp, partsOf, type AppDoc } from "../src/parts.js";
 import type { TellRename, TellRow } from "../src/tell-types.js";
@@ -87,7 +88,7 @@ export function countThings(rows: TellRow[], doc: AppDoc, text: string, hasRecor
       return spec;
     }
     if (!["list", "jobs"].includes(spec.kind) || hasRecords.includes(id) || spec.fields.length > 7) return spec;
-    if (spec.fields.some((f) => f.type === "number" || f.type === "money") || spec.totals.some((t) => t.op !== "count")) return spec;
+    if (spec.fields.some((f) => f.type === "number" || f.type === "money") || spec.totals.some((t) => t.op !== "count" && t.op !== "formula")) return spec;
     const found = own.map((r) => ({ r, many: howMany(r, spec, text) }));
     if (!found.some((x) => x.many && countsIt(spec, x.many.thing))) return spec;
     const next = withHowMany(spec);
@@ -193,10 +194,11 @@ export function withStock(spec: AppSpec, text: string): AppSpec {
   const items = spec.counter?.items ?? [];
   // One thing that comes and goes, or that same thing counted twice, coming and going
   const counted = spec.kind === "counter" && items.every((i) => i.price === null) && (items.length === 1 || (items.length === 2 && items.filter((i) => TAKEN_RE.test(`${i.id} ${i.label}`)).length === 1));
-  const numbers = spec.fields.filter((f) => f.type === "number");
+  // "What is left" on every line is one more way to write the same sum
+  const numbers = spec.fields.filter((f) => f.type === "number" && f.formula === undefined);
   const listed =
     spec.kind === "list" && spec.settings.length === 0 && !spec.goal && !spec.group && (numbers.length === 1 || (numbers.length === 2 && numbers.filter((f) => TAKEN_RE.test(`${f.id} ${f.label}`)).length === 1)) &&
-    spec.fields.every((f) => (f.type === "number" && f.formula === undefined) || f.type === "text" || f.type === "date") && spec.totals.every((t) => t.op === "sum" && t.minus.length === 0);
+    spec.fields.every((f) => f.type === "number" || f.type === "text" || f.type === "date") && spec.totals.every((t) => t.op === "sum" && t.minus.length === 0);
   if (!counted && !listed) return spec;
   const [came, went, left] = STOCK[spec.lang.slice(0, 2)] ?? STOCK.en!;
   const { goal: _goal, counter: _counter, ...rest } = spec;
@@ -266,4 +268,111 @@ export function weekdaySaid(rows: TellRow[], doc: AppDoc, text: string, today: s
       }
     }
   }
+}
+
+const word = (s: string) => new RegExp(`(?<![\\p{L}\\p{M}])(?:${s})(?![\\p{L}\\p{M}])`, "iu");
+const YESTERDAY_RE = word("yesterday|last night|कल रात|ਬੀਤੇ ਕੱਲ੍ਹ|গতকাল|গতকালকে|ગઈકાલે|ગઈ કાલે|ગઇકાલે|நேற்று|நேத்து|நேத்திக்கு|నిన్న|నిన్నటి|ನಿನ್ನೆ|ഇന്നലെ|ଗତକାଲି");
+const TOMORROW_RE = word("tomorrow|उद्या|उद्याला|আগামীকাল|আগামিকাল|આવતીકાલે|આવતી કાલે|ਭਲਕੇ|நாளை|நாளைக்கு|రేపు|రేపటి|ನಾಳೆ|നാളെ|ଆସନ୍ତାକାଲି");
+/** The same word for the day before and the day after. In Marathi it is always the day before. */
+const EITHER_RE = word("कल|কাল|কালকে|કાલે|કાલ|ਕੱਲ੍ਹ|ਕੱਲ|ਕਲ੍ਹ|କାଲି");
+const MARATHI_YESTERDAY_RE = word("काल|कालची|कालचा|कालचे");
+const TODAY_WORD_RE = word("today|आज|আজ|আজকে|આજે|આજ|ਅੱਜ|இன்று|இன்னைக்கு|இன்னிக்கு|ఈరోజు|ఇవాళ|ఇవ్వాళ|ಇವತ್ತು|ಇಂದು|ഇന്ന്|ଆଜି");
+const AHEAD_RE = /[\p{L}\p{M}](?:ूंगा|ूँगा|ूंगी|ूँगी|ेगा|ेगी|ेंगे|एगा|एगी|एंगे)(?![\p{L}\p{M}])|(?:ना|नी|ने) (?:है|हैं)(?![\p{L}\p{M}])|(?:বে|বেন|বো|ব)(?=[\s.।]*$)|(?:શે|ીશ)(?=[\s.।]*$)|(?:વાનું|વાની|વાના)(?![\p{L}\p{M}])|(?:ੇਗਾ|ੇਗੀ|ਣਗੇ|ੂੰਗਾ|ਣਾ ਹੈ|ਨਾ ਹੈ|ਣਾ ਏ)|(?:ିବ|ିବି|ିବେ)(?![\p{L}\p{M}])/iu;
+const BEFORE_RE = /(?<![\p{L}\p{M}])(?:था|थी|थे|थीं|हुआ|हुई|हुए|दी|दे दी|ली|ले ली|હતો|હતી|હતા|હતું|ਸੀ|ਸਨ)(?![\p{L}\p{M}])|[\p{L}\p{M}](?:या|िया|यी|ाई|गई|गए|िए|ाए|েছে|েছি|েছিল|েছেন|লাম|িল|્યો|્યું|્યા|ીધો|ીધા|ીધું|ીધી|ਿਆ|ਗਈ|ਗਏ|ਿੱਤਾ|ਿੱਤੇ|ਿੱਤੀ|ਾਏ|ਾਈ|ିଲା|ିଲି|ିଲେ)(?![\p{L}\p{M}])/iu;
+const DAY_BOX = { en: "Date", hi: "तारीख", mr: "तारीख", bn: "তারিখ", gu: "તારીખ", pa: "ਤਾਰੀਖ", ta: "தேதி", te: "తేదీ", kn: "ದಿನಾಂಕ", ml: "തീയതി", od: "ତାରିଖ" };
+
+/** The one day they named that isn't today, or null when it is not certain which */
+export function nearDaySaid(text: string, lang: string, today: string): string | null {
+  const t = text.normalize("NFC");
+  const now = Date.parse(`${today}T00:00:00Z`);
+  if (Number.isNaN(now) || TODAY_WORD_RE.test(t) || /day (?:after|before)/i.test(t)) return null;
+  const mr = lang.startsWith("mr");
+  const back = YESTERDAY_RE.test(t) || (mr && MARATHI_YESTERDAY_RE.test(t));
+  const ahead = TOMORROW_RE.test(t);
+  const either = !mr && !back && !ahead && EITHER_RE.test(t);
+  if (Number(back) + Number(ahead) + Number(either) !== 1) return null;
+  // "Has asked for 2 bags કાલે" is about the day to come as often as the day before
+  if (either && /(?:છે|है|हैं|ਹੈ|ਹਨ)[\s.।!]*$/u.test(t) && !AHEAD_RE.test(t)) return null;
+  // One word for both days: only the verb can say which. "Order for कल" says neither.
+  if (either && AHEAD_RE.test(t) === BEFORE_RE.test(t)) return null;
+  return new Date(now + (ahead || (either && AHEAD_RE.test(t)) ? DAY_MS : -DAY_MS)).toISOString().slice(0, 10);
+}
+
+/**
+ * "Yesterday I taught Arun for 2 hours" in an app with no place for a day: the day was dropped, and "today's
+ * total" counted yesterday's hours. The day gets a box. Rows from before keep the day they were written down.
+ */
+export function daySaid(rows: TellRow[], doc: AppDoc, text: string, today: string): AppDoc | null {
+  const day = nearDaySaid(text, doc.lang, today);
+  if (!day) return null;
+  let changed = false;
+  const fit = (id: string, spec: AppSpec): AppSpec => {
+    const own = rows.filter((r) => r.part === id && r.mode === "add" && Object.keys(r.values).length > 0);
+    if (own.length === 0 || (spec.kind !== "list" && spec.kind !== "balance")) return spec;
+    const dates = spec.fields.filter((f) => f.type === "date" && f.formula === undefined);
+    if (dates.length > 0) {
+      const box = dates[0]!;
+      // "Return by" is another day than the one it happened on
+      if (dates.length === 1 && !DUE_RE.test(`${box.id} ${box.label}`)) for (const r of own) if (r.values[box.id] === undefined || r.values[box.id] === today) r.values[box.id] = day;
+      return spec;
+    }
+    if (spec.fields.length > 7 || spec.fields.some((f) => f.id === "on_day")) return spec;
+    const next = parseSpec({ ...spec, fields: [...spec.fields, { id: "on_day", label: at(DAY_BOX, spec.lang), type: "date", required: false }] });
+    if (!next.ok) return spec;
+    for (const r of own) r.values.on_day = day;
+    changed = true;
+    return next.value;
+  };
+  const next: AppDoc = isPartsApp(doc) ? { ...doc, parts: doc.parts.map((p) => ({ ...p, spec: fit(p.id, p.spec) })) } : fit("main", doc);
+  return changed ? next : null;
+}
+
+/** "3 extra half litre bags" is three bags. The half litre is how big they are, and no row of its own. */
+export function sizeIsNoRow(rows: readonly TellRow[], text: string): TellRow[] {
+  const said = normalizeIndicDigits(text);
+  const numbers = (r: TellRow) => Object.entries(r.values).filter((e): e is [string, number] => typeof e[1] === "number");
+  return rows.filter((r) => {
+    const [own, ...rest] = numbers(r);
+    if (!own || rest.length > 0 || r.mode !== "add") return true;
+    return !rows.some((o) => {
+      const other = o.values[own[0]];
+      if (o === r || o.part !== r.part || o.mode !== "add" || typeof other !== "number" || other === own[1]) return false;
+      if (Object.entries(r.values).some(([k, v]) => k !== own[0] && o.values[k] !== v)) return false;
+      const near = new RegExp(`(?<![\\d.,])${other}(?![\\d.,])\\s+([^\\d.,;।]{0,40}?)(?<![\\d.,])${String(own[1]).replace(".", "\\.")}(?![\\d,])\\s*(\\p{L}[^\\s]*)`, "u").exec(said);
+      return near !== null && NO_COUNT_RE.test(near[2]!) && !/(?<![\p{L}\p{M}])(?:and|plus|or|और|या|आणि|અને|ਤੇ|ਅਤੇ|আর|এবং|மற்றும்|అండ్|మరియు|ಮತ್ತು|പിന്നെ|ଆଉ)(?![\p{L}\p{M}])/iu.test(near[1]!);
+    });
+  });
+}
+
+const HAVE_TO_RE = /\b(?:have to|has to|need to|needs to|must|will|going to|is due|to be)\b|(?:ायच[ंाेी]|णार)(?![\p{L}\p{M}])|(?:ணும்|வேண்டும்|வேணும்)(?![\p{L}\p{M}])|(?:ాలి|ాల్సి)(?![\p{L}\p{M}])|ಬೇಕು(?![\p{L}\p{M}])|(?:ണം|ണ്ടതുണ്ട്)(?![\p{L}\p{M}])/iu;
+
+/** "Have to go there tomorrow", "renew it on Friday" came back as yesterday and as last Friday. What still has to be done lies ahead. */
+export function stillAhead(rows: TellRow[], doc: AppDoc, text: string, today: string): void {
+  const t = text.normalize("NFC");
+  if ((!HAVE_TO_RE.test(t) && !AHEAD_RE.test(t)) || BEFORE_RE.test(t)) return;
+  const now = Date.parse(`${today}T00:00:00Z`);
+  const days = WEEKDAYS.flatMap((re, i) => (re.test(t) ? [i] : []));
+  const next = nearDaySaid(t, doc.lang, today);
+  const key = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+  if (Number.isNaN(now)) return;
+  for (const p of partsOf(doc)) {
+    for (const f of p.spec.fields.filter((x) => x.type === "date" && x.formula === undefined)) {
+      for (const r of rows) {
+        const v = r.values[f.id];
+        if (r.part !== p.id || typeof v !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(v)) continue;
+        const given = Date.parse(`${v}T00:00:00Z`);
+        if (!(given < now) || now - given > 8 * DAY_MS) continue;
+        if (days.length === 1 && new Date(given).getUTCDay() === days[0]) r.values[f.id] = key(given + 7 * DAY_MS * Math.ceil((now - given) / (7 * DAY_MS)));
+        else if (days.length === 0 && given === now - DAY_MS && next === key(now + DAY_MS)) r.values[f.id] = next;
+      }
+    }
+  }
+}
+
+/** "How many are left today?" in an app with a target is the target less what is done. It answered with what is done. */
+export function leftAsked(lookup: UseLookup, spec: AppSpec, text: string): UseLookup {
+  if (!spec.goal || lookup.name || (lookup.what !== "total" && lookup.what !== "count") || !LEFT_RE.test(text) || TAKEN_RE.test(text)) return lookup;
+  // A total that is called "left" already says it
+  if (spec.totals.some((t) => LEFT_RE.test(t.label) || /left|remain/i.test(t.id ?? ""))) return lookup;
+  return { what: "total", ref: "left" };
 }

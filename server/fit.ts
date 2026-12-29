@@ -67,9 +67,50 @@ export function withRunningMoney(spec: AppSpec, text: string): AppSpec {
   return next.ok ? next.value : spec;
 }
 
+/**
+ * "Who owes me how much for lunch" came back with a share worked out from a bill and a head count nobody
+ * ever gave. Then "Ravi owes 640" has no place to go. A sum of nothing becomes a box they can fill.
+ */
+export function withFillableAmount(spec: AppSpec): AppSpec {
+  if (spec.kind !== "list" && spec.kind !== "jobs") return spec;
+  const amounts = spec.fields.filter((f) => f.type === "money" || f.type === "number");
+  const empty = new Set(spec.settings.filter((s) => s.value === null).map((s) => s.id));
+  const usesOnlyEmpty = (formula: string) => {
+    const ids = formula.match(/[a-z_][a-z0-9_]*/gi) ?? [];
+    return ids.length > 0 && ids.every((id) => empty.has(id));
+  };
+  if (amounts.length === 0 || !amounts.every((f) => f.formula !== undefined && usesOnlyEmpty(f.formula))) return spec;
+  const used = new Set(amounts.flatMap((f) => f.formula!.match(/[a-z_][a-z0-9_]*/gi) ?? []));
+  const next = parseSpec({
+    ...spec,
+    fields: spec.fields.map((f) => { const { formula: _formula, ...typed } = f; return amounts.includes(f) ? typed : f; }),
+    settings: spec.settings.filter((s) => !used.has(s.id) || spec.goal?.target === s.id),
+  });
+  return next.ok ? next.value : spec;
+}
+
+/**
+ * A list of money or numbers without one total can answer nothing. "Who still owes me how much", with a box
+ * for given and one for taken, is a running account. Anything else gets the sum of its boxes.
+ */
+export function withSomeTotal(spec: AppSpec, text: string): AppSpec {
+  if (spec.kind !== "list" || spec.totals.length > 0) return spec;
+  const typed = spec.fields.filter((f) => (f.type === "money" || f.type === "number") && f.formula === undefined);
+  const who = spec.fields.find((f) => f.type === "person");
+  if (who && typed.length === 2 && typed.every((f) => f.type === "money") && NOT_PAID_RE.test(text) && !WAGE_RE.test(text)) {
+    const plain = plainMoney(spec.name, spec.lang, "running", sideSaid(text) === "me" ? "i_owe" : "they_owe");
+    const next = plain && parseSpec({ ...plain, icon: spec.icon, fields: [...plain.fields.map((f) => (f.type === "person" ? { ...f, label: who.label } : f)), ...spec.fields.filter((f) => (f.type === "text" || f.type === "date") && !plain.fields.some((p) => p.id === f.id)).slice(0, 4)] });
+    if (next?.ok) return next.value;
+  }
+  // Classes of six learners added together say nothing
+  if (typed.length === 0 || typed.length > 3 || (who && !typed.some((f) => f.type === "money"))) return spec;
+  const next = parseSpec({ ...spec, totals: typed.filter((f) => !who || f.type === "money").map((f) => ({ id: `sum_${f.id}`.slice(0, 24), label: f.label, op: "sum", plus: [f.id], minus: [], period: "all" })) });
+  return next.ok ? next.value : spec;
+}
+
 /** Everything the first design is held against before it is used */
 export const fitToWords = (spec: AppSpec, text: string): AppSpec =>
-  withRoomForWords(withADay(withRunningMoney(withWhatIsLeft(withStock(keepsEveryBill(withoutUnsaidProduct(spec, text), text), text), text), text), text));
+  withRoomForWords(withADay(withRunningMoney(withWhatIsLeft(withStock(keepsEveryBill(withSomeTotal(withFillableAmount(withoutUnsaidProduct(spec, text)), text), text), text), text), text), text));
 
 /**
  * "Arun's fee is 800, he gave 500 today" in an app that only knows paid and not paid: 500 is paid

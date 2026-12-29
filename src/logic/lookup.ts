@@ -102,6 +102,21 @@ function findMatchingTotal(
 }
 
 /**
+ * "How many tiffins fewer?" answered with "Total amount: ₹0", because the only total adds up a box nobody
+ * ever filled. The one number box that was filled is what they mean. With none, the app doesn't know.
+ */
+function neverFilled(spec: AppSpec, state: AppState, ans: LookupAnswer, lookup: UseLookup, now: Date): LookupAnswer | null {
+  if (spec.kind !== "list" || ans.totalOp !== "sum" || state.records.length === 0) return null;
+  const total = spec.totals.find((t) => t.op === "sum" && t.label === ans.label);
+  const filled = (id: string) => state.records.some((r) => typeof r.values[id] === "number");
+  const boxes = total ? [...total.plus, ...total.minus].flatMap((id) => spec.fields.find((f) => f.id === id) ?? []) : [];
+  if (boxes.length === 0 || boxes.some((f) => f.formula !== undefined || filled(f.id))) return null;
+  const other = spec.fields.filter((f) => (f.type === "number" || f.type === "money") && f.formula === undefined && filled(f.id));
+  if (other.length !== 1) return missing(spec, state);
+  return answerPlain(spec, state, { what: "sum", ref: other[0]!.id, ...(lookup.period ? { period: lookup.period } : {}), ...(lookup.name ? { name: lookup.name } : {}) }, now);
+}
+
+/**
  * Answers a `{ do: "ask", lookup }` query purely from local state via `src/logic/`.
  * No records ever leave the phone.
  */
@@ -111,7 +126,14 @@ export function answerLookup(
   lookup: UseLookup,
   now: Date = new Date(),
 ): LookupAnswer {
-  const ans = findAnswer(spec, state, lookup, now);
+  const first = findAnswer(spec, state, lookup, now);
+  // An app with one box for a number and no total still knows what the numbers come to
+  const only = spec.kind === "list" && spec.totals.length === 0 ? spec.fields.filter((f) => (f.type === "number" || f.type === "money") && f.formula === undefined) : [];
+  if (!first.found && lookup.what === "total" && only.length === 1) {
+    const sum = answerPlain(spec, state, { ...lookup, what: "sum", ref: only[0]!.id }, now);
+    if (sum.found) return sum;
+  }
+  const ans = (first.found && first.value === 0 && neverFilled(spec, state, first, lookup, now)) || first;
   if (!ans.found && ans.totalOp === "change" && state.records.length > 0) {
     return { ...ans, needsOneMore: true };
   }
@@ -357,6 +379,16 @@ function findAnswer(
       kind: "hours",
       elapsedMinutes: Math.round(remSecs / 60),
     };
+  }
+
+  // A counter is one count. "How many glasses" is that count, whichever way the question was read.
+  if (spec.kind === "counter" && (lookup.what === "count" || lookup.what === "sum" || lookup.what === "group" || (lookup.what === "person" && lookup.name))) {
+    const items = spec.counter?.items ?? [];
+    const asked = [lookup.name, lookup.ref].filter((v): v is string => Boolean(v)).map((v) => v.trim().toLocaleLowerCase());
+    const item = items.length > 1 ? items.find((i) => asked.some((a) => a === i.id.toLocaleLowerCase() || a === i.label.toLocaleLowerCase())) : undefined;
+    const { name: _name, ref: _ref, ...rest } = lookup;
+    const total = spec.totals.find((t) => t.id === lookup.ref);
+    return findAnswer(spec, state, { ...rest, what: "total", ...(item ? { ref: item.id } : total ? { ref: total.id } : {}) }, now);
   }
 
   // How many there are, which one is first, or one box added up

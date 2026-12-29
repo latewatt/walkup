@@ -1,0 +1,153 @@
+import { describe, expect, it } from "vitest";
+import { withFillableAmount, withSomeTotal } from "../server/fit.js";
+import { daySaid, leftAsked, nearDaySaid, sizeIsNoRow, stillAhead, withStock } from "../server/count.js";
+import { answerLookup } from "../src/logic/lookup.js";
+import { withoutOldRow, startPending, addStep, pendingReply } from "../src/shop/pending.js";
+import { buildSayBack } from "../src/shop/sayback.js";
+import { parseSpec, type AppSpec } from "../src/spec.js";
+import type { TellReply, TellRow } from "../src/tell-types.js";
+
+const spec = (over: object): AppSpec => {
+  const res = parseSpec({ v: 1, kind: "list", name: "App", lang: "en-IN", icon: "notebook", settings: [], fields: [], totals: [], action: { label: "Add" }, ...over });
+  if (!res.ok) throw new Error(JSON.stringify(res));
+  return res.value;
+};
+const now = new Date("2026-12-29T09:00:00Z");
+const glasses = (over: object = {}) =>
+  spec({ kind: "counter", name: "Water", totals: [{ id: "so_far", label: "Glasses", op: "sum", plus: ["count"], minus: [], period: "all" }], counter: { items: [{ id: "glasses", label: "Glasses", step: 1, price: null }], reset: "never" }, ...over });
+const reply = (rows: TellRow[], heard = ""): TellReply => ({ ok: true, heard, rows, renames: [], did: [] });
+
+it("a counter always knows its own count, however the question was read", () => {
+  const records = [3, 2].map((count, i) => ({ id: String(i), created: now.getTime(), values: { count } }));
+  for (const lookup of [{ what: "count" }, { what: "sum", ref: "count" }, { what: "count", period: "today" }, { what: "person", name: "glasses" }] as const) {
+    expect(answerLookup(glasses(), { records, settings: {} } as never, lookup as never, now)).toMatchObject({ found: true, value: 5 });
+  }
+});
+
+it("a total of a box nobody filled is no answer, the box they did fill is", () => {
+  const list = spec({ fields: [{ id: "person", label: "Name", type: "person", required: false }, { id: "count", label: "How many", type: "number", required: false }, { id: "amount", label: "Amount", type: "money", required: false }], totals: [{ id: "total", label: "Total", op: "sum", plus: ["amount"], minus: [], period: "all" }] });
+  const rows = (...v: TellRow["values"][]) => ({ records: v.map((values, i) => ({ id: String(i), created: now.getTime(), values })), settings: {} }) as never;
+  expect(answerLookup(list, rows({ person: "A", count: 2 }, { person: "B", count: 1 }), { what: "total", ref: "total" }, now)).toMatchObject({ found: true, value: 3, label: "How many" });
+  expect(answerLookup(list, rows({ person: "A" }), { what: "total", ref: "total" }, now)).toMatchObject({ found: false, notKept: true });
+  expect(answerLookup(list, rows({ person: "A", count: 2, amount: 0 }), { what: "total", ref: "total" }, now)).toMatchObject({ found: true, value: 0 });
+});
+
+it("a list with taken, kept and what is left becomes one sum that code does", () => {
+  const n = (id: string, label: string, formula?: string) => ({ id, label, type: "number", required: false, ...(formula ? { formula } : {}) });
+  const cans = spec({ lang: "ta-IN", fields: [{ id: "item", label: "விவரம்", type: "text", required: false }, n("taken", "எடுத்த அளவு"), n("kept", "வைத்த அளவு"), n("left", "மீதமுள்ள அளவு", "kept - taken")], totals: [{ id: "t", label: "மிச்சம்", op: "sum", plus: ["left"], minus: [], period: "all" }] });
+  const made = withStock(cans, "வண்டியில எத்தனை கேன் மிச்சம் இருக்குனு மறந்துடுறேன்");
+  expect(made.fields.map((f) => f.id)).toEqual(["item", "put_in", "taken_out"]);
+  expect(made.totals[0]).toMatchObject({ plus: ["put_in"], minus: ["taken_out"] });
+});
+
+describe("said once more while it waits for a yes", () => {
+  const book = spec({ fields: [{ id: "earned", label: "Earned", type: "money", required: false }, { id: "gas", label: "Gas", type: "money", required: false }] });
+  const add = (values: TellRow["values"]): TellRow => ({ part: "main", mode: "add", values });
+  const waiting = () => addStep(startPending("a", book, {}), reply([add({ earned: 850 })]), now);
+  it("850 and 320 for gas is the same 850", () => {
+    const next = reply([add({ earned: 850, gas: 320 })]);
+    const p = addStep(withoutOldRow(waiting(), next, "कमाई 850 और CNG 320 है", now), next, now);
+    expect(pendingReply(p).rows.map((r) => r.values)).toEqual([{ earned: 850, gas: 320 }]);
+  });
+  it("and 850 more is one more", () => {
+    const next = reply([add({ earned: 850 })]);
+    const p = addStep(withoutOldRow(waiting(), next, "और 850", now), next, now);
+    expect(pendingReply(p).rows).toHaveLength(2);
+  });
+});
+
+it("a new target is said back with its number", () => {
+  const after = glasses({ settings: [{ id: "target", label: "Daily target", type: "number", value: 8 }], goal: { of: "so_far", target: "target" } });
+  const back = buildSayBack(after, {}, { ...reply([]), design: { id: "x", spec: after } } as never, now, { before: glasses() });
+  expect(JSON.stringify(back)).toContain("Daily target 8");
+});
+
+it("a share worked out from numbers nobody gave becomes a box they can fill", () => {
+  const lunch = (value: number | null) => spec({ settings: [{ id: "bill", label: "Bill", type: "money", value }, { id: "heads", label: "People", type: "number", value }], fields: [{ id: "who", label: "Name", type: "person", required: false }, { id: "share", label: "Share", type: "money", required: false, formula: "bill / heads" }], totals: [{ id: "t", label: "Total", op: "sum", plus: ["share"], minus: [], period: "all" }] });
+  const made = withFillableAmount(lunch(null));
+  expect(made.fields[1]!.formula).toBeUndefined();
+  expect(made.settings).toEqual([]);
+  expect(withFillableAmount(lunch(4)).fields[1]!.formula).toBe("bill / heads");
+});
+
+describe("yesterday is not lost, and not counted as today", () => {
+  const hours = () => spec({ lang: "ml-IN", fields: [{ id: "who", label: "Student", type: "person", required: false }, { id: "hours", label: "Hours", type: "number", required: false }], totals: [{ id: "t", label: "Today", op: "sum", plus: ["hours"], minus: [], period: "today" }] });
+  it("gives the day a box, and today's total leaves it out", () => {
+    const rows: TellRow[] = [{ part: "main", mode: "add", values: { who: "Arun", hours: 2 } }];
+    const doc = daySaid(rows, hours(), "ഇന്നലെ Arun-ന് 2 മണിക്കൂർ extra class എടുത്തു.", "2026-12-29") as AppSpec;
+    expect(rows[0]!.values.on_day).toBe("2026-12-28");
+    const records = [{ id: "a", created: now.getTime(), values: rows[0]!.values }, { id: "b", created: now.getTime(), values: { who: "Meena", hours: 3 } }];
+    expect(answerLookup(doc, { records, settings: {} } as never, { what: "total" }, now)).toMatchObject({ value: 3 });
+    expect(answerLookup(doc, { records, settings: {} } as never, { what: "total", period: "all" }, now)).toMatchObject({ value: 5 });
+    const back = buildSayBack(doc, { main: { records, meta: {} } } as never, { ...reply(rows), design: { id: "x", spec: doc } } as never, now, { before: hours() });
+    expect(back.text).toContain("28");
+  });
+  it("knows which day, and says nothing when it can't", () => {
+    const day = (t: string, lang: string) => nearDaySaid(t, lang, "2026-12-29");
+    expect(day("कल राजू 3 दिन की छुट्टी पर था", "hi-IN")).toBe("2026-12-28");
+    expect(day("कल राजू को 500 देना है", "hi-IN")).toBe("2026-12-30");
+    expect(day("कल राजू आएगा", "hi-IN")).toBe("2026-12-30");
+    expect(day("काल सुनीताने 200 दिले", "mr-IN")).toBe("2026-12-28");
+    expect(day("उद्या महेश येणार", "mr-IN")).toBe("2026-12-30");
+    expect(day("કાલે રમેશ 2 લિટર લેશે", "gu-IN")).toBe("2026-12-30");
+    expect(day("கல்யாணி நாளைக்கு வர்றா", "ta-IN")).toBe("2026-12-30");
+    expect(day("ମନ୍ଦିର ପାଇଁ କାଲି ସକାଳେ 25ଟା ମାଳ order ଅଛି", "od-IN")).toBeNull();
+    expect(day("ਕੱਲ੍ਹ Gurpreet ਨੇ 1 ਵਾਰੀ ਚਾਹ ਸਮੋਸੇ ਲਿਆਂਦੇ ਸੀ", "pa-IN")).toBe("2026-12-28");
+    expect(day("কাল বাপি 2টো রেঞ্জ নিয়ে গেছে।", "bn-IN")).toBe("2026-12-28");
+    expect(day("કાલે રમેશે 2 લિટર દૂધ લીધું", "gu-IN")).toBe("2026-12-28");
+    expect(day("પ્રકાશભાઈએ કાલે 2 વધારાની થેલી કીધી છે.", "gu-IN")).toBeNull();
+    expect(day("yesterday 2, today 3", "en-IN")).toBeNull();
+    expect(day("day before yesterday", "en-IN")).toBeNull();
+    expect(day("Ravi gave 500", "en-IN")).toBeNull();
+  });
+  it("leaves a due date, a day that is written already and jobs alone", () => {
+    const rows = (values: TellRow["values"]): TellRow[] => [{ part: "main", mode: "add", values }];
+    const box = (id: string, label: string) => spec({ fields: [{ id: "who", label: "Who", type: "person", required: false }, { id, label, type: "date", required: false }] });
+    const due = rows({ who: "A" });
+    expect(daySaid(due, box("due", "Return by"), "A took it yesterday", "2026-12-29")).toBeNull();
+    expect(due[0]!.values.due).toBeUndefined();
+    const there = rows({ who: "A", day: "2026-12-29" });
+    daySaid(there, box("day", "Day"), "A took it yesterday", "2026-12-29");
+    expect(there[0]!.values.day).toBe("2026-12-28");
+  });
+});
+
+it("a list of money without a total gets one", () => {
+  const box = (id: string, type = "money") => ({ id, label: id, type, required: false });
+  const book = spec({ lang: "mr-IN", fields: [box("who", "person"), box("gave"), box("got")] });
+  expect(withSomeTotal(book, "कोणाकडे किती पैसे बाकी राहिलेत विसरतो").kind).toBe("balance");
+  expect(withSomeTotal(book, "पैसे लिहायचे").totals).toHaveLength(2);
+  expect(withSomeTotal(spec({ fields: [box("item", "text"), box("n", "number")] }), "count my drinks").totals[0]).toMatchObject({ op: "sum", plus: ["n"] });
+  const classes = spec({ fields: [box("who", "person"), box("n", "number")] });
+  expect(withSomeTotal(classes, "classes of each learner")).toBe(classes);
+});
+
+it("three half litre bags are three, and one box of numbers has a sum", () => {
+  const bag = (bags: number): TellRow => ({ part: "main", mode: "add", values: { who: "Rekha", bags } });
+  const left = (n: number[], said: string) => sizeIsNoRow(n.map(bag), said).map((r) => r.values.bags);
+  expect(left([3, 0.5], "રેખાબેને કાલે 3 વધારાની 0.5 L-ની થેલી મંગાવી છે.")).toEqual([3]);
+  expect(left([3, 2], "3 bags and 2 litres for Rekha")).toEqual([3, 2]);
+  expect(left([3, 2], "3 bags in the morning, 2 in the evening")).toEqual([3, 2]);
+  const bags = spec({ fields: [{ id: "who", label: "Who", type: "person", required: false }, { id: "bags", label: "Bags", type: "number", required: false }] });
+  const records = [3, 2].map((n, i) => ({ id: String(i), created: now.getTime(), values: { who: `P${i}`, bags: n } }));
+  expect(answerLookup(bags, { records, settings: {} } as never, { what: "total", ref: "Milk" }, now)).toMatchObject({ found: true, value: 5 });
+});
+
+it("what still has to be done lies ahead", () => {
+  const visits = spec({ lang: "pa-IN", fields: [{ id: "house", label: "House", type: "text", required: false }, { id: "visit", label: "Visit", type: "date", required: false }] });
+  const fix = (visit: string, said: string) => { const rows: TellRow[] = [{ part: "main", mode: "add", values: { house: "A", visit } }]; stillAhead(rows, visits, said, "2026-12-29"); return rows[0]!.values.visit; };
+  expect(fix("2026-12-28", "ਕੱਲ੍ਹ ਸਵੇਰੇ Manpreet ਦੇ ਘਰ inverter ਦਾ ਕੰਮ ਪੱਕਾ ਕਰਨ ਜਾਣਾ ਹੈ।")).toBe("2026-12-30");
+  expect(fix("2026-12-25", "ਸ਼ੁੱਕਰਵਾਰ Anil ਦੇ ਘਰ switch board ਬਦਲਣ ਜਾਣਾ ਹੈ।")).toBe("2027-01-01");
+  expect(fix("2026-12-25", "വെള്ളിയാഴ്ച car-ന്റെ insurance പുതുക്കണം. ₹6400 ആകും.")).toBe("2027-01-01");
+  expect(fix("2026-12-28", "ਕੱਲ੍ਹ Gurpreet ਨੇ ਚਾਹ ਲਿਆਂਦੀ ਸੀ")).toBe("2026-12-28");
+  expect(fix("2026-12-25", "Went to Anil on Friday")).toBe("2026-12-25");
+});
+
+it("how many are left is the target less what is done", () => {
+  const drops = glasses({ settings: [{ id: "target", label: "A day", type: "number", value: 3 }], goal: { of: "so_far", target: "target" } });
+  const lookup = leftAsked({ what: "total", ref: "so_far" }, drops, "ଆଜି ଆଉ କେତେଥର drop ପକେଇବା ବାକି ଅଛି?");
+  const records = [1, 1].map((count, i) => ({ id: String(i), created: now.getTime(), values: { count } }));
+  expect(answerLookup(drops, { records, settings: { target: 3 } } as never, lookup, now)).toMatchObject({ value: 1, goalLeft: true });
+  expect(leftAsked({ what: "total" }, drops, "How many so far?")).toEqual({ what: "total" });
+  expect(leftAsked({ what: "total" }, glasses(), "How many are left?")).toEqual({ what: "total" });
+});
