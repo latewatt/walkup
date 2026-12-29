@@ -22,7 +22,7 @@ const MAX_PICK_BODY = 24 * 1024;
 export const BUILD_MAX_TOKENS = 12_000;
 /** Up to 2 files of input (a change with its fix) and 12k tokens out */
 export const WORST_CASE_BUILD_INR = 0.85;
-export const WORST_CASE_PICK_INR = 0.1;
+export const WORST_CASE_PICK_INR = 0.15;
 
 export interface CodeRouteDeps {
   limits: SpendingLimiter;
@@ -226,6 +226,13 @@ function cleanActions(raw: unknown): PickAction[] {
   return out;
 }
 
+/** The JSON object in a reply that may have words around it */
+export function jsonIn(text: string): string {
+  const a = text.indexOf("{");
+  const b = text.lastIndexOf("}");
+  return a >= 0 && b > a ? text.slice(a, b + 1) : text;
+}
+
 /** Keeps only what the app really has: its own action names, its own params, the right types */
 export function checkPick(raw: unknown, actions: PickAction[]): PickReply | null {
   if (!raw || typeof raw !== "object") return null;
@@ -284,9 +291,10 @@ export function createPickHandler(deps: CodeRouteDeps) {
       const messages = pickMessages({ text, lang, today: (deps.today ?? istToday)(), title: str(body.title, 80), actions, screen: str(body.screen, 1500) });
       let reply: PickReply | null = null;
       for (let i = 0; i < 2 && !reply; i += 1) {
-        const res = await meter.client.chat({ messages, maxTokens: 600, temperature: 0, reasoningEffort: "none", timeoutMs: 12_000, maxRetries: 1 });
+        // A little thinking: which of the app's own actions, and which name already on the screen
+        const res = await meter.client.chat({ messages, maxTokens: 2000, temperature: 0, reasoningEffort: "low", responseFormat: null, timeoutMs: 15_000, maxRetries: 1 });
         try {
-          reply = checkPick(JSON.parse(res.content), actions);
+          reply = checkPick(JSON.parse(jsonIn(res.content)), actions);
         } catch {
           reply = null;
         }

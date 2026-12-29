@@ -146,7 +146,10 @@ Reply with JSON only, one of:
   They want the app itself changed: something new to keep track of, a new button or column, a different look, something removed.
 {"do":"ask","question":"<one short question in ${langName(o.lang)}>"}
   An action fits but a needed number or name is missing, or you cannot tell what they mean.
-Never invent a number or a name they did not say.`;
+Never invent a number or a name they did not say.
+
+Names: before you answer, look for every person, team or thing they named on the screen text below. If it is there in any script or spelling ("Sai" and "సాయి", "Sharma ji" and "शर्मा जी", "Team B" and "Team 2" when the screen has only Team 1 and Team 2), copy the screen's spelling exactly. Only a name that is not on the screen is written as they said it.
+Reply with the JSON object only.`;
   const user = `App: ${o.title}
 Its actions:
 ${JSON.stringify(o.actions)}

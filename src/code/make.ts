@@ -59,10 +59,15 @@ export async function makeCodeApp(o: MakeCodeOptions): Promise<MakeCodeResult> {
   let first = await tryOne(await build(body, paint, o.signal));
   if (!first.res.ok) return { ok: false, code: first.res.code };
   if (first.problems.length > 0) {
+    // What the check found is about the code only: sample values, never anyone's records
+    console.warn("[walkup] app check, try 1:", first.problems);
     if (o.signal?.aborted) return { ok: false, code: "ABORTED" };
     first = await tryOne(await build({ ...body, fix: { html: first.res.html, problems: first.problems } }, paint, o.signal));
     if (!first.res.ok) return { ok: false, code: first.res.code };
-    if (first.problems.length > 0) return { ok: false, code: "CHECK_FAILED" };
+    if (first.problems.length > 0) {
+      console.warn("[walkup] app check, try 2:", first.problems);
+      return { ok: false, code: "CHECK_FAILED" };
+    }
   }
   const { html, sig, name } = first.res;
   const kept = await save(html, sig, o.lang);

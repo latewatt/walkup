@@ -217,9 +217,12 @@ export async function checkApp(
         if (qrErr) addError(qrErr);
       }
 
-      addErrors(
-        checkTotalDeltas(action.name, snapBefore.totals, snap1.totals, snap2.totals),
-      );
+      // Joined strings come only from numbers that were typed or said; undo and the like move totals freely
+      if (numberParams.length > 0) {
+        addErrors(
+          checkTotalDeltas(action.name, snapBefore.totals, snap1.totals, snap2.totals),
+        );
+      }
     }
 
     const snapFinal = await withDeadline(app.snapshot());
