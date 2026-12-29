@@ -1,14 +1,16 @@
 /* ShopBoard: flat painted strips behind the shop shutter.
- * Palette: yellow #ffc61a, blue #1746d1, red #d81f2a, green #0b8a4b, ink #1c0f08, white #fff.
+ * Palette: paper #f8e9c4, ledger red #8c1c13, due #b3261a, paid #1c7a45, notebook blue #27306b, ink #221a14, white #fff.
  * Motion: transform, opacity and clip-path only. No gradients, glows, shadows, or rounded cards.
  */
 
 .sb-root {
-  --sb-yellow: #ffc61a;
-  --sb-blue: #1746d1;
-  --sb-red: #d81f2a;
-  --sb-green: #0b8a4b;
-  --sb-ink: #1c0f08;
+  --sb-paper: #f8e9c4;
+  --sb-red: #8c1c13;
+  /* "Soon" keeps the blue of the notebook's ink, so it is never mistaken for "due" */
+  --sb-soon: #27306b;
+  --sb-due: #b3261a;
+  --sb-green: #1c7a45;
+  --sb-ink: #221a14;
   --sb-white: #ffffff;
   --sb-out: cubic-bezier(0.22, 1, 0.36, 1);
 
@@ -18,7 +20,7 @@
   flex-direction: column;
   padding-bottom: 218px;
   overflow: hidden;
-  background: var(--sb-yellow);
+  background: var(--sb-paper);
   color: var(--sb-ink);
   font-family: var(--shop-font);
   -webkit-tap-highlight-color: transparent;
@@ -194,7 +196,7 @@
 
 /* Strip tone colors */
 .sb-row--due {
-  background: var(--sb-red);
+  background: var(--sb-due);
   color: var(--sb-white);
 }
 
@@ -208,7 +210,7 @@
 }
 
 .sb-row--soon {
-  background: var(--sb-blue);
+  background: var(--sb-soon);
   color: var(--sb-white);
 }
 
@@ -221,7 +223,7 @@
 .sb-row--due + .sb-row--due,
 .sb-row--done + .sb-row--done,
 .sb-row--soon + .sb-row--soon {
-  border-top: 2px solid var(--sb-yellow);
+  border-top: 2px solid var(--sb-paper);
 }
 
 .sb-row--plain + .sb-row--plain {
@@ -350,7 +352,7 @@
   width: 100%;
   border: 0;
   padding: 20px;
-  background: var(--sb-blue);
+  background: var(--sb-red);
   color: var(--sb-white);
   font-family: inherit;
   display: flex;
@@ -410,7 +412,7 @@
   flex-wrap: wrap;
   gap: 8px 20px;
   padding: 10px 20px 12px;
-  background: var(--sb-yellow);
+  background: var(--sb-paper);
   color: var(--sb-ink);
 }
 
@@ -491,7 +493,7 @@
 }
 
 .sb-counter-item--a {
-  background: var(--sb-blue);
+  background: var(--sb-red);
   color: var(--sb-white);
 }
 

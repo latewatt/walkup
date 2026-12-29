@@ -4,8 +4,10 @@ import { useCallback, useEffect, useState } from "preact/hooks";
 import "./renderer/styles.css";
 import "./moment.css";
 import { fetchPublicOrigin } from "./lib/api";
-import { LaptopFrame } from "./shop/LaptopFrame";
+import { LandingPage } from "./landing/LandingPage";
 import { lastApp, ShopScreen } from "./shop/ShopScreen";
+// Last, so it wins over the older colours
+import "./shop/theme-look.css";
 
 const LAPTOP_QUERY = "(min-width: 900px)";
 
@@ -31,8 +33,13 @@ function parseAppRoute(pathname: string): string | null {
   return match ? decodeURIComponent(match[1]!) : null;
 }
 
+/** A shared link goes to its app at once. "/" shows the page from the top, even when the phone in it opens the last app. */
+const openedOnApp = parseAppRoute(window.location.pathname) !== null;
+
 function App() {
   const isLaptop = useIsLaptop();
+  // Somebody who widens a small window was already using the app
+  const [startedSmall] = useState(!isLaptop);
   // The screen itself moves the address on when an app is made, so each real move gets a fresh screen
   const [place, setPlace] = useState(() => {
     const last = window.location.pathname === "/" ? lastApp() : null;
@@ -68,7 +75,7 @@ function App() {
   const screen = (
     <ShopScreen key={place.visit} appId={parseAppRoute(place.pathname)} publicOrigin={publicOrigin} onNavigate={navigate} />
   );
-  return isLaptop ? <LaptopFrame>{screen}</LaptopFrame> : screen;
+  return isLaptop ? <LandingPage startAtApp={openedOnApp || startedSmall}>{screen}</LandingPage> : screen;
 }
 
 // Register offline service worker in production builds
