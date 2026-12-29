@@ -65,8 +65,8 @@
   transition: opacity 0.25s, transform 0.4s var(--out);
 }
 .sh-hello--with-recent {
-  inset: calc(20px + env(safe-area-inset-top)) 6px auto;
-  height: 120px;
+  inset: calc(50px + env(safe-area-inset-top)) 6px auto;
+  height: 100px;
   font-size: clamp(76px, 26cqw, 108px);
 }
 .sh-hello span { width: max-content; }
@@ -238,6 +238,33 @@
 .sh-upi label { font-size: 34px; line-height: 1.2; font-weight: 800; }
 .sh-upi input { width: 100%; min-height: 66px; border: 4px solid var(--ink); border-radius: 0; background: var(--white); color: var(--ink); font: 600 24px/1.2 var(--shop-font); padding: 8px 14px; outline: 0; caret-color: var(--red); user-select: text; -webkit-user-select: text; }
 .sh-upi p { margin: 0; font-size: 19px; line-height: 1.35; font-weight: 500; }
+
+/* The first screen: which languages it speaks */
+.sh-langs-open { position: absolute; z-index: 3; top: calc(8px + env(safe-area-inset-top)); right: 14px; min-height: 44px; padding: 4px 14px; background: var(--ink); color: var(--white); font-size: 17px; font-weight: 600; line-height: 1.15; transition: transform 0.16s var(--out); }
+.sh-langs-open:active { transform: scale(0.97); }
+.sh-langs { position: absolute; inset: 0 0 142px; z-index: 5; display: flex; flex-direction: column; gap: 10px; padding: calc(14px + env(safe-area-inset-top)) 16px 10px; background: var(--yellow); color: var(--ink); overflow-y: auto; animation: sh-rise 0.3s var(--out); }
+.sh-langs header { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.sh-langs h2 { margin: 6px 0 0; font-size: 25px; line-height: 1.2; font-weight: 800; }
+.sh-langs header button { flex: none; width: 48px; height: 48px; display: grid; place-content: center; }
+.sh-langs-list { flex: 1; display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: repeat(6, minmax(44px, 1fr)); max-height: 510px; gap: 8px; }
+.sh-langs-list button { min-height: 44px; padding: 4px 8px; background: var(--white); border: 3px solid var(--ink); font-size: 23px; font-weight: 700; line-height: 1.2; }
+.sh-langs-list button[aria-pressed="true"] { background: var(--ink); color: var(--white); }
+
+.sh-tapdone { margin-bottom: 2px; padding: 5px 14px; background: var(--white); color: var(--ink); font-size: 18px; font-weight: 700; line-height: 1.2; text-align: center; }
+
+/* What went wrong, and a button that works */
+.sh-card { pointer-events: auto; width: 100%; max-height: 380px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding: 14px; margin-bottom: 6px; background: var(--white); color: var(--ink); border: 3px solid var(--ink); font-size: 19px; line-height: 1.3; text-align: left; animation: sh-rise 0.3s var(--out); }
+.sh-card p { margin: 0; overflow-wrap: anywhere; }
+.sh-card strong { font-size: 22px; font-weight: 800; line-height: 1.2; }
+.sh-card button { min-height: 54px; padding: 6px 12px; background: var(--ink); color: var(--white); font-size: 19px; font-weight: 700; line-height: 1.15; }
+.sh-card .sh-card-go { background: var(--green); }
+.sh-card-row { display: flex; gap: 10px; }
+.sh-card-row button { flex: 1; }
+.sh-card-link { font-size: 16px; user-select: text; -webkit-user-select: text; }
+
+.sh-wait { min-width: 250px; }
+.sh-wait b { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.sh-wait small { font-size: 16px; font-weight: 600; }
 
 /* On top of the older screens, which have their own look */
 .sh-back { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 48px; padding: 6px 16px; border: 0; background: #1c0f08; color: #fff; font: 600 17px/1.2 "Anek", system-ui, sans-serif; cursor: pointer; }

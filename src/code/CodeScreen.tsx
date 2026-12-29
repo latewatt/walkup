@@ -1,18 +1,21 @@
 import { useCallback, useEffect, useRef, useState } from "preact/hooks";
-import type { PaintedLine } from "../lib/api";
+import type { Failure, PaintedLine } from "../lib/api";
 import { hearAudioPiece } from "../lib/api";
 import { unlockAudioSession } from "../lib/audio";
 import { QrScreen, SendButton, savedUpiId, UpiForm } from "../shop/Helpers";
 import { ShopEar } from "../shop/ear";
+import { ImpossibleCard, LanguagesSheet, MicHelpCard, TroubleCard, TypeForm, WaitLine } from "../shop/LanguagesSheet";
+import { inAppBrowser, turnOver, watchLanguage } from "../shop/micHelp";
 import { Said } from "../shop/said";
 import { Shutter } from "../shop/Shutter";
+import { SPEAK_ANY, TAP_AGAIN_MS, troubleOf, type ShopState } from "../shop/talk";
 import { upiLink } from "../shop/upi";
-import { buzz, say, stopVoice } from "../shop/voice";
+import { buzz, playPrompt, say, stopVoice } from "../shop/voice";
 import { useWakeLock, waitUntilVisible } from "../shop/wakeLock";
-import { getShopWords } from "../shop/words";
+import { getShopWords, rememberLang } from "../shop/words";
 import { isUndoSpeech, pickAction } from "./build";
 import { localStore, mountApp, runQuery } from "./frame";
-import { makeCodeApp, type MadeCode } from "./make";
+import { makeCodeApp, type MadeCode, type MakeStage } from "./make";
 import type { MountedApp } from "./types";
 import "../shop/shop.css";
 import "./code.css";
@@ -32,10 +35,13 @@ export function carryData(fromId: string, toId: string): void {
 
 /**
  * Hears one stretch of talking with the same ear as the shop: quick peeks shown as they come,
- * then the careful reading. Ends on a pause, a second tap, or after 28 s.
+ * then the careful reading. Ends on a pause (a long one: slow speakers think
+ * between sentences), a second tap, or after a minute.
  */
+const HEAR_MAX_MS = 60_000;
 async function hearOnce(o: { ear: ShopEar; stopped: () => boolean; onText: (t: string) => void; onLevel: (l: number) => void; onListening: (on: boolean) => void }): Promise<{ text: string; lang: string | null; error: string | null } | { failed: string }> {
-  const said = new Said((p, signal) => hearAudioPiece(p.blob, p.mime, p.durationMs, signal), (t) => o.onText(t));
+  const watch = watchLanguage((p, signal) => hearAudioPiece(p.blob, p.mime, p.durationMs, signal));
+  const said = new Said(watch.hear, (t) => o.onText(t));
   let lost = false;
   const opened = await o.ear.open({ onLevel: o.onLevel, onPeek: (p) => said.addPeek(p), onTake: (p) => said.addTake(p), onLost: () => (lost = true) });
   if (!opened.ok) return { failed: opened.error };
@@ -48,14 +54,14 @@ async function hearOnce(o: { ear: ShopEar; stopped: () => boolean; onText: (t: s
       const now = Date.now();
       const has = said.text() !== "";
       if (o.stopped() || lost) break;
-      const quiet = Math.max(o.ear.quietMs ?? 0, has && said.waiting === 0 ? now - said.lastWordAt - 2500 : 0);
       if (!has && said.waiting === 0 && now - began > (o.ear.spoke ? 14_000 : 8000)) break;
-      if (has && said.waiting === 0 && quiet >= 1300) break;
-      if (now - began > 28_000) break;
+      if (turnOver({ text: said.text(), waiting: said.waiting, quietMs: o.ear.quietMs, wordlessMs: now - said.lastWordAt })) break;
+      if (now - began > HEAR_MAX_MS) break;
     }
     o.onListening(false);
     await o.ear.flush(false);
     await said.settle();
+    if (watch.onlyOdd()) return { text: "", lang: null, error: "UNSUPPORTED_LANG" };
     return { text: said.text().trim(), lang: said.lang, error: said.error };
   } finally {
     o.ear.close();
@@ -67,6 +73,8 @@ async function hearOnce(o: { ear: ShopEar; stopped: () => boolean; onText: (t: s
 interface Props {
   made: MadeCode;
   onNew: () => void;
+  /** The free example, on the first screen */
+  onExample: () => void;
   onChanged: (next: MadeCode) => void;
   /** The shutter rolls up the first time, with the parts that were painted on it */
   rollUp?: boolean;
@@ -74,8 +82,13 @@ interface Props {
 }
 
 /** A model-written app, sandboxed, with our microphone under it. */
-export function CodeScreen({ made, onNew, onChanged, rollUp, parts }: Props) {
-  const words = getShopWords(made.lang);
+export function CodeScreen({ made, onNew, onExample, onChanged, rollUp, parts }: Props) {
+  /** The language around the app. The app itself stays in the one it was written in. */
+  const [lang, setLang] = useState(made.lang);
+  const words = getShopWords(lang);
+  // Read when needed: a new language must not start the app over
+  const now = useRef({ lang, words });
+  now.current = { lang, words };
   const box = useRef<HTMLDivElement>(null);
   const ring = useRef<HTMLSpanElement>(null);
   const app = useRef<MountedApp | null>(null);
@@ -98,14 +111,61 @@ export function CodeScreen({ made, onNew, onChanged, rollUp, parts }: Props) {
   const runSaid = useRef<string[] | null>(null);
   const seededRef = useRef(false);
   const suppressQrRef = useRef(false);
+  const [seeding, setSeeding] = useState(Boolean(made.seedText));
+  const [trouble, setTrouble] = useState<ShopState["trouble"]>(null);
+  const [impossible, setImpossible] = useState<ShopState["impossible"]>(null);
+  const [micProblem, setMicProblem] = useState<ShopState["micProblem"]>(null);
+  const [notOurs, setNotOurs] = useState(false);
+  const [typing, setTyping] = useState<string | null>(null);
+  /** A question they answer by typing, with what they said first */
+  const asked = useRef("");
+  const stage = useRef<MakeStage | null>(null);
+  const startingMic = useRef(false);
+  const listeningAt = useRef(0);
+  /** One number for each turn. A microphone that answers too late belongs to an old one. */
+  const turnId = useRef(0);
+  const leaving = useRef(new AbortController());
+
+  const clearNotices = useCallback(() => {
+    setRetryChange(null);
+    setTrouble(null);
+    setImpossible(null);
+    setMicProblem(null);
+    setNotOurs(false);
+  }, []);
 
   const speak = useCallback(
-    (text: string) => {
+    (text: string, inLang: string = now.current.lang) => {
       setCaption({ text, by: "app" });
-      voice.current = voice.current.then(() => say(text, made.lang, undefined)).catch(() => undefined);
+      voice.current = voice.current.then(() => (leaving.current.signal.aborted ? undefined : say(text, inLang, undefined))).catch(() => undefined);
       return voice.current;
     },
-    [made.lang],
+    [],
+  );
+
+  /** Shows and says why it didn't work, with a button that does. `again` is what one tap would try again. */
+  const fail = useCallback(
+    (res: Omit<Failure, "ok">, again: string | null) => {
+      if (leaving.current.signal.aborted || res.code === "ABORTED") return;
+      const w = now.current.words;
+      if (res.code === "UNSUPPORTED_LANG") {
+        setNotOurs(true);
+        void speak(SPEAK_ANY, "en-IN");
+        setCaption(null);
+        return;
+      }
+      if (res.code === "IMPOSSIBLE_REQUEST" && res.reason) {
+        const { reason, offer = "", offerPrompt = "" } = res;
+        setImpossible({ reason, offer, offerPrompt });
+        void speak(`${reason} ${offer}`.trim());
+        return;
+      }
+      const kind = troubleOf(res.code);
+      setTrouble(kind);
+      if (kind !== "limit") setRetryChange(again);
+      void speak(kind === "limit" ? w.limit : kind === "down" ? w.down : res.code === "NETWORK_ERROR" ? w.offline : w.busy);
+    },
+    [speak],
   );
 
   const showQr = useCallback(
@@ -154,7 +214,7 @@ export function CodeScreen({ made, onNew, onChanged, rollUp, parts }: Props) {
           say: (t) => {
             const clean = String(t).slice(0, 300);
             if (runSaid.current) runSaid.current.push(clean);
-            void speak(clean);
+            void speak(clean, made.lang);
           },
           qr: (amount, label) => {
             if (suppressQrRef.current) return;
@@ -197,7 +257,7 @@ export function CodeScreen({ made, onNew, onChanged, rollUp, parts }: Props) {
               runSaid.current = null;
               const afterData = await localStore(made.id).load().catch(() => null);
               if (!cancelled && JSON.stringify(afterData) !== beforeJson) {
-                const summary = spoken.join(" ").trim() || picked.reply.summary || words.saved;
+                const summary = spoken.join(" ").trim() || picked.reply.summary || now.current.words.saved;
                 undoStack.current.push({ data: savedData, summary });
                 if (undoStack.current.length > 20) undoStack.current.shift();
                 lastSaved.current = summary;
@@ -206,11 +266,15 @@ export function CodeScreen({ made, onNew, onChanged, rollUp, parts }: Props) {
             }
           } finally {
             suppressQrRef.current = false;
+            setSeeding(false);
             if (!cancelled) setBusy(false);
           }
         })
         .catch(() => {
-          if (!cancelled) setBroken(true);
+          if (cancelled) return;
+          setSeeding(false);
+          setBusy(false);
+          setBroken(true);
         });
     });
     return () => {
@@ -218,7 +282,7 @@ export function CodeScreen({ made, onNew, onChanged, rollUp, parts }: Props) {
       mounted?.destroy();
       if (mounted && app.current === mounted) app.current = null;
     };
-  }, [made.id, made.html, made.lang, made.name, made.seedText, mountSeq, speak, showQr, words.saved]);
+  }, [made.id, made.html, made.lang, made.name, made.seedText, mountSeq, speak, showQr]);
 
   useEffect(() => {
     if (up) return;
@@ -229,6 +293,8 @@ export function CodeScreen({ made, onNew, onChanged, rollUp, parts }: Props) {
   useEffect(
     () => () => {
       stop.current = true;
+      // They went to another page: a change that is still being made must not open over it
+      leaving.current.abort();
       ear.current?.close();
       stopVoice();
     },
@@ -237,7 +303,8 @@ export function CodeScreen({ made, onNew, onChanged, rollUp, parts }: Props) {
 
   const change = useCallback(
     async (text: string) => {
-      setRetryChange(null);
+      clearNotices();
+      const { signal } = leaving.current;
       const current = app.current;
       const before = current ? (await current.snapshot().catch(() => null))?.totals ?? {} : {};
       let data: unknown = null;
@@ -246,19 +313,17 @@ export function CodeScreen({ made, onNew, onChanged, rollUp, parts }: Props) {
       } catch {
         data = null;
       }
+      stage.current = null;
       setChanging([]);
-      setCaption({ text: words.working, by: "app" });
-      const res = await makeCodeApp({ text, lang: made.lang, onParts: (lines) => setChanging(lines), change: { html: made.html, data, before } });
+      setCaption(null);
+      const res = await makeCodeApp({ text, lang: made.lang, signal, onParts: (lines) => setChanging(lines), onStage: (s) => (stage.current = s), change: { html: made.html, data, before } });
+      if (signal.aborted) return;
       setChanging(null);
-      if (!res.ok) {
-        setRetryChange(text);
-        await speak(res.code === "VISITOR_CAP" || res.code === "GLOBAL_CAP" ? words.limit : res.code === "NETWORK_ERROR" ? words.offline : words.busy);
-        return;
-      }
+      if (!res.ok) return fail(res, text);
       carryData(made.id, res.made.id);
       onChanged(res.made);
     },
-    [made, onChanged, speak, words],
+    [made, onChanged, fail, clearNotices],
   );
 
   const undoLast = useCallback(async () => {
@@ -293,35 +358,51 @@ export function CodeScreen({ made, onNew, onChanged, rollUp, parts }: Props) {
     await speak(words.nothingToUndo);
   }, [made.id, speak, words]);
 
-  const talk = useCallback(async () => {
+  /** Hears them, or takes what they typed, and does it */
+  const talk = useCallback(async (typed?: string) => {
     const current = app.current;
     if (!current) return;
     if (!ear.current) ear.current = new ShopEar();
     stop.current = false;
+    const mine = (turnId.current += 1);
     setBusy(true);
     setShare(null);
-    setRetryChange(null);
+    setCaption(null);
+    clearNotices();
+    // Some built-in browsers never answer at all, so the way out is shown while we still wait
+    const slow = typed === undefined && inAppBrowser() ? setTimeout(() => startingMic.current && setMicProblem("unknown"), 4000) : undefined;
+    const gone = () => leaving.current.signal.aborted || turnId.current !== mine;
     try {
       // After one question, their answer is read together with what they said first
-      let before = "";
+      let before = typed === undefined ? "" : asked.current;
+      asked.current = "";
       for (let turn = 0; turn < 2; turn += 1) {
-        const heard = await hearOnce({
+        const heard = typed !== undefined ? { text: typed, lang: null, error: null } : await hearOnce({
           ear: ear.current,
           stopped: () => stop.current,
           onText: (t) => setCaption({ text: t.length > 70 ? `…${t.slice(-66)}` : t, by: "person" }),
           onLevel: (l) => {
             if (ring.current) ring.current.style.transform = `scale(${(1 + l * 0.42).toFixed(3)})`;
           },
-          onListening: setListening,
+          onListening: (on) => {
+            if (on) {
+              startingMic.current = false;
+              listeningAt.current = Date.now();
+              setMicProblem(null);
+            }
+            setListening(on);
+          },
         });
+        if (gone()) return;
         if ("failed" in heard) {
-          setCaption({ text: heard.failed === "no_microphone" ? words.noMic : words.micBlocked, by: "app" });
+          setCaption(null);
+          setMicProblem(heard.failed === "no_microphone" ? "missing" : heard.failed === "permission_denied" ? "blocked" : "unknown");
           return;
         }
         if (!heard.text) {
-          if (heard.error === "VISITOR_CAP" || heard.error === "GLOBAL_CAP") setCaption({ text: words.limit, by: "app" });
-          else if (heard.error === "NETWORK_ERROR") setCaption({ text: words.offline, by: "app" });
-          else setCaption({ text: words.didNotHear, by: "app" });
+          if (heard.error && heard.error !== "HEARD_NOTHING" && heard.error !== "HEARD_LITTLE") return fail({ code: heard.error }, null);
+          setCaption({ text: words.didNotHear, by: "app" });
+          await playPrompt("noSound", lang);
           return;
         }
         if (turn === 0 && lastSaved.current !== null && isUndoSpeech(heard.text)) {
@@ -340,10 +421,8 @@ export function CodeScreen({ made, onNew, onChanged, rollUp, parts }: Props) {
           data: savedData,
           lastSaved: lastSaved.current,
         });
-        if (!picked.ok) {
-          await speak(picked.code === "VISITOR_CAP" || picked.code === "GLOBAL_CAP" ? words.limit : picked.code === "NETWORK_ERROR" ? words.offline : words.busy);
-          return;
-        }
+        if (gone()) return;
+        if (!picked.ok) return fail(picked, null);
         const reply = picked.reply;
         if (!reply) {
           await speak(words.didNotHear);
@@ -390,7 +469,14 @@ export function CodeScreen({ made, onNew, onChanged, rollUp, parts }: Props) {
         if (reply.do === "ask") {
           // One question, then their answer is heard at once
           before = `${said} (${reply.question})`;
+          if (typed !== undefined) {
+            asked.current = before;
+            void speak(reply.question);
+            setTyping("");
+            return;
+          }
           await speak(reply.question);
+          if (gone()) return;
           continue;
         }
         const beforeJson = JSON.stringify(savedData);
@@ -421,38 +507,97 @@ export function CodeScreen({ made, onNew, onChanged, rollUp, parts }: Props) {
         return;
       }
     } finally {
-      setBusy(false);
-      setListening(false);
+      clearTimeout(slow);
+      if (turnId.current === mine) {
+        startingMic.current = false;
+        setBusy(false);
+        setListening(false);
+      }
     }
-  }, [made, speak, change, undoLast, showQr, words]);
+  }, [made, speak, change, undoLast, showQr, words, lang, fail, clearNotices]);
 
   const tap = useCallback(() => {
     unlockAudioSession();
     buzz(10);
+    // A fast double tap starts one clean turn
+    if (startingMic.current) return;
     if (listening) {
-      stop.current = true;
+      if (Date.now() - listeningAt.current >= TAP_AGAIN_MS) stop.current = true;
       return;
     }
     if (busy) {
-      stopVoice();
+      if (Date.now() - listeningAt.current >= TAP_AGAIN_MS) stopVoice();
       return;
     }
+    // Notices are read out while the button already works
+    stopVoice();
+    startingMic.current = Boolean(app.current);
     void talk();
   }, [listening, busy, talk]);
 
+  const waiting = changing !== null || seeding;
+  const card = !waiting && !notOurs && (impossible !== null || trouble !== null || micProblem !== null);
+
   return (
-    <main class="sh code" lang={made.lang} data-phase="open" data-listening={listening ? "yes" : "no"} data-code-app={made.id}>
+    <main class="sh code" lang={lang} data-phase="open" data-listening={listening ? "yes" : "no"} data-code-app={made.id}>
       <div ref={box} class="code-box" />
       {broken && <p class="code-broken">{words.busy}</p>}
       {(changing !== null || !up) && <Shutter word={words.working} lang={made.lang} lines={changing ?? parts ?? []} talking={true} up={changing === null && up} />}
+      {notOurs && (
+        <LanguagesSheet
+          words={words}
+          lang={lang}
+          notOurs
+          onPick={(code) => {
+            stopVoice();
+            rememberLang(code);
+            setLang(code);
+            setNotOurs(false);
+          }}
+          onClose={() => {
+            stopVoice();
+            setNotOurs(false);
+          }}
+        />
+      )}
       <div class="sh-talk">
-        {caption && (
+        {waiting && <WaitLine key={changing !== null ? "change" : "seed"} words={words} stage={() => (changing !== null ? stage.current : { kind: "seeding" })} />}
+        {card && impossible && (
+          <ImpossibleCard
+            words={words}
+            {...impossible}
+            onTake={() => {
+              unlockAudioSession();
+              buzz(10);
+              stopVoice();
+              setBusy(true);
+              void change(impossible.offerPrompt).finally(() => setBusy(false));
+            }}
+          />
+        )}
+        {card && trouble && <TroubleCard words={words} kind={trouble} onExample={onExample} />}
+        {card && micProblem && (
+          <MicHelpCard
+            words={words}
+            problem={micProblem}
+            onType={() => {
+              turnId.current += 1;
+              startingMic.current = false;
+              stop.current = true;
+              ear.current?.close();
+              setBusy(false);
+              setMicProblem(null);
+              setTyping("");
+            }}
+          />
+        )}
+        {caption && !waiting && !card && !notOurs && (
           <div key={`${caption.by}${caption.by === "app" ? caption.text : ""}`} class={`sh-say ${caption.by === "app" ? "sh-say--app" : ""} ${caption.text.length > 70 ? "sh-say--long" : ""}`} aria-live="polite" data-testid="shop-say">
             <span>{caption.text}</span>
           </div>
         )}
         {share && <SendButton share={share} lang={made.lang} />}
-        {!busy && changing === null && retryChange && (
+        {!busy && !waiting && !notOurs && retryChange && (
           <button
             type="button"
             class="sh-retry"
@@ -468,7 +613,8 @@ export function CodeScreen({ made, onNew, onChanged, rollUp, parts }: Props) {
             {words.tryAgain}
           </button>
         )}
-        <button type="button" class="sh-mic" onClick={tap} aria-label={listening ? words.stop : words.talk} aria-pressed={listening} data-testid="shop-mic">
+        {listening && <span class="sh-tapdone" data-testid="tap-when-done">{words.tapWhenDone}</span>}
+        <button type="button" class="sh-mic" onClick={tap} aria-label={listening ? words.tapWhenDone : words.talk} aria-pressed={listening} data-testid="shop-mic">
           <span ref={ring} class="sh-ring" />
           {busy && !listening && <span class="sh-spin" />}
           {listening ? (
@@ -478,7 +624,7 @@ export function CodeScreen({ made, onNew, onChanged, rollUp, parts }: Props) {
           )}
         </button>
       </div>
-      {!busy && !share && changing === null && (
+      {!busy && !share && !waiting && (
         <button type="button" class="sh-side sh-side--l" onClick={onNew} data-testid="shop-new">{words.newOne}</button>
       )}
       {qr && <QrScreen qr={qr} lang={made.lang} listening={false} onPaid={() => { buzz(18); setQr(null); }} onClose={() => setQr(null)} />}
@@ -490,6 +636,22 @@ export function CodeScreen({ made, onNew, onChanged, rollUp, parts }: Props) {
             const f = upiFor;
             setUpiFor(null);
             showQr(f.amount, f.label);
+          }}
+        />
+      )}
+      {typing !== null && (
+        <TypeForm
+          words={words}
+          text={typing}
+          onText={setTyping}
+          onBack={() => {
+            asked.current = "";
+            setTyping(null);
+          }}
+          onDone={(text) => {
+            unlockAudioSession();
+            setTyping(null);
+            void talk(text);
           }}
         />
       )}

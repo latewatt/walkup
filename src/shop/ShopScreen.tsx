@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import { AppPage, applyAppDocumentHead } from "../components/AppPage";
-import { fetchAppById, hearAudioPiece, makeFromText, paintText, tellApp } from "../lib/api";
+import { FINAL_CODES, fetchAppById, hearAudioPiece, makeFromText, paintText, tellApp } from "../lib/api";
 import { unlockAudioSession } from "../lib/audio";
 import { findSavedExample } from "../lib/examples";
 import { loadCachedSpec, resolveAppAlias, saveCachedSpec } from "../lib/specCache";
@@ -24,7 +24,8 @@ import { getShopWords, startLang } from "./words";
 import type { MakeResult, PaintedLine } from "../lib/api";
 import { CodeScreen } from "../code/CodeScreen";
 import { useOldEngine } from "../code/build";
-import { makeCodeApp, type MadeCode } from "../code/make";
+import { makeCodeApp, type MadeCode, type MakeStage } from "../code/make";
+import { ImpossibleCard, LanguagesSheet, MicHelpCard, TroubleCard, TypeForm, WaitLine } from "./LanguagesSheet";
 import { findCodeApp, keepCodeApp } from "../code/store";
 import { loadRecentApps, recordRecentApp, type RecentApp } from "./recent";
 import { useWakeLock } from "./wakeLock";
@@ -53,6 +54,9 @@ function rememberApp(id: string): void {
     // Private browsing
   }
 }
+
+/** "Try the example" tapped inside an app: the first screen starts it as soon as it is there */
+let exampleWanted = false;
 
 async function findApp(id: string): Promise<{ id: string; doc: AppDoc } | null> {
   const target = resolveAppAlias(id);
@@ -90,30 +94,49 @@ export function ShopScreen({ appId, publicOrigin, onNavigate }: ShopScreenProps)
   const [code, setCode] = useState<{ made: MadeCode; roll: boolean } | null>(null);
   const [codeParts, setCodeParts] = useState<PaintedLine[]>([]);
   const [recents, setRecents] = useState<RecentApp[]>(() => loadRecentApps());
-  const codeJob = useRef<{ text: string; abort: AbortController } | null>(null);
+  const [langsOpen, setLangsOpen] = useState(false);
+  /** Finished, but only opened when they have nothing more to add */
+  const readyCode = useRef<MadeCode | null>(null);
+  const stage = useRef<MakeStage | null>(null);
 
   /** Old engine only when each person has one fixed amount (like tenants); everything else goes to GLM code (retrying twice before fallback). */
-  const makeWithCode = useCallback(async (text: string, lang: string | null): Promise<MakeResult> => {
-    if (useOldEngine(text)) {
-      return makeFromText(text, lang, null, undefined, { spoken: true });
-    }
-    codeJob.current?.abort.abort();
-    const abort = new AbortController();
-    codeJob.current = { text, abort };
+  const makeWithCode = useCallback(async (text: string, lang: string | null, signal: AbortSignal): Promise<MakeResult> => {
+    readyCode.current = null;
+    stage.current = null;
     setCodeParts([]);
-    const res = await makeCodeApp({ text, lang: lang ?? startLang(), signal: abort.signal, onParts: (lines) => !abort.signal.aborted && setCodeParts(lines) });
-    if (abort.signal.aborted) return { ok: false, code: "ABORTED" };
+    const old = () => makeFromText(text, lang, null, undefined, { spoken: true, signal });
+    if (useOldEngine(text)) return old();
+    const res = await makeCodeApp({
+      text,
+      lang: lang ?? talkRef.current?.state.lang ?? startLang(),
+      signal,
+      onParts: (lines) => !signal.aborted && setCodeParts(lines),
+      onStage: (now) => {
+        if (!signal.aborted) stage.current = now;
+      },
+    });
+    if (signal.aborted) return { ok: false, code: "ABORTED" };
     if (res.ok) {
-      keepCodeApp(res.made);
-      rememberApp(res.made.id);
-      setRecents(recordRecentApp({ id: res.made.id, name: res.made.name, lang: res.made.lang, kind: "code" }));
-      window.history.pushState({}, "", `/a/${res.made.id}`);
-      document.title = res.made.name || "Walkup";
-      setCode({ made: res.made, roll: true });
+      readyCode.current = res.made;
       return { ok: false, code: "CODE_APP" };
     }
+    // Over the limit, impossible, or not our language: the other engine can't change that
+    if (FINAL_CODES.has(res.code)) return res;
     setCodeParts([]);
-    return makeFromText(text, lang, null, undefined, { spoken: true });
+    stage.current = null;
+    return old();
+  }, []);
+
+  const openCode = useCallback(() => {
+    const made = readyCode.current;
+    readyCode.current = null;
+    if (!made) return;
+    keepCodeApp(made);
+    rememberApp(made.id);
+    setRecents(recordRecentApp({ id: made.id, name: made.name, lang: made.lang, kind: "code" }));
+    window.history.pushState({}, "", `/a/${encodeURIComponent(made.id)}`);
+    document.title = made.name || "Walkup";
+    setCode({ made, roll: true });
   }, []);
 
   if (!talkRef.current) {
@@ -121,7 +144,8 @@ export function ShopScreen({ appId, publicOrigin, onNavigate }: ShopScreenProps)
       ear: new ShopEar(),
       hear: (p, signal) => hearAudioPiece(p.blob, p.mime, p.durationMs, signal),
       paint: paintText,
-      make: (text, lang) => makeWithCode(text, lang),
+      make: makeWithCode,
+      openCode,
       tell: (o) => tellApp(o),
       prompt: playPrompt,
       say,
@@ -141,8 +165,9 @@ export function ShopScreen({ appId, publicOrigin, onNavigate }: ShopScreenProps)
         rememberApp(id);
         setRecents(recordRecentApp({ id, name: doc.name, lang: doc.lang, kind: "spec", replacesId }));
         const path = `/a/${id}`;
-        if (window.location.pathname === "/") window.history.pushState({}, "", path);
-        else window.history.replaceState({}, "", path);
+        // A changed app takes the place of the old one. A new app is a new page, so Back finds the one before.
+        if (replacesId) window.history.replaceState({}, "", path);
+        else if (window.location.pathname !== path) window.history.pushState({}, "", path);
         applyAppDocumentHead(id, doc);
       },
     };
@@ -159,6 +184,11 @@ export function ShopScreen({ appId, publicOrigin, onNavigate }: ShopScreenProps)
   useWakeLock(s.listening || s.phase === "hearing" || s.phase === "making" || (s.busy && s.phase !== "open"));
 
   const open = s.phase === "open";
+  // Making another app from inside one: the shutter comes down again
+  const closing = s.phase === "making" || s.phase === "hearing";
+  useEffect(() => {
+    if (closing) setShutterGone(false);
+  }, [closing]);
   useEffect(() => {
     if (!open) {
       setRaised(false);
@@ -174,9 +204,14 @@ export function ShopScreen({ appId, publicOrigin, onNavigate }: ShopScreenProps)
   }, [open]);
 
   useEffect(() => {
-    if (appId === null) return;
+    if (appId === null) {
+      // Back to the first screen: nothing of the old app stays on it
+      setCode(null);
+      setMissing(false);
+      return;
+    }
     let live = true;
-    void findCodeApp(appId).then((made) => (made ? made : null)).then((made) => {
+    void findCodeApp(appId).then((made) => {
       if (!live) return;
       if (made) {
         rememberApp(made.id);
@@ -226,6 +261,7 @@ export function ShopScreen({ appId, publicOrigin, onNavigate }: ShopScreenProps)
     buzz(10);
     if (example) void stopExample();
     else talk.tap();
+    setLangsOpen(false);
   }, [talk, example, stopExample]);
 
   const showExample = useCallback(async () => {
@@ -238,6 +274,20 @@ export function ShopScreen({ appId, publicOrigin, onNavigate }: ShopScreenProps)
     if (talk.uses(io) && talk.state.saved) await talk.start();
     if (talk.uses(io)) await stopExample();
   }, [talk, stopExample]);
+
+  // Runs from recordings on this phone, so it works when nothing else does
+  const tryExample = useCallback(() => {
+    if (appId === null && !code && !talk.state.app) return void showExample();
+    unlockAudioSession();
+    exampleWanted = true;
+    setCode(null);
+    onNavigate("/");
+  }, [appId, code, talk, showExample, onNavigate]);
+  useEffect(() => {
+    if (!exampleWanted || appId !== null) return;
+    exampleWanted = false;
+    void showExample();
+  }, []);
 
   const openDetails = useCallback(() => setDetails({ pending: talk.handOver() }), [talk]);
   const closeDetails = useCallback(() => {
@@ -257,11 +307,12 @@ export function ShopScreen({ appId, publicOrigin, onNavigate }: ShopScreenProps)
           setCode(null);
           onNavigate("/");
         }}
+        onExample={tryExample}
         onChanged={(next) => {
           keepCodeApp(next);
           rememberApp(next.id);
           setRecents(recordRecentApp({ id: next.id, name: next.name, lang: next.lang, kind: "code", replacesId: code.made.id }));
-          window.history.replaceState({}, "", `/a/${next.id}`);
+          window.history.replaceState({}, "", `/a/${encodeURIComponent(next.id)}`);
           setCode({ made: next, roll: false });
         }}
       />
@@ -300,6 +351,9 @@ export function ShopScreen({ appId, publicOrigin, onNavigate }: ShopScreenProps)
   const word = s.phase === "closed" ? words.talk : "";
   const caption = s.caption && (s.caption.by === "person" ? lastWords(s.caption.text) : s.caption.text);
   const long = (caption?.length ?? 0) > 70;
+  const sheet = s.phase !== "hearing" && s.phase !== "making" && typing === null && (langsOpen || s.unsupported);
+  const first = s.phase === "closed" && appId === null && typing === null && !sheet;
+  const card = !sheet && !example && (s.impossible !== null || s.trouble !== null || s.micProblem !== null);
 
   return (
     <main class="sh" lang={s.lang} data-phase={s.phase} data-saved={s.saved ? "yes" : "no"} data-listening={s.listening ? "yes" : "no"}>
@@ -349,19 +403,63 @@ export function ShopScreen({ appId, publicOrigin, onNavigate }: ShopScreenProps)
           lines={s.phase === "making" && codeParts.length > 0 ? codeParts : s.lines}
           talking={s.phase !== "closed"}
           up={open}
-          recents={appId === null && !s.busy && typing === null && !s.retryText ? recents : undefined}
+          recents={first && !s.busy && !s.retryText && !card ? recents : undefined}
           onOpenRecent={(id) => onNavigate(`/a/${encodeURIComponent(id)}`)}
         />
       )}
 
+      {first && (
+        <button type="button" class="sh-langs-open" onClick={() => setLangsOpen(true)} data-testid="shop-langs">{words.langs}</button>
+      )}
+      {sheet && (
+        <LanguagesSheet
+          words={words}
+          lang={s.lang}
+          notOurs={s.unsupported}
+          onPick={(code) => {
+            stopVoice();
+            talk.setLang(code);
+            setLangsOpen(false);
+          }}
+          onClose={() => {
+            stopVoice();
+            if (s.unsupported) talk.setLang(s.lang);
+            setLangsOpen(false);
+          }}
+        />
+      )}
+
       <div class="sh-talk">
-        {s.caption && (
+        {s.phase === "making" && !example && <WaitLine key={talk.madeSince} words={words} stage={() => stage.current} canAdd={s.canAdd} />}
+        {card && s.impossible && (
+          <ImpossibleCard
+            words={words}
+            {...s.impossible}
+            onTake={() => {
+              unlockAudioSession();
+              buzz(10);
+              void talk.takeOffer();
+            }}
+          />
+        )}
+        {card && s.trouble && <TroubleCard words={words} kind={s.trouble} onExample={tryExample} />}
+        {card && s.micProblem && (
+          <MicHelpCard
+            words={words}
+            problem={s.micProblem}
+            onType={() => {
+              talk.leave();
+              setTyping("");
+            }}
+          />
+        )}
+        {s.caption && !card && !sheet && (s.phase !== "making" || example) && (
           <div key={`${s.caption.by}${s.caption.by === "app" ? s.caption.text : ""}`} class={`sh-say ${s.caption.by === "app" ? "sh-say--app" : ""} ${long ? "sh-say--long" : ""}`} aria-live="polite" data-testid="shop-say">
             <span>{caption}</span>
           </div>
         )}
         {s.share && <SendButton share={s.share} lang={s.lang} />}
-        {s.phase === "closed" && !s.busy && s.retryText && (
+        {s.phase === "closed" && !s.busy && !sheet && s.retryText && s.trouble !== "limit" && (
           <button
             type="button"
             class="sh-retry"
@@ -375,7 +473,8 @@ export function ShopScreen({ appId, publicOrigin, onNavigate }: ShopScreenProps)
             {words.tryAgain}
           </button>
         )}
-        <button type="button" class="sh-mic" onClick={tap} aria-label={s.listening ? words.stop : words.talk} aria-pressed={s.listening} data-testid="shop-mic">
+        {s.listening && !example && <span class="sh-tapdone" data-testid="tap-when-done">{words.tapWhenDone}</span>}
+        <button type="button" class="sh-mic" onClick={tap} aria-label={s.listening ? words.tapWhenDone : words.talk} aria-pressed={s.listening} data-testid="shop-mic">
           <span ref={ring} class="sh-ring" />
           {s.phase === "making" && <span class="sh-spin" />}
           {s.listening ? (
@@ -386,7 +485,7 @@ export function ShopScreen({ appId, publicOrigin, onNavigate }: ShopScreenProps)
         </button>
       </div>
 
-      {s.phase === "closed" && !s.busy && appId === null && typing === null && (
+      {first && !s.busy && (
         <>
           <button type="button" class="sh-side sh-side--l" onClick={() => setTyping("")} data-testid="shop-type">{words.type}</button>
           <button type="button" class="sh-side sh-side--r" onClick={() => void showExample()} data-testid="shop-example">{words.example}</button>
@@ -414,22 +513,16 @@ export function ShopScreen({ appId, publicOrigin, onNavigate }: ShopScreenProps)
       )}
       {example && <div class="sh-tag">{words.example}</div>}
       {typing !== null && (
-        <form
-          class="sh-type"
-          onSubmit={(e) => {
-            e.preventDefault();
-            const text = typing.trim();
-            if (!text) return;
+        <TypeForm
+          words={words}
+          text={typing}
+          onText={setTyping}
+          onBack={() => setTyping(null)}
+          onDone={(text) => {
             setTyping(null);
             void talk.typed(text);
           }}
-        >
-          <textarea autofocus value={typing} onInput={(e) => setTyping(e.currentTarget.value)} aria-label={words.type} maxLength={2000} />
-          <div>
-            <button type="button" onClick={() => setTyping(null)}>{words.back}</button>
-            <button type="submit" disabled={!typing.trim()}>{words.done}</button>
-          </div>
-        </form>
+        />
       )}
     </main>
   );
