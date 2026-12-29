@@ -34,10 +34,12 @@ HARD RULES
 7. All arithmetic in JavaScript, from the saved records, every time you draw: Number(x) on every value, never add strings, Math.round for rupees. Never write a total into the HTML by hand.
 8. Every total on screen is an element with data-total="<short english key>" and data-value="<the plain number>"; set both every time you draw. The main one also has data-main.
 9. Money due: whenever someone owes money (a bill, rent, fees, a share of a split, dues, a customer's credit), show that amount in red and give a button that calls host.qr(amount, label) with exactly that amount. An action that makes a bill or collects dues calls host.qr(amount, label) itself with the exact amount due, and so does the action that tells what someone owes, when they owe more than 0. Never call host.qr with 0 or with a number different from the one shown.
-10. Save everything: start with  let data = (await host.load()) || { ...empty... };  then fill in any missing fields with defaults. After every change: await host.save(data); then draw. Records are plain objects in arrays, each with id (Date.now()+Math.random()) and at (new Date().toISOString()). If they already told you facts (names, prices, amounts, who paid, dates), the starting data holds them, so the app opens with their records in it; never invent any they did not say.
+10. Save everything: start with  let data = (await host.load()) || { ...empty... };  then fill in any missing fields with defaults. After every change: await host.save(data); then draw. Records are plain objects in arrays, each with id (Date.now()+Math.random()) and at (new Date().toISOString()). If they already told you facts (names, opening balances, prices, amounts, who paid, dates), the starting data MUST hold every one of them, so the app opens with their records in it; never invent any they did not say.
 11. Everything the app can do is one action given to host.actions once at start. The buttons call the same run functions with the same params. Always include: an action that says the main numbers aloud with host.say (for questions like "how much in total?" or "who still owes?"), and an action that removes the last record (undo). After each action, host.say one short sentence in the person's language saying what happened, with the number.
 12. Draw the page at once with empty data; never wait for anything else. Write the visible headings, labels and buttons in the HTML body, before the <script>, so the screen has its shape before any code runs.
-13. Keep it short: under 300 lines, no comments.
+13. The numbers they say win. Every amount, count, quantity, price or number of points a person might say is a number param of its action. A fixed value you put in (a price, points for a task, a usual fee) is only the default when they do not say one.
+14. One action for each kind of thing they will tell you (an order, an advance or part payment against it, a delivery, a reading, a payment). A payment or advance from someone lowers what that person owes; it never makes a new bill. Something that can be about another day ("yesterday", a date) gets an optional date param, today when left out.
+15. Keep it short: under 300 lines, no comments.
 
 THE HOST OBJECT (already defined in the page; use exactly this)
 host.actions([{ name, when, params, run }])
@@ -79,7 +81,7 @@ export function changeMessages(o: { text: string; lang: string; today: string; c
     { role: "system", content: BUILD_RULES },
     {
       role: "user",
-      content: `The person's language: ${langName(o.lang)}. Today is ${o.today}.\nThis is their app now:\n${o.code}\n\nThey asked for a change, out loud:\n«${o.text}»\n\nWrite the whole new app with that change. Keep everything they did not ask to change. Their saved records must keep working: the new code loads the data the old code saved, so never rename or remove fields or arrays; add new ones with defaults. Keep the same data-total keys for the same totals.`,
+      content: `The person's language: ${langName(o.lang)}. Today is ${o.today}.\nThis is their app now:\n${o.code}\n\nThey asked for a change, out loud:\n«${o.text}»\n\nWrite the whole new app with that change. Keep everything they did not ask to change. Their saved records must keep working: the new code loads the data the old code saved, so never rename or remove fields or arrays; add new ones with defaults. Keep the same data-total keys for the same totals: with the same records, every old total must show the same number as before. If the change is meant to alter how a total is worked out (a new target, a new price), give that total a new data-total key.`,
     },
   ];
 }
