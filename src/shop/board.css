@@ -521,6 +521,12 @@
   margin-block: -0.1em -0.2em;
 }
 
+/* Letters hang under letters here, and would touch the line below */
+.sb-root .sb-row-name:is(:lang(kn), :lang(te), :lang(ml), :lang(or)) {
+  line-height: 1.16;
+  margin-bottom: -0.04em;
+}
+
 /* Timer layout */
 .sb-timer-frame {
   flex: 1 1 auto;
