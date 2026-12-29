@@ -23,7 +23,7 @@ import { QrScreen, SendButton, savedUpiId, UpiForm } from "./Helpers";
 import { getShopWords, startLang } from "./words";
 import type { MakeResult, PaintedLine } from "../lib/api";
 import { CodeScreen } from "../code/CodeScreen";
-import { canCodeBuild } from "../code/build";
+import { useOldEngine } from "../code/build";
 import { makeCodeApp, type MadeCode } from "../code/make";
 import { findCodeApp, keepCodeApp } from "../code/store";
 import "./shop.css";
@@ -89,27 +89,27 @@ export function ShopScreen({ appId, publicOrigin, onNavigate }: ShopScreenProps)
   const [codeParts, setCodeParts] = useState<PaintedLine[]>([]);
   const codeJob = useRef<{ text: string; abort: AbortController } | null>(null);
 
-  /** Today's engine runs first; for requests it cannot build offline, GLM writes a sandboxed code app instead. */
+  /** Old engine only when each person has one fixed amount (like tenants); everything else goes to GLM code (retrying twice before fallback). */
   const makeWithCode = useCallback(async (text: string, lang: string | null): Promise<MakeResult> => {
-    const oldRes = await makeFromText(text, lang, null, undefined, { spoken: true });
-    if (oldRes.ok && oldRes.reply.outcome === "cannot" && canCodeBuild(text)) {
-      codeJob.current?.abort.abort();
-      const abort = new AbortController();
-      codeJob.current = { text, abort };
-      setCodeParts([]);
-      const res = await makeCodeApp({ text, lang: lang ?? startLang(), signal: abort.signal, onParts: (lines) => !abort.signal.aborted && setCodeParts(lines) });
-      if (abort.signal.aborted) return { ok: false, code: "ABORTED" };
-      if (res.ok) {
-        keepCodeApp(res.made);
-        rememberApp(res.made.id);
-        window.history.pushState({}, "", `/a/${res.made.id}`);
-        document.title = res.made.name || "Walkup";
-        setCode({ made: res.made, roll: true });
-        return { ok: false, code: "CODE_APP" };
-      }
-      setCodeParts([]);
+    if (useOldEngine(text)) {
+      return makeFromText(text, lang, null, undefined, { spoken: true });
     }
-    return oldRes;
+    codeJob.current?.abort.abort();
+    const abort = new AbortController();
+    codeJob.current = { text, abort };
+    setCodeParts([]);
+    const res = await makeCodeApp({ text, lang: lang ?? startLang(), signal: abort.signal, onParts: (lines) => !abort.signal.aborted && setCodeParts(lines) });
+    if (abort.signal.aborted) return { ok: false, code: "ABORTED" };
+    if (res.ok) {
+      keepCodeApp(res.made);
+      rememberApp(res.made.id);
+      window.history.pushState({}, "", `/a/${res.made.id}`);
+      document.title = res.made.name || "Walkup";
+      setCode({ made: res.made, roll: true });
+      return { ok: false, code: "CODE_APP" };
+    }
+    setCodeParts([]);
+    return makeFromText(text, lang, null, undefined, { spoken: true });
   }, []);
 
   if (!talkRef.current) {

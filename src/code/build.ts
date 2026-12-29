@@ -78,6 +78,7 @@ export type PickReply =
   | { do: "run"; steps: Array<{ name: string; params: Record<string, unknown> }>; summary?: string }
   | { do: "query"; fn: string }
   | { do: "undo" }
+  | { do: "noop" }
   | { do: "change" }
   | { do: "ask"; question: string };
 
@@ -90,6 +91,7 @@ export async function pickAction(o: {
   data?: unknown;
   lastSaved?: string | null;
   queryError?: { fn: string; error: string } | null;
+  seed?: boolean;
 }): Promise<{ ok: true; reply: PickReply | null } | { ok: false; code: string }> {
   try {
     const res = await fetch("/api/code/pick", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(o) });
@@ -148,12 +150,19 @@ export function isUndoSpeech(text: string): boolean {
   return hasUndo;
 }
 
-const NEEDS_NETWORK_OR_HARDWARE_RE =
-  /(?:\blive\b.*(?:score|cricket|ipl|weather|rain|train|pnr|stock|share\s*price|news|map|gps|location)|\bweather\b|\bforecast\b|\bbattery\b|\bsms\b|\bphotos?\b|\bcamera\b|\bscan\b|\bslack\b|\be-?mails?\b|\bwebsite\b|\bserver\b|\bsync\b|\blog\s?in\b|\bgoogle\b|\bonline\b|\binternet\b|\btelegram\b|\bbluetooth\b|\bgps\b|लाइव|मौसम|बैटरी|फ़ोटो|फोटो|कैमरा|कॅमेरा|ईमेल|इंटरनेट|ऑनलाइन|వాతావరణం|లైవ్|ব্যাটারি|ছবি|ফটো|ক্যামেরা|ইন্টারনেট|போட்டோ|புகைப்பட|கேமரா|இணைய|ఫోటో|కెమెరా|ఇంటర్నెట్|ಫೋಟೋ|ಕ್ಯಾಮೆರಾ|ಇಂಟರ್ನೆಟ್|ഫോട്ടോ|ക്യാമറ|ഇന്റർനെറ്റ്|ફોટ|કેમેરા|ઇન્ટરનેટ|ਫੋਟੋ|ਕੈਮਰ|ਇੰਟਰਨੈੱਟ|ଫଟୋ|କ୍ୟାମେରା|ଇଣ୍ଟରନେଟ)/iu;
+const FIXED_PER_PERSON_RE =
+  /(?:\btenants?\b|\brent(?:al|ing|ed|s)?\b|\bpg\b|\bhostel\b|\bmaintenance\b|\btuition\b|\bcoaching\b|किराएदार|किराया|भाड़े|भाडं|भाडे|ભાડું|ભાડે|வாடகை|అద్దె|ಬಾಡಿಗೆ|വാടക|ভাড়া|ଭଡ଼ା|ਕਿਰਾਇਆ|ट्यूशन|ટ્યુશન|ட்யூஷன்|ట్యూషన్|ಟ್ಯೂಷನ್|ട്യൂഷൻ|টিউশন|ଟିଉସନ|ਟਿਊਸ਼ਨ|मेंटेनेंस|सोसाइटी)/iu;
 
-/** True when a request today's engine returned "cannot" on can still work offline in the sandbox. */
-export function canCodeBuild(text: string): boolean {
-  return !NEEDS_NETWORK_OR_HARDWARE_RE.test(text);
+const NOT_FIXED_PER_PERSON_RE =
+  /(?:\bbottles?\b|\bcups?\b|\blitres?\b|\bliters?\b|\bkg\b|\bkilo|\bgrams?\b|\bplates?\b|\bpieces?\b|\bparts?\b|\blabou?r\b|\bcredit\b|\budhaa?r\b|\bloans?\b|\binterest\b|\bemi\b|\binstall?ment|\bexpenses?\b|\bsplit\b|\btrip\b|\bgame\b|\bquiz\b|\bcricket\b|\bscore|\bpoints?\b|\bmarks?\b|\btest\b|\bstudy\b|\btablets?\b|\bmedicine|\bbp\b|\bsugar\b|\bwater\b|\bsteps?\b|\bleave\b|\bmilk\b|\bmaid\b|बोतल|कप|लीटर|किलो|उधार|ऋण|लोन|ब्याज|किस्त|खर्चा|यात्रा|पॉइंट|गुण|नंबर|गोळी|छुट्टी|दूध|বিস্কুট|চা|ଋଣ|ସୁଧ|செலவு|பாதயாத்திரை|ఖర్చు|പാൽ|ലീവ്)/iu;
+
+/**
+ * True only when the request is a simple fixed-amount-per-person list (such as tenants
+ * with monthly rent, PG/hostel rent, society maintenance, or fixed monthly tuition).
+ * Everything else goes to the GLM code engine.
+ */
+export function useOldEngine(text: string): boolean {
+  return FIXED_PER_PERSON_RE.test(text) && !NOT_FIXED_PER_PERSON_RE.test(text);
 }
 
 const decode = (s: string) =>

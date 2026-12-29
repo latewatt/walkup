@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { extractHtml, staticProblems, type PickAction } from "../server/code-prompt.js";
 import { checkPick, checkQueryFn, signCode, titleOf } from "../server/code-route.js";
 import { glmCostInr } from "../server/glm.js";
-import { canCodeBuild, isUndoSpeech, partsSoFar } from "../src/code/build.js";
+import { isUndoSpeech, partsSoFar, useOldEngine } from "../src/code/build.js";
+import { makeCodeApp } from "../src/code/make.js";
 
 const actions: PickAction[] = [
   { name: "उधार दिया", when: "credit given", params: { name: { type: "text" }, amount: { type: "number" } } },
@@ -83,10 +84,11 @@ describe("code apps: read-only query and undo", () => {
     expect(checkQueryFn("")).toBeNull();
   });
 
-  it("checks query, undo, summary and data-backed names in checkPick", () => {
+  it("checks query, undo, noop, summary and data-backed names in checkPick", () => {
     expect(checkPick({ do: "query", fn: "return '₹250';" }, actions)).toEqual({ do: "query", fn: "return '₹250';" });
     expect(checkPick({ do: "query", fn: "host.save({})" }, actions)).toBeNull();
     expect(checkPick({ do: "undo" }, actions)).toEqual({ do: "undo" });
+    expect(checkPick({ do: "noop" }, actions)).toEqual({ do: "noop" });
     expect(
       checkPick(
         {
@@ -120,12 +122,32 @@ describe("code apps: read-only query and undo", () => {
     expect(isUndoSpeech("शर्मा जी ने 200 रुपये दिए")).toBe(false);
   });
 
-  it("allows offline requests that the spec engine refuses, but keeps network/hardware requests out", () => {
-    expect(canCodeBuild("Keep the score of our Durga Puja quiz for four teams")).toBe(true);
-    expect(canCodeBuild("माझी दोन नातवंडं आहेत, त्यांच्याबरोबर पाढे म्हणायचा खेळ खेळायचा आहे.")).toBe(true);
-    expect(canCodeBuild("मला रोज तीन गोळ्या घ्यायच्या असतात — सकाळी बीपीची, दुपारी शुगरची")).toBe(true);
-    expect(canCodeBuild("Show me today's live weather forecast")).toBe(false);
-    expect(canCodeBuild("Send an automatic SMS when my battery is low")).toBe(false);
-    expect(canCodeBuild("लाइव क्रिकेट स्कोर बताओ")).toBe(false);
+  it("uses the old engine only for fixed-amount-per-person requests like tenants", () => {
+    expect(useOldEngine("मेरे दो tenant हैं, Rahul और Vishal। Rahul का rent 8000, Vishal का 9500।")).toBe(true);
+    expect(useOldEngine("મારી પાસે ત્રણ રૂમ ભાડે આપેલા છે. દર મહિને કોણે ભાડું આપ્યું")).toBe(true);
+    expect(useOldEngine("నేను ఇంట్లో పిల్లలకు ట్యూషన్ చెప్తాను, ఒక్కొక్కరికి నెలకు 800 రూపాయలు")).toBe(true);
+    expect(useOldEngine("एक बोतल चालीस रुपये की। आज शर्मा जी को तीन बोतल दी, वर्मा जी को दो")).toBe(false);
+    expect(useOldEngine("मेरी किराने की दुकान है, लोग उधार ले जाते हैं")).toBe(false);
+    expect(useOldEngine("Keep the score of our Durga Puja quiz for four teams")).toBe(false);
+    expect(useOldEngine("माझी दोन नातवंडं आहेत, त्यांच्याबरोबर पाढे म्हणायचा खेळ खेळायचा आहे.")).toBe(false);
+    expect(useOldEngine("मला रोज तीन गोळ्या घ्यायच्या असतात — सकाळी बीपीची, दुपारी शुगरची")).toBe(false);
+  });
+
+  it("retries /api/code/build twice on transient failure before giving up", async () => {
+    let calls = 0;
+    const res = await makeCodeApp({
+      text: "एक बोतल चालीस रुपये की। आज शर्मा जी को तीन बोतल दी",
+      lang: "hi-IN",
+      build: async () => {
+        calls += 1;
+        if (calls < 3) return { ok: false, code: "MODEL_FAILED" };
+        return { ok: true, html: "<!doctype html><html><body></body></html>", sig: "sig", problems: [], name: "बोतल" };
+      },
+      check: async () => ({ ok: true, errors: [], actions: [] }),
+      save: async () => ({ ok: true, id: "abc123" }),
+    });
+    expect(calls).toBe(3);
+    expect(res.ok).toBe(true);
+    if (res.ok) expect(res.made.seedText).toBe("एक बोतल चालीस रुपये की। आज शर्मा जी को तीन बोतल दी");
   });
 });

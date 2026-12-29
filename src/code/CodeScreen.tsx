@@ -83,7 +83,7 @@ export function CodeScreen({ made, onNew, onChanged, rollUp, parts }: Props) {
   const voice = useRef<Promise<void>>(Promise.resolve());
   const [caption, setCaption] = useState<{ text: string; by: "app" | "person" } | null>(null);
   const [listening, setListening] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState(Boolean(made.seedText));
   const [qr, setQr] = useState<{ name: string; amount: number; link: string; id: string } | null>(null);
   const [upiFor, setUpiFor] = useState<{ amount: number; label: string } | null>(null);
   const [share, setShare] = useState<{ name: string; text: string; clip: Blob | null } | null>(null);
@@ -94,6 +94,8 @@ export function CodeScreen({ made, onNew, onChanged, rollUp, parts }: Props) {
   const undoStack = useRef<Array<{ data: unknown; summary: string }>>([]);
   const lastSaved = useRef<string | null>(null);
   const runSaid = useRef<string[] | null>(null);
+  const seededRef = useRef(false);
+  const suppressQrRef = useRef(false);
 
   const speak = useCallback(
     (text: string) => {
@@ -122,6 +124,7 @@ export function CodeScreen({ made, onNew, onChanged, rollUp, parts }: Props) {
     const el = box.current;
     if (!el) return;
     el.replaceChildren();
+    let cancelled = false;
     const mounted = mountApp(el, {
       html: made.html,
       lang: made.lang,
@@ -132,17 +135,68 @@ export function CodeScreen({ made, onNew, onChanged, rollUp, parts }: Props) {
           if (runSaid.current) runSaid.current.push(clean);
           void speak(clean);
         },
-        qr: (amount, label) => showQr(Math.round(Number(amount)), label ?? ""),
+        qr: (amount, label) => {
+          if (suppressQrRef.current) return;
+          showQr(Math.round(Number(amount)), label ?? "");
+        },
         remind: (name, text) => setShare({ name: String(name).slice(0, 60), text: String(text).slice(0, 600), clip: null }),
       },
     });
     app.current = mounted;
-    mounted.ready.catch(() => setBroken(true));
+    mounted.ready
+      .then(async (actions) => {
+        if (cancelled || !made.seedText || seededRef.current) return;
+        seededRef.current = true;
+        suppressQrRef.current = true;
+        setBusy(true);
+        try {
+          const screen = (await mounted.snapshot().catch(() => null))?.text ?? "";
+          const savedData = await localStore(made.id).load().catch(() => null);
+          if (cancelled) return;
+          const picked = await pickAction({
+            text: made.seedText,
+            lang: made.lang,
+            title: made.name,
+            actions,
+            screen,
+            data: savedData,
+            seed: true,
+          });
+          if (cancelled || !picked.ok || picked.reply?.do !== "run") return;
+          const beforeJson = JSON.stringify(savedData);
+          runSaid.current = [];
+          try {
+            for (const step of picked.reply.steps) {
+              if (cancelled) return;
+              const r = await mounted.run(step.name, step.params);
+              if (!r.ok) break;
+            }
+          } finally {
+            const spoken = runSaid.current ?? [];
+            runSaid.current = null;
+            const afterData = await localStore(made.id).load().catch(() => null);
+            if (!cancelled && JSON.stringify(afterData) !== beforeJson) {
+              const summary = spoken.join(" ").trim() || picked.reply.summary || words.saved;
+              undoStack.current.push({ data: savedData, summary });
+              if (undoStack.current.length > 20) undoStack.current.shift();
+              lastSaved.current = summary;
+              if (spoken.length === 0) await speak(summary);
+            }
+          }
+        } finally {
+          suppressQrRef.current = false;
+          if (!cancelled) setBusy(false);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setBroken(true);
+      });
     return () => {
+      cancelled = true;
       mounted.destroy();
       if (app.current === mounted) app.current = null;
     };
-  }, [made.id, made.html, made.lang, mountSeq, speak, showQr]);
+  }, [made.id, made.html, made.lang, made.name, made.seedText, mountSeq, speak, showQr, words.saved]);
 
   useEffect(() => {
     if (up) return;
@@ -273,6 +327,9 @@ export function CodeScreen({ made, onNew, onChanged, rollUp, parts }: Props) {
         if (reply.do === "change") {
           lastSaved.current = null;
           return await change(said);
+        }
+        if (reply.do === "noop") {
+          return;
         }
         if (reply.do === "undo") {
           await undoLast();

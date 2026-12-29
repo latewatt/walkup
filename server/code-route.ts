@@ -200,6 +200,7 @@ export type PickReply =
   | { do: "run"; steps: Array<{ name: string; params: Record<string, unknown> }>; summary?: string }
   | { do: "query"; fn: string }
   | { do: "undo" }
+  | { do: "noop" }
   | { do: "change" }
   | { do: "ask"; question: string };
 
@@ -264,6 +265,7 @@ export function checkPick(raw: unknown, actions: PickAction[], screen = "", data
     : [];
   if (r.do === "change") return { do: "change" };
   if (r.do === "undo") return { do: "undo" };
+  if (r.do === "noop") return { do: "noop" };
   if (r.do === "query") {
     const fn = checkQueryFn(r.fn);
     return fn ? { do: "query", fn } : null;
@@ -322,6 +324,7 @@ export function createPickHandler(deps: CodeRouteDeps) {
     const data = body.data === undefined ? null : body.data;
     const dataJson = JSON.stringify(data).slice(0, 6000);
     const lastSaved = str(body.lastSaved, 200) || null;
+    const seed = body.seed === true;
     const rawQErr = body.queryError && typeof body.queryError === "object" ? (body.queryError as Record<string, unknown>) : null;
     const queryError =
       rawQErr && typeof rawQErr.fn === "string" && typeof rawQErr.error === "string"
@@ -332,7 +335,7 @@ export function createPickHandler(deps: CodeRouteDeps) {
     const glm = deps.glm ?? streamGlm;
     let cost = 0;
     try {
-      const messages = pickMessages({ text, lang, today: (deps.today ?? istToday)(), title: str(body.title, 80), actions, screen, data, lastSaved, queryError });
+      const messages = pickMessages({ text, lang, today: (deps.today ?? istToday)(), title: str(body.title, 80), actions, screen, data, lastSaved, queryError, seed });
       let reply: PickReply | null = null;
       for (let i = 0; i < 2 && !reply; i += 1) {
         const res = await glm({ messages, maxTokens: 1200, temperature: i === 0 ? 0 : 0.2, reasoningEffort: "low", timeoutMs: 12_000 });
@@ -342,6 +345,9 @@ export function createPickHandler(deps: CodeRouteDeps) {
         } catch {
           reply = null;
         }
+      }
+      if (seed && reply && reply.do !== "run" && reply.do !== "noop") {
+        reply = { do: "noop" };
       }
       deps.log("/api/code/pick", cost, performance.now() - start, reply ? "OK" : "NO_PICK", reply?.do);
       return c.json({ ok: true, reply });

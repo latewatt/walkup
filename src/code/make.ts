@@ -9,6 +9,8 @@ export interface MadeCode {
   name: string;
   lang: string;
   actions: ActionInfo[];
+  /** Opening or change sentence to pass through the picker once after mount. Never stored on disk. */
+  seedText?: string;
 }
 
 export type MakeCodeResult = { ok: true; made: MadeCode } | { ok: false; code: string };
@@ -49,6 +51,17 @@ export async function makeCodeApp(o: MakeCodeOptions): Promise<MakeCodeResult> {
   };
   const body = { text: o.text, lang: o.lang, ...(o.change ? { code: o.change.html } : {}) };
 
+  const NO_RETRY = new Set(["ABORTED", "VISITOR_CAP", "GLOBAL_CAP", "EMPTY_INPUT", "TEXT_TOO_LONG", "INVALID_JSON"]);
+  const buildWithRetries = async (req: Parameters<typeof build>[0]): Promise<BuildResult> => {
+    let last: BuildResult = { ok: false, code: "MODEL_FAILED" };
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      if (o.signal?.aborted) return { ok: false, code: "ABORTED" };
+      last = await build(req, paint, o.signal);
+      if (last.ok || NO_RETRY.has(last.code)) return last;
+    }
+    return last;
+  };
+
   const tryOne = async (res: BuildResult): Promise<{ res: BuildResult; problems: string[]; actions: ActionInfo[] }> => {
     if (!res.ok) return { res, problems: [], actions: [] };
     if (res.problems.length > 0) return { res, problems: res.problems, actions: [] };
@@ -56,13 +69,13 @@ export async function makeCodeApp(o: MakeCodeOptions): Promise<MakeCodeResult> {
     return { res, problems: found.ok ? [] : found.errors, actions: found.actions };
   };
 
-  let first = await tryOne(await build(body, paint, o.signal));
+  let first = await tryOne(await buildWithRetries(body));
   if (!first.res.ok) return { ok: false, code: first.res.code };
   if (first.problems.length > 0) {
     // What the check found is about the code only: sample values, never anyone's records
     console.warn("[walkup] app check, try 1:", first.problems);
     if (o.signal?.aborted) return { ok: false, code: "ABORTED" };
-    first = await tryOne(await build({ ...body, fix: { html: first.res.html, problems: first.problems } }, paint, o.signal));
+    first = await tryOne(await buildWithRetries({ ...body, fix: { html: first.res.html, problems: first.problems } }));
     if (!first.res.ok) return { ok: false, code: first.res.code };
     if (first.problems.length > 0) {
       console.warn("[walkup] app check, try 2:", first.problems);
@@ -72,5 +85,5 @@ export async function makeCodeApp(o: MakeCodeOptions): Promise<MakeCodeResult> {
   const { html, sig, name } = first.res;
   const kept = await save(html, sig, o.lang);
   if (!kept.ok) return { ok: false, code: kept.code };
-  return { ok: true, made: { id: kept.id, html, name, lang: o.lang, actions: first.actions } };
+  return { ok: true, made: { id: kept.id, html, name, lang: o.lang, actions: first.actions, seedText: o.text } };
 }

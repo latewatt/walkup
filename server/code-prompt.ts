@@ -19,6 +19,25 @@ export function langName(lang: string | null | undefined): string {
   return LANG_NAMES[(lang ?? "hi").slice(0, 2).toLowerCase()] ?? "Hindi";
 }
 
+export const TYPE_LABELS: Record<string, string> = {
+  hi: "लिखें",
+  mr: "लिहा",
+  bn: "লিখুন",
+  gu: "લખો",
+  pa: "ਲਿਖੋ",
+  od: "ଲେଖ",
+  or: "ଲେଖ",
+  ta: "எழுது",
+  te: "టైప్",
+  kn: "ಟೈಪ್",
+  ml: "എഴുതുക",
+  en: "Type",
+};
+
+export function typeLabel(lang: string | null | undefined): string {
+  return TYPE_LABELS[(lang ?? "hi").slice(0, 2).toLowerCase()] ?? "लिखें";
+}
+
 /** The rules every app is written to. One copy, so the long part is cached between calls. */
 export const BUILD_RULES = `You build one small phone app for a person in India who does not use computers. They said out loud what they need. You write the whole app as ONE HTML file. It must work the first time.
 
@@ -27,16 +46,19 @@ Reply with the HTML file only: start with <!doctype html> and end with </html>. 
 HARD RULES
 1. Plain JavaScript and CSS inside the file. No libraries, no imports, no external URLs of any kind (no fonts, images, CDNs, links). Never use fetch, XMLHttpRequest, WebSocket, localStorage, sessionStorage, indexedDB, document.cookie, eval, new Function, alert, confirm, prompt, window.open, <form>, <a href>. The app runs in a sandbox with no network and no storage of its own; any of these breaks it.
 2. Every word on screen is in the person's language (given below), in simple everyday words that a shopkeeper or a grandmother uses. No English or tech words unless the person used them. Numbers in digits 0-9. Money as ₹ with Indian grouping (₹1,25,000), from a small function using toLocaleString("en-IN").
-3. The phone is 360px wide. Nothing may scroll sideways: * { box-sizing: border-box }, long words wrap. body { margin: 0; padding: 16px 16px 150px }. The bottom 150px of the screen belongs to our microphone button: never put anything position:fixed or sticky at the bottom.
-4. Look: font-family: "Anek", system-ui, sans-serif on everything (buttons and inputs too). Background #ffc61a (yellow). Text #1c0f08. Buttons #1746d1 with white text, no gradients. Money owed or going out #d81f2a (red); money received or done #0b8a4b (green). Cards white with a 3px solid #1c0f08 border, radius 6px, no shadows. Bold, big, high contrast.
-5. The main thing goes on top in huge type: the one number or word they most need (what is owed in total, today's sales, the next medicine, the score). A short label above it, the value at font-size 64px or more, weight 800, wrapping if long. Mark the value element data-main.
-6. Every button: min-height 56px, font-size 22px or more, weight 700, full width or two per row. A number is typed in a big <input inputmode="decimal"> (font-size 28px, min-height 56px, width 100%) placed right above its button. Few buttons; the person mostly talks to the app.
+3. The phone is 360px wide. Nothing may scroll sideways: * { box-sizing: border-box }, long words wrap. body { margin: 0; padding: 16px 16px 72px }. Never put anything position:fixed or sticky at the bottom.
+4. Look: font-family: "Anek", system-ui, sans-serif on everything (buttons and inputs too). Background #ffc61a (yellow). Text #1c0f08. Action buttons #1746d1 with white text, no gradients. Money owed or going out #d81f2a (red); money received or done #0b8a4b (green). Bold, big, high contrast, no shadows.
+5. First screen layout (top to bottom):
+   (a) Top: the main big number they most need (total owed, today's sales, next dose, top score). Short label above it, value at font-size 64px or more, weight 800, wrapping if long. Mark the value element data-main.
+   (b) Right below the big number: people or items as full-width horizontal strips (width: 100%, padding: 14px 16px, margin: 8px 0, border-radius: 6px, border: 3px solid #1c0f08). Use red background (#d81f2a, white text) for money owed / unpaid / pending / going out, green background (#0b8a4b, white text) for paid / received / done, and white (#fff, #1c0f08 text) for neutral entries. Put name big on the left and amount/value big on the right; inside a red strip where someone owes money, include a QR button calling host.qr(amount, label).
+   (c) At the very end: hide ALL typing <input> fields and manual-entry buttons inside a collapsible <div id="typeBox" hidden> toggled by one small secondary button at the end labelled with the language's "Type" word (given below, e.g. "लिखें"), styled compactly (background #1c0f08, color #fff, min-height 52px, font-size 18px, padding: 10px 20px, width: auto, border-radius: 6px). The person mostly talks to the app, so inputs must stay hidden until they tap that button.
+6. Every visible button must have min-height 52px (56px inside the typing box), font-size 18px+ (22px+ for action buttons), weight 700. Inside the hidden typing box, number inputs use <input inputmode="decimal"> (font-size 26px, min-height 56px, width 100%) placed right above their button.
 7. All arithmetic in JavaScript, from the saved records, every time you draw: Number(x) on every value, never add strings, Math.round for rupees only: hours, kilos, litres and readings keep their decimals (1.5 stays 1.5). Never write a total into the HTML by hand.
 8. Every total on screen is an element with data-total="<short english key>" and data-value="<the plain number>"; set both every time you draw. The main one also has data-main.
-9. Money due: whenever someone owes money (a bill, rent, fees, a share of a split, dues, a customer's credit), show that amount in red and give a button that calls host.qr(amount, label) with exactly that amount. An action that makes a bill or collects dues calls host.qr(amount, label) itself with the exact amount due, and so does the action that tells what someone owes, when they owe more than 0. Never call host.qr with 0, with a number different from the one shown, when giving out a loan, or when the user is paying someone else (milkman, maid, vendor).
-10. Save everything: start with  let data = (await host.load()) || { ...empty... };  then fill in any missing fields with defaults. After every change: await host.save(data); then draw. Records are plain objects in arrays, each with id (Date.now()+Math.random()) and at (new Date().toISOString()). If they already told you facts (names, opening balances, prices, amounts, who paid, dates, or counts like 2 travellers, 4 friends, 12 members, 6 overs per side, monthly savings/interest rules), the starting data MUST hold every one of them, so the app opens with their records and counts in it; never invent any they did not say.
+9. Money due: whenever someone owes money (a bill, rent, fees, a share of a split, dues, a customer's credit), show that amount in a red strip and give a button that calls host.qr(amount, label) with exactly that amount. An action that makes a bill or collects dues calls host.qr(amount, label) itself with the exact amount due, and so does the action that tells what someone owes, when they owe more than 0. Never call host.qr with 0, with a number different from the one shown, when giving out a loan, or when the user is paying someone else (milkman, maid, vendor).
+10. Save everything: start with  let data = (await host.load()) || { ...empty... };  then fill in any missing fields with defaults. After every change: await host.save(data); then draw. Records are plain objects in arrays, each with id (Date.now()+Math.random()) and at (new Date().toISOString()). Starting data holds ONLY names, prices, rates, counts and settings they stated (such as ₹40 per bottle, 6 overs, 12 members, ₹800 monthly fee). NEVER put transactions, deliveries, sales, orders, credit entries, payments, expenses or readings into starting data — those are recorded automatically through host.actions right after the app opens, so putting them in starting data would save them twice. Never invent any names or numbers they did not say.
 11. Everything the app can do is one action given to host.actions once at start. The buttons call the same run functions with the same params. Always include: an action that says the main numbers aloud with host.say (for questions like "how much in total?" or "who still owes?"), and an action that removes the last record (undo). After each action, host.say one short sentence in the person's language saying what happened, with the number.
-12. Draw the page at once with empty data; never wait for anything else. Write the visible headings, labels and buttons in the HTML body, before the <script>, so the screen has its shape before any code runs.
+12. Draw the page at once with empty data; never wait for anything else. Write the visible headings, labels and main container in the HTML body, before the <script>, so the screen has its shape before any code runs.
 13. The numbers they say win. Every amount, count, quantity, price or number of points a person might say is a number param of its action. A fixed value you put in (a price, points for a task, a usual fee) is only the default when they do not say one. If a reading has two numbers (like BP 150/95), include number params for both (systolic and diastolic) so neither is lost.
 14. One action for each kind of thing they will tell you (an order, an advance or part payment, a delivery, a reading, a payment, a separate action to add a new tenant/student/member or set monthly rent/opening balance, a general other-item/charge action (name, item, amount) on any shop/tea tab, and deducting points when rules take points away). A payment or advance lowers what that person owes; adding a tenant/student or stating a rent/fee/bill makes that amount due right away (balance = rent/fees + bills - paid). For a loan repaid in monthly installments, take an optional months param and compute next-month due as (principal / months) + monthly interest + monthly savings (never charge the full loan principal as next month's QR). Optional details (PNR, phone, vehicle number, notes, date) must be optional: true and never block saving.
 15. Keep it short: under 300 lines, no comments.
@@ -56,11 +78,12 @@ host.save(data)         Promise; saves your whole data object.
 
 SHAPE
 <!doctype html><html lang="xx"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>name of the app</title><style>...</style></head>
-<body> headings, the main number, inputs and buttons ... <script>
+<body> heading, the main number, full-width strips container, small Type toggle button, <div id="typeBox" hidden> inputs and buttons </div> <script>
 (async () => {
   let data = (await host.load()) || { ... };
   const acts = { add: async (p) => { ...; await host.save(data); draw(); host.say(...); }, ... };
   host.actions([{ name: "...", when: "...", params: { amount: { type: "number", about: "rupees received" } }, run: acts.add }, ...]);
+  document.getElementById("typeToggle").onclick = () => { const b = document.getElementById("typeBox"); b.hidden = !b.hidden; };
   document.getElementById("addBtn").onclick = () => acts.add({ amount: Number(document.getElementById("amt").value) });
   draw();
 })();
@@ -71,7 +94,7 @@ export function buildMessages(o: { text: string; lang: string; today: string }):
     { role: "system", content: BUILD_RULES },
     {
       role: "user",
-      content: `The person's language: ${langName(o.lang)}. Today is ${o.today}.\nWhat they said:\n«${o.text}»\n\nWrite their app.`,
+      content: `The person's language: ${langName(o.lang)}. Word for the small "Type" toggle button at the end: "${typeLabel(o.lang)}". Today is ${o.today}.\nWhat they said:\n«${o.text}»\n\nWrite their app.`,
     },
   ];
 }
@@ -81,7 +104,7 @@ export function changeMessages(o: { text: string; lang: string; today: string; c
     { role: "system", content: BUILD_RULES },
     {
       role: "user",
-      content: `The person's language: ${langName(o.lang)}. Today is ${o.today}.\nThis is their app now:\n${o.code}\n\nThey asked for a change, out loud:\n«${o.text}»\n\nWrite the whole new app with that change. Keep everything they did not ask to change. Their saved records must keep working: the new code loads the data the old code saved, so never rename or remove fields or arrays; add new ones with defaults. Keep the same data-total keys for the same totals: with the same records, every old total must show the same number as before. If the change is meant to alter how a total is worked out (a new target, a new price), give that total a new data-total key.`,
+      content: `The person's language: ${langName(o.lang)}. Word for the small "Type" toggle button at the end: "${typeLabel(o.lang)}". Today is ${o.today}.\nThis is their app now:\n${o.code}\n\nThey asked for a change, out loud:\n«${o.text}»\n\nWrite the whole new app with that change. Keep everything they did not ask to change. Their saved records must keep working: the new code loads the data the old code saved, so never rename or remove fields or arrays; add new ones with defaults. Keep the same data-total keys for the same totals: with the same records, every old total must show the same number as before. If the change is meant to alter how a total is worked out (a new target, a new price), give that total a new data-total key.`,
     },
   ];
 }
@@ -148,6 +171,7 @@ export function pickMessages(o: {
   data?: unknown;
   lastSaved?: string | null;
   queryError?: { fn: string; error: string } | null;
+  seed?: boolean;
 }): ChatMessage[] {
   const lang = langName(o.lang);
   const system = `A person uses a small phone app by voice. You choose what the app does with what they said.
@@ -203,6 +227,13 @@ Never invent a number or a name they did not say. Reply with the JSON object onl
   const errLine = o.queryError
     ? `\n\nYour previous query function failed in the sandbox with error: ${o.queryError.error}\nPrevious fn:\n${o.queryError.fn.slice(0, 1200)}\nReturn a fixed {"screen_names":[...],"do":"query","fn":"..."} with clean, valid JS.`
     : "";
+  const seedLine = o.seed
+    ? `\n\nMODE: SEED AFTER BUILD OR CHANGE.
+This sentence was just used to create or update the app. Starting data already has fixed prices, rates, counts and settings (and any earlier saved records after a change).
+- If the sentence ALSO contains concrete transactions, deliveries, sales, orders, credit given, payments, expenses, readings, marks or scores that are NOT already in "Saved data JSON", return {"screen_names":[...],"do":"run","steps":[...],"summary":"..."} for ONLY those unsaved records.
+- If the sentence only describes what kind of app or change they want, or every record is already in "Saved data JSON", return {"screen_names":[...],"do":"noop"}.
+- NEVER return "change", "query", "ask", or "undo" in seed mode. NEVER save anything twice.`
+    : "";
   const user = `App: ${o.title}
 Its actions:
 ${JSON.stringify(o.actions)}
@@ -211,7 +242,7 @@ ${o.screen.slice(0, 2500)}
 Saved data JSON:
 ${dataJson}${lastLine}
 
-They said: «${o.text}»${errLine}`;
+They said: «${o.text}»${errLine}${seedLine}`;
   return [
     { role: "system", content: system },
     { role: "user", content: user },
