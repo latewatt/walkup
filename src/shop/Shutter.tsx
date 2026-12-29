@@ -40,7 +40,7 @@ export function Shutter({
       if (wide > room && room > 0) el.style.fontSize = `${Math.floor((parseFloat(getComputedStyle(el).fontSize) * room) / wide)}px`;
     };
     fit();
-    void document.fonts?.load('800 100px Anek', word).then(fit, fit);
+    void Promise.all(['800 100px Anek', '400 100px Rozha'].map((f) => document.fonts?.load(f, word))).then(fit, fit);
     window.addEventListener("resize", fit);
     return () => window.removeEventListener("resize", fit);
   }, [word, showRecents]);

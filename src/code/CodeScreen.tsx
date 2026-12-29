@@ -13,6 +13,7 @@ import { upiLink } from "../shop/upi";
 import { buzz, playPrompt, say, stopVoice } from "../shop/voice";
 import { useWakeLock, waitUntilVisible } from "../shop/wakeLock";
 import { getShopWords, rememberLang } from "../shop/words";
+import { emitMicLevel } from "../shop/micLevel";
 import { isUndoSpeech, pickAction } from "./build";
 import { localStore, mountApp, runQuery } from "./frame";
 import { makeCodeApp, type MadeCode, type MakeStage } from "./make";
@@ -382,6 +383,7 @@ export function CodeScreen({ made, onNew, onExample, onChanged, rollUp, parts }:
           stopped: () => stop.current,
           onText: (t) => setCaption({ text: t.length > 70 ? `…${t.slice(-66)}` : t, by: "person" }),
           onLevel: (l) => {
+            emitMicLevel(l);
             if (ring.current) ring.current.style.transform = `scale(${(1 + l * 0.42).toFixed(3)})`;
           },
           onListening: (on) => {

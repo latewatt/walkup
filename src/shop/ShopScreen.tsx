@@ -29,6 +29,7 @@ import { ImpossibleCard, LanguagesSheet, MicHelpCard, TroubleCard, TypeForm, Wai
 import { findCodeApp, keepCodeApp } from "../code/store";
 import { loadRecentApps, recordRecentApp, type RecentApp } from "./recent";
 import { useWakeLock } from "./wakeLock";
+import { emitMicLevel } from "./micLevel";
 import "./shop.css";
 
 export interface ShopScreenProps {
@@ -158,6 +159,7 @@ export function ShopScreen({ appId, publicOrigin, onNavigate }: ShopScreenProps)
         buzz(kind === "saved" ? 18 : [10, 60, 10, 60, 10]);
       },
       onLevel: (level) => {
+        emitMicLevel(level);
         if (ring.current) ring.current.style.transform = `scale(${(1 + level * 0.42).toFixed(3)})`;
       },
       onAppId: (id, doc, replacesId) => {

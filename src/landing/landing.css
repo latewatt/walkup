@@ -1,0 +1,106 @@
+@import "../shop/fonts.css";
+
+/* The laptop page. Every name starts with ld- so nothing here reaches the real app inside the phone. */
+.ld-html { background: #8c1c13; }
+.ld {
+  --ld-red: #8c1c13;
+  --ld-deep: #6d130c;
+  --ld-page: #f8e9c4;
+  --ld-rule: #d9b981;
+  --ld-ink: #27306b;
+  --ld-cream: #fdf0cf;
+  --ld-due: #b3261a;
+  --ld-paid: #1c7a45;
+  --ld-d: "Rozha", "Anek", serif;
+  --ld-b: "Anek", system-ui, sans-serif;
+  background: var(--ld-red);
+  color: var(--ld-cream);
+  font: 500 20px/1.45 var(--ld-b);
+  -webkit-font-smoothing: antialiased;
+}
+.ld-hero h1, .ld-side h2, .ld-tile--head h2, .ld-now h2 { margin: 0; font: 400 clamp(46px, 5.5vw, 86px)/1.03 var(--ld-d); letter-spacing: -0.01em; text-wrap: balance; }
+.ld-hero p, .ld-card p, .ld-side p, .ld-tile p, .ld-now p { margin: 0; }
+.ld-top :focus-visible { outline: 3px solid var(--ld-cream); outline-offset: 4px; border-radius: 6px; }
+
+.ld-film { height: 1100vh; }
+.ld-stage { position: sticky; top: 0; height: 100vh; min-height: 620px; overflow: hidden; background: var(--ld-red); }
+.ld-stage > * { position: absolute; }
+.ld-paint { position: absolute; top: 0; left: 0; width: 100%; height: calc(100% + 60px); }
+.ld-line { inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.ld-flat { inset: 0; background: var(--ld-red); opacity: 0; }
+.ld-grain { position: absolute; inset: 0; background-image: var(--ld-grain); opacity: 0.45; pointer-events: none; }
+
+.ld-top { position: fixed; z-index: 20; inset: 0 0 auto; padding: 28px 38px; display: flex; justify-content: space-between; align-items: center; transition: opacity 0.3s, visibility 0.3s; }
+.ld-top b { font: 400 26px/1 var(--ld-d); }
+.ld-top div { display: flex; align-items: center; gap: 30px; }
+.ld-top a, .ld-top button { color: inherit; font: 600 18px/1.45 var(--ld-b); text-decoration: none; text-shadow: 0 1px 10px rgba(70, 10, 0, 0.6); }
+.ld-top button { display: flex; align-items: center; gap: 8px; min-width: 108px; padding: 0; border: 0; background: none; cursor: pointer; transition: transform 0.16s cubic-bezier(0.23, 1, 0.32, 1); }
+.ld-top button:active { transform: scale(0.97); }
+.ld-top button svg { flex: none; margin-top: -3px; }
+
+.ld-hero { left: 0; right: 0; top: 15vh; text-align: center; }
+.ld-hero h1 { font-size: clamp(64px, 8.2vw, 128px); color: #fff; }
+.ld-hero p { margin-top: 12px; font-size: 23px; font-weight: 600; color: #fff; text-shadow: 0 1px 14px rgba(70, 10, 0, 0.65); }
+.ld-card { left: 50%; top: 51vh; width: min(780px, 88vw); padding: 28px 30px 22px; background: #fffdf7; color: #221a14; border-radius: 22px; box-shadow: 0 26px 70px rgba(70, 10, 0, 0.38); transform: translateX(-50%); }
+.ld-card p { min-height: 85px; font: 600 30px/1.42 var(--ld-b); }
+.ld-go { display: flex; align-items: center; gap: 18px; margin-top: 20px; color: var(--ld-red); }
+.ld-eq { flex: 1; height: 42px; display: flex; align-items: center; gap: 3px; }
+.ld-eq b { width: 3px; border-radius: 2px; background: currentColor; animation: ld-bar 1.1s ease-in-out infinite alternate; }
+@keyframes ld-bar { to { transform: scaleY(0.22); } }
+.ld-mic { flex: none; width: 56px; height: 56px; display: grid; place-items: center; border-radius: 50%; background: var(--ld-red); color: #fff; }
+.ld-mic svg { width: 44%; }
+
+.ld-say { left: 38px; right: 38px; top: 50%; display: flex; flex-direction: column; gap: 1vh; visibility: hidden; }
+.ld-say div { display: flex; justify-content: space-between; font: 800 min(7.6vw, 13.4vh)/1.24 var(--ld-b); letter-spacing: -0.02em; white-space: nowrap; }
+.ld-word { color: #fff; opacity: 0.3; transition: opacity 0.35s; }
+.ld-word.ld-on { opacity: 1; }
+.ld-say-note { left: 38px; bottom: 34px; font-size: 22px; font-weight: 600; color: #fff; visibility: hidden; }
+
+.ld-wall { inset: 0; }
+.ld-tile { position: absolute; display: flex; flex-direction: column; overflow: hidden; padding: 20px 22px; background: var(--ld-page); color: var(--ld-ink); visibility: hidden; }
+.ld-tile-app { font-size: 18px; font-weight: 600; opacity: 0.8; }
+.ld-tile-label { margin-top: 4px; font-size: 17px; }
+.ld-tile-number { font: 800 clamp(34px, 3.5vw, 54px)/1.05 var(--ld-b); letter-spacing: -0.02em; }
+.ld-tile-row { margin-top: auto; padding-top: 9px; display: flex; justify-content: space-between; border-top: 2px solid var(--ld-rule); font-size: 20px; font-weight: 700; }
+.ld-tile em { font-style: normal; color: var(--ld-due); }
+.ld-tile em.ld-paid { color: var(--ld-paid); }
+.ld-tile--head { justify-content: space-between; background: var(--ld-deep); color: var(--ld-cream); }
+.ld-tile--head h2 { font-size: clamp(28px, 2.9vw, 46px); }
+.ld-tile--head p { font-size: 18px; line-height: 1.35; }
+
+.ld-page { left: 0; top: 0; overflow: hidden; contain: strict; visibility: hidden; background: var(--ld-grain), linear-gradient(90deg, transparent 11%, #c9392b 11% calc(11% + 2px), transparent 0) var(--ld-page); color: var(--ld-ink); box-shadow: 0 30px 70px rgba(40, 0, 0, 0.35); }
+.ld-page-in { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+.ld-ledger { display: block; overflow: visible; font-family: var(--ld-d); font-variant-numeric: tabular-nums; }
+.ld-ledger .ld-small { font-family: var(--ld-b); font-weight: 500; fill-opacity: 0.75; }
+.ld-ledger .ld-due { fill: var(--ld-due); }
+/* Pressed on by hand, so it sits a little crooked and the ink is thinner in places */
+.ld-stamp { position: absolute; right: 5%; top: 131px; padding: 6px 15px 3px; border-radius: 5px; background: var(--ld-paid); background-image: var(--ld-grain); color: var(--ld-cream); font: 400 31px/1.3 var(--ld-d); white-space: nowrap; opacity: 0; transform: rotate(-5deg); box-shadow: inset 0 0 0 3px var(--ld-paid), inset 0 0 0 4.5px rgba(253, 240, 207, 0.75); }
+
+.ld-side { left: max(54vw, calc(50vw + 40px)); right: 38px; top: 50%; opacity: 0; visibility: hidden; }
+.ld-side p { margin-top: 22px; max-width: 23em; font-size: 23px; }
+.ld-side q { display: block; width: fit-content; margin-top: 30px; padding: 18px 24px 14px; quotes: none; background: #fffdf7; color: #221a14; border-radius: 18px; font: 600 27px/1.35 var(--ld-b); }
+.ld-message { left: 0; top: 0; width: 390px; padding: 16px 18px; background: #d9fdd3; color: #123; border-radius: 16px 4px 16px 16px; font: 500 20px/1.38 var(--ld-b); box-shadow: 0 20px 50px rgba(40, 0, 0, 0.3); visibility: hidden; }
+.ld-message .ld-eq { height: 34px; margin-bottom: 8px; color: #3f8f5c; }
+.ld-message .ld-eq b { animation: none; }
+
+.ld-end { position: relative; min-height: max(100vh, 620px); overflow: hidden; }
+.ld-shade { position: absolute; inset: 0; background: linear-gradient(90deg, rgba(109, 19, 12, 0.94) 0 34%, rgba(109, 19, 12, 0) 78%); }
+.ld-grid { position: relative; max-width: 1240px; min-height: max(100vh, 620px); margin: auto; padding: 40px 38px; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6vw; align-items: center; color: #fff; }
+.ld-now h2 { font-size: clamp(56px, 6.6vw, 104px); }
+.ld-now p { margin-top: 18px; max-width: 22em; font-size: 23px; font-weight: 600; }
+.ld-qr { display: flex; align-items: center; gap: 22px; margin-top: 36px; }
+.ld-qr svg { flex: none; width: 148px; background: #fffdf7; border-radius: 14px; }
+.ld-qr p { margin: 0; max-width: 13em; }
+
+/* The phone. Its transform also keeps the app's fixed parts inside it. */
+.ld-ph-room { position: relative; }
+.ld-ph { width: 378px; height: 758px; border: 9px solid #1a0a07; border-radius: 50px; overflow: hidden; background: #1a0a07; transform-origin: 0 0; outline: 0; box-shadow: 0 30px 80px rgba(60, 5, 0, 0.45); }
+.ld-screen { position: relative; width: 360px; height: 740px; border-radius: 41px; overflow: hidden auto; overscroll-behavior: contain; background: #1a0a07; color: #221a14; font-size: 18px; line-height: 1.4; -webkit-font-smoothing: auto; }
+.ld-screen .sh { position: absolute; inset: 0; width: 360px; height: 740px; max-width: none; margin: 0; }
+.ld-screen :is(.wu-shell, .wm-page) { min-height: 740px; }
+.ld-screen .sh-back ~ .wu-shell { min-height: 692px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .ld-eq b { animation: none; }
+  .ld-word, .ld-top { transition: none; }
+}

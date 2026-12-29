@@ -1,0 +1,43 @@
+/* The ledger look, over the older screens and on the painted words. Colour and type only, no layout. */
+
+/* Rozha One has only Hindi, Marathi and English letters. Every other script keeps bold Anek. */
+:is(.sh-paint, .sb-empty-name):is(:lang(hi), :lang(mr), :lang(en)) {
+  font-family: "Rozha", "Anek", serif;
+  font-weight: 400;
+  font-stretch: normal;
+  text-shadow: none;
+}
+/* Room for the vowel signs over and under a name, without making its row taller */
+.sh-recent-name:is(:lang(hi), :lang(mr), :lang(en)) {
+  padding-block: 0.12em;
+  margin-block: -0.12em;
+}
+
+/* Details, share and the older engine take their colours from these */
+:root:root {
+  --wu-yellow: #f8e9c4;
+  --wu-blue: #8c1c13;
+  --wu-red: #b3261a;
+  --wu-green: #1c7a45;
+  --wu-ink: #221a14;
+  --wu-ink-2: #221a14;
+  --wu-border: #221a14;
+  --wu-danger: #b3261a;
+  --wu-ok: #1c7a45;
+  --wu-warn: #221a14;
+  --wu-warn-bg: #f8e9c4;
+  --wm-yellow: #f8e9c4;
+  --wm-blue: #8c1c13;
+  --wm-red: #b3261a;
+  --wm-green: #1c7a45;
+  --wm-ink: #221a14;
+}
+body { color: #221a14; }
+:is(.wm-top-utility, .wm-notice-banner, .wm-share-head, .wm-qr-placeholder, .wm-install-card, .wm-demo-voice-note, .wm-draft-piece-tag) { background: #f8e9c4; }
+:is(.wm-util-btn--primary, .wm-action-btn--primary, .wm-big-cta) { background: #8c1c13; }
+.wm-util-btn--primary { border-color: #8c1c13; }
+.wm-short-link { color: #8c1c13; }
+:is(.wm-spinner--tiny, .wm-spinner--dark) { border-top-color: #8c1c13; }
+.wm-demo-bar { border-bottom-color: #f8e9c4; }
+.wm-demo-dot { background: #b3261a; }
+:is(.wu-mic-btn, .wu-mic-btn--listening, .wu-mic-pulse) { background: #8c1c13; }

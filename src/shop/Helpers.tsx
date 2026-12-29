@@ -55,8 +55,8 @@ export function QrScreen({ qr, lang, listening, onPaid, onClose }: { qr: NonNull
       <p class={qr.name.length > 14 ? "sh-long" : ""}>{qr.name}</p>
       <strong>{formatMoney(qr.amount)}</strong>
       <svg class="sh-qr-code" viewBox={`0 0 ${code.size} ${code.size}`} shape-rendering="crispEdges" role="img" aria-label={`UPI ${formatMoney(qr.amount)}`}>
-        <rect width={code.size} height={code.size} fill="#fff" />
-        <path d={code.d} fill="#000" />
+        <rect width={code.size} height={code.size} fill="#fffdf7" />
+        <path d={code.d} fill="#221a14" />
       </svg>
       <small>{qr.id}</small>
       <div class="sh-qr-say" data-listening={listening ? "yes" : "no"}>{words.sayWhenPaid}</div>
