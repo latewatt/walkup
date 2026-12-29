@@ -2,10 +2,29 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { keyStep, SECTIONS, Stepper, TouchGate, WheelGate } from "../src/landing/steps";
 import { WAVE, WAVE_SECONDS } from "../src/landing/waveData";
-import { ENTRIES, FLIGHTS, LEFT_TO_PAY, SENTENCE, SPEAK, TITLE, TOTAL, WORD_AT } from "../src/landing/words";
+import { HOME } from "../src/landing/film";
+import { WALL } from "../src/landing/WallTiles";
+import { BOTTLES, ENTRIES, FLIGHTS, LEFT_TO_PAY, SENTENCE, SPEAK, TITLE, TOTAL, WORD_AT } from "../src/landing/words";
 import { emitMicLevel, onMicLevel } from "../src/shop/micLevel";
 
 const FRAME = 1000 / 60;
+
+/** All elements of a small component tree, and everything written in it */
+function elements(node: unknown): Array<{ type: string; props: Record<string, unknown> }> {
+  if (Array.isArray(node)) return node.flatMap(elements);
+  if (!node || typeof node !== "object") return [];
+  const { type, props } = node as { type: unknown; props: Record<string, unknown> };
+  if (typeof type === "function") return elements(type(props));
+  return [{ type: String(type), props }, ...elements(props.children)];
+}
+function textOf(node: unknown): string {
+  if (Array.isArray(node)) return node.map(textOf).join("");
+  if (typeof node === "string" || typeof node === "number") return String(node);
+  if (!node || typeof node !== "object") return "";
+  const { type, props } = node as { type: unknown; props: Record<string, unknown> };
+  return textOf(typeof type === "function" ? type(props) : props.children);
+}
+
 /** Plays until nothing moves for a second. Returns every section that was reached at rest, and the time of the first arrival. */
 function play(s: Stepper): { rests: number[]; firstMs: number } {
   const rests: number[] = [];
@@ -213,8 +232,9 @@ describe("the story adds up", () => {
     expect(ENTRIES.map((e) => e.name)).toEqual(["शर्मा जी", "वर्मा जी", "गुप्ता जी"]);
     expect([TOTAL, LEFT_TO_PAY]).toEqual([400, 280]);
     for (const e of ENTRIES) expect(e.amount).toBe(parseInt(e.what, 10) * 40);
-    const page = readFileSync("src/landing/LandingPage.tsx", "utf8");
-    expect(page).toContain(`"${TITLE}", "कुल बाकी", "₹${LEFT_TO_PAY}", "शर्मा जी", "मिल गए"`);
+    expect(BOTTLES).toBe(10);
+    const his = textOf(WALL[HOME]!.App());
+    for (const t of [TITLE, "कुल बाकी", `₹${LEFT_TO_PAY}`, `₹${TOTAL - LEFT_TO_PAY}`, "शर्मा जी", "मिल गए"]) expect(his).toContain(t);
   });
 
   it("lets only words fly that he says, to places the app has", () => {
@@ -230,12 +250,57 @@ describe("the story adds up", () => {
 
   it("has everything in the preview that the film looks for", () => {
     const preview = readFileSync("src/landing/StoryAppPreview.tsx", "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
-    for (const part of ["total", "row", "amount", "asked", "paid", "stamp", "sheet", "scan", "tick"]) expect(preview, part).toContain(`data-app="${part}"`);
+    for (const part of ["total", "received", "row", "amount", "due", "settled", "asked", "paid", "stamp", "sheet", "scan", "tick"]) expect(preview, part).toContain(`data-app="${part}"`);
     for (const fly of ['data-fly="title"', "data-fly={`name-${i}`}", "data-fly={`qty-${i}`}"]) expect(preview).toContain(fly);
   });
 
   it("shows no code that could take somebody's money", () => {
     for (const f of readdirSync("src/landing")) expect(readFileSync(`src/landing/${f}`, "utf8"), f).not.toMatch(/upi:\/\/|upiLink/);
+  });
+});
+
+describe("the wall", () => {
+  const others = WALL.filter((t) => t.look !== "words" && t.look !== "water");
+  const tile = (look: string) => WALL.find((t) => t.look === look)!.App();
+
+  it("has Raju, ten more people and the words, and every language once", () => {
+    expect(WALL).toHaveLength(12);
+    expect(others).toHaveLength(10);
+    expect(WALL[HOME]!.look).toBe("water");
+    expect(WALL.map((t) => t.lang).filter(Boolean).sort()).toEqual(SPEAK.map(([lang]) => lang).sort());
+  });
+
+  it("gives each of the ten its own layout, not one card with other words in it", () => {
+    const shape = (look: string) => elements(tile(look)).map((e) => `${e.type}.${String(e.props.class ?? "")}`).join(" ");
+    expect(new Set(others.map((t) => shape(t.look))).size).toBe(10);
+    // What each is there to show
+    const has = (look: string, cls: string) => elements(tile(look)).filter((e) => String(e.props.class ?? "").split(" ").includes(cls)).length;
+    expect(has("tailor", "wl-qr")).toBe(1);
+    expect(has("tea", "wl-chips")).toBe(1);
+    expect(has("tuition", "wl-bar")).toBe(1);
+    expect([has("attendance", "wl-here"), has("attendance", "wl-away")]).toEqual([3, 1]);
+    expect(has("repair", "wl-parts")).toBe(1);
+    expect(has("rent", "wl-pays")).toBe(1);
+    expect(has("milk", "wl-done")).toBe(1);
+    expect(has("health", "wl-trend")).toBe(1);
+    expect(has("study", "wl-ring")).toBe(1);
+    expect(has("cricket", "wl-teams")).toBe(1);
+  });
+
+  it("adds up on every tile", () => {
+    expect(textOf(tile("attendance"))).toContain("3/4");
+    const [brake, oil, work, bill] = textOf(tile("repair")).match(/(?<=₹)\d+/g)!.map(Number);
+    expect([brake! + oil! + work!, bill]).toEqual([900, 900]);
+    const cricket = textOf(tile("cricket"));
+    for (const t of ["58", "42", "Need 17"]) expect(cricket).toContain(t);
+    expect(58 + 1 - 42).toBe(17);
+  });
+
+  it("says what sections 6 and 7 are about", () => {
+    expect(textOf(tile("words"))).toBe("Evening. Ten more people. Every app made for them.Each one shaped for the person and the job.");
+    const page = readFileSync("src/landing/LandingPage.tsx", "utf8");
+    expect(page).toContain("You confirm, and the total drops.");
+    expect(page).not.toContain("drops by itself");
   });
 });
 
