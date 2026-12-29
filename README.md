@@ -20,9 +20,9 @@ Languages: Hindi, English, Tamil, Telugu, Kannada, Malayalam, Bengali, Marathi, 
 
 ## Test results
 
-**Code-engine branch — 10 unseen requests, by voice, run once: 7 of 10 got the right first app, 11 of 18 records clean (0 of 10 questions changed data, 0 wrong QRs).**
+**Live version (code engine + JSON engine) — 10 unseen requests, by voice, run once: 7 of 10 got the right first app, 11 of 18 records clean (0 of 10 questions changed data, 0 wrong QRs).**
 
-Measured on 29 December 2026 against the `code` branch (GLM 5.3 Flash for HTML apps, action picking, post-build seeding, and read-only query functions). First 10 people (`q-01` to `q-10`, across 7 languages) from a fresh unseen voice set, run once by voice and graded strictly by hand. One request (`q-04`, auto-sending WhatsApp reminders) has no records (`add1`/`add2` are `null`), leaving 18 record steps across 20 slots; `q-07`'s change step was skipped when the test TTS cap stopped at ₹5.
+Measured on 29 December 2026 against the build now live (GLM 5.3 Flash on Sarvam Token Factory for HTML apps, action picking, post-build seeding, and read-only query functions; Sarvam 105B JSON engine for fixed-amount-per-person apps and fallback). This test had **only 10 people** (`q-01` to `q-10`, across 7 languages) from a fresh unseen voice set, run once by voice and graded strictly by hand. One request (`q-04`, auto-sending WhatsApp reminders) has no records (`add1`/`add2` are `null`), leaving 18 record steps across 20 slots; `q-07`'s change step was skipped when the test TTS cap stopped at ₹5.
 
 | Step | Right | Partly | Wrong | Notes |
 |---|---|---|---|---|
@@ -31,9 +31,9 @@ Measured on 29 December 2026 against the `code` branch (GLM 5.3 Flash for HTML a
 | A question | 6 | 1 | 3 | **0 of 10 changed data** (every question ran read-only). **0 wrong QRs** (3 shown: ₹150, ₹185, ₹65 — all exact) |
 | Changing the app | 5 / 9 | 2 | 2 | `q-07` change not run; `q-03` kept old ₹40 rate; `q-10` treated change as payment |
 
-Because this missed the ship bar (8/10 first app and 14/20 records), the live site was left on the previous release.
+We shipped below our own bar (8/10 first app and 14/20 records) because this version ties the previous JSON-only release on first apps and records while doing much better on questions (6/10 right and 0 data mutations vs 8/30) and changes (5/9 vs 2/30). Keep in mind the sample size is small (10 simulated people).
 
-**Earlier JSON-engine version — 30 unseen requests, by voice, run once: 21 of 30 got the right first app. 1 of 30 got every step right.**
+**Previous JSON-only version — 30 unseen requests, by voice, run once: 21 of 30 got the right first app. 1 of 30 got every step right.**
 
 Measured on 29 December 2026, on the real page. Another AI model invented 30 people with ordinary, rambling, half-explained requests in 11 languages. We had not looked at them before the run. They are simulated and are not users. Generated voices spoke every line, and most had street noise added. Each person asked for an app, told it two things, asked it a question and asked for a change. Another model judged each step, strictly: one early mistake usually sinks the steps after it. Reading all 30 ourselves, we count 2 with every step right, but we report the judge's numbers.
 
@@ -54,7 +54,7 @@ Other checks on the voice version:
 | Written requests with people and money, 4 languages | 27 of 28 before the last fixes. After them, 22 of 22; the other 6 were not run again |
 | Saved app designs from testing, opened in the new look | 1,078 of 1,078 |
 
-**Speed.** In 8 spoken tests in Hindi, Tamil, Kannada and English, with noise and long pauses, the app opened 6 to 10 seconds after the last word. About 4 of those are deliberate: it waits and asks "anything else?". Say "that's all" and it opens in 1 to 3 seconds. Timed on a computer, not on a phone.
+**Speed.** Code-engine apps take about 20–35 seconds from the end of speech to open (streaming the HTML file from GLM 5.3 Flash, running hidden browser checks, and seeding any records mentioned upfront); follow-up voice actions and read-only questions typically respond in 1–2 seconds for model picking plus speech-to-text and voice playback. Fixed-amount JSON apps (like tenants) open in 6 to 10 seconds after the last word (about 4 seconds of that is waiting and asking "anything else?"; say "that's all" and it opens in 1 to 3 seconds). Timed on a computer, not on a phone.
 
 Results from the earlier version, with typed requests and forms, are in [eval/results2.md](eval/results2.md), [eval/change-results.json](eval/change-results.json) and [eval/use/results-fresh.json](eval/use/results-fresh.json).
 
@@ -81,24 +81,26 @@ For simple fixed-amount-per-person apps (such as tenants with monthly rent), Sar
 
 ## Your records
 
-- Records are kept on your phone, in the browser. There is no account and no copy on our server. If you clear the browser's data, they are gone.
+- Records live **only on your phone**, in the browser's local storage. There is no account and no copy on our server. If you clear the browser's data, they are lost.
+- On iPhone Safari, Apple's storage rules may clear a website's saved data after about a week without opening the site. Export/backup is the next step.
 - While you talk, your words also go to the model that writes the lines on the shutter.
-- When you talk to an app, we send the recording, the app's design and the names already in it, so that "Ramesh" matches the right Ramesh. If you are correcting a record that is still waiting to be saved, that record is sent too.
+- When you talk to a JSON-engine app (fixed-amount apps like tenants), we send the recording, the app's design and the names already in it, so that "Ramesh" matches the right Ramesh. If you are correcting a record that is still waiting to be saved, that record is sent too.
+- When you talk to a sandboxed code app, the words heard, the app's action list, the visible screen text, and **the app's saved data** go in-memory to GLM 5.3 Flash on Sarvam Token Factory so it can pick the right action or write a read-only query function for your question. Our server never saves or logs any of it.
 - When an answer is read aloud, the finished sentence goes to Bulbul. For example, "Ramesh owes 500 rupees". Our server never saves or logs it.
 - A reminder's words, with the name and amount, go to Bulbul to be spoken. Walkup never sends the message itself. You choose who gets it.
 - Your UPI ID is asked once and kept on the phone. The QR code is drawn on the phone too.
-- Recordings and what you said are not saved or logged by our server. Speech, text and answers do pass through Sarvam.
-- When you talk to a sandboxed code app, the words heard, the app's actions, the screen text and its saved data go in-memory to GLM 5.3 Flash to pick the action or answer your question. Our server never saves or logs any of it.
-- Your records are kept on your phone by Walkup. The app itself has no network and no storage of its own, so it cannot send them anywhere.
-- Only an app's design or code is stored, so its link can open. Anyone with the link gets an empty copy, not your records.
+- Recordings and transcripts are not saved or logged by our server. Speech, text, app data during voice turns, and spoken answers do pass through Sarvam.
+- The generated HTML app itself runs inside a sandboxed iframe (`sandbox="allow-scripts"`, CSP `connect-src 'none'`) with no network and no storage of its own, so it cannot send your records anywhere.
+- Only an app's design or HTML code is stored behind a short link so it can open again. Anyone with the link gets an empty copy, not your records.
 
 ## Limits
 
-- Changing an app by voice is the weakest part. It often adds an empty box, or says it didn't understand, instead of doing what you meant.
-- It sometimes mishears a number, like 90 for 95. It says every amount back before saving, so listen before you say yes.
-- "Yesterday" and "tomorrow" get a date box when the app had none. A weekday, like "on Tuesday", is still lost there. In Hindi, Bengali, Gujarati, Punjabi and Odia one word means both, so the day is left out when the sentence doesn't settle which.
-- Attendance told in bulk, like "she came 5 days", often isn't written down as 5. It says it didn't understand.
-- A right-looking app can still be wrong. Requests with two jobs in one, or money that differs per person, are the weakest. Check the first few totals yourself.
+- Building a new code app takes 20–35 seconds while GLM writes the HTML and the phone checks it hidden.
+- Records are only in the browser and have no backup yet (and iPhone Safari may clear them after roughly a week of inactivity).
+- Speech recognition can still mishear a number (like 90 for 95). Code apps speak back what was saved and undo it if you say "नहीं" / "गलत" / "wrong"; fixed-amount apps confirm before saving.
+- Generated apps can still miss domain details: inventing an unasked-for price, missing custom repeat intervals, building "today" instead of "tomorrow", or building a local list instead of refusing an impossible request (like auto-sending WhatsApp).
+- Changing an app by voice works more often than before (5 of 9 on the unseen-10 test), but can still misread a change request as a record or leave an old calculation unchanged.
+- In fixed-amount JSON apps, weekdays like "on Tuesday" or bulk attendance like "she came 5 days" are still weak.
 - It works on one phone. It can't share records or look things up on the internet, and it never sends a message by itself.
 - The QR code only asks for money. Walkup can't see whether it arrived, so you tell it.
 - Above ₹1,00,000 the QR code leaves the amount out, and the payer types it.
