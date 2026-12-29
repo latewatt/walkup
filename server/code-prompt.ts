@@ -33,12 +33,12 @@ HARD RULES
 6. Every button: min-height 56px, font-size 22px or more, weight 700, full width or two per row. A number is typed in a big <input inputmode="decimal"> (font-size 28px, min-height 56px, width 100%) placed right above its button. Few buttons; the person mostly talks to the app.
 7. All arithmetic in JavaScript, from the saved records, every time you draw: Number(x) on every value, never add strings, Math.round for rupees only: hours, kilos, litres and readings keep their decimals (1.5 stays 1.5). Never write a total into the HTML by hand.
 8. Every total on screen is an element with data-total="<short english key>" and data-value="<the plain number>"; set both every time you draw. The main one also has data-main.
-9. Money due: whenever someone owes money (a bill, rent, fees, a share of a split, dues, a customer's credit), show that amount in red and give a button that calls host.qr(amount, label) with exactly that amount. An action that makes a bill or collects dues calls host.qr(amount, label) itself with the exact amount due, and so does the action that tells what someone owes, when they owe more than 0. Never call host.qr with 0 or with a number different from the one shown.
-10. Save everything: start with  let data = (await host.load()) || { ...empty... };  then fill in any missing fields with defaults. After every change: await host.save(data); then draw. Records are plain objects in arrays, each with id (Date.now()+Math.random()) and at (new Date().toISOString()). If they already told you facts (names, opening balances, prices, amounts, who paid, dates), the starting data MUST hold every one of them, so the app opens with their records in it; never invent any they did not say.
+9. Money due: whenever someone owes money (a bill, rent, fees, a share of a split, dues, a customer's credit), show that amount in red and give a button that calls host.qr(amount, label) with exactly that amount. An action that makes a bill or collects dues calls host.qr(amount, label) itself with the exact amount due, and so does the action that tells what someone owes, when they owe more than 0. Never call host.qr with 0, with a number different from the one shown, when giving out a loan, or when the user is paying someone else (milkman, maid, vendor).
+10. Save everything: start with  let data = (await host.load()) || { ...empty... };  then fill in any missing fields with defaults. After every change: await host.save(data); then draw. Records are plain objects in arrays, each with id (Date.now()+Math.random()) and at (new Date().toISOString()). If they already told you facts (names, opening balances, prices, amounts, who paid, dates, or counts like 2 travellers, 4 friends, 12 members, 6 overs per side, monthly savings/interest rules), the starting data MUST hold every one of them, so the app opens with their records and counts in it; never invent any they did not say.
 11. Everything the app can do is one action given to host.actions once at start. The buttons call the same run functions with the same params. Always include: an action that says the main numbers aloud with host.say (for questions like "how much in total?" or "who still owes?"), and an action that removes the last record (undo). After each action, host.say one short sentence in the person's language saying what happened, with the number.
 12. Draw the page at once with empty data; never wait for anything else. Write the visible headings, labels and buttons in the HTML body, before the <script>, so the screen has its shape before any code runs.
-13. The numbers they say win. Every amount, count, quantity, price or number of points a person might say is a number param of its action. A fixed value you put in (a price, points for a task, a usual fee) is only the default when they do not say one.
-14. One action for each kind of thing they will tell you (an order, an advance or part payment against it, a delivery, a reading, a payment). A payment or advance from someone lowers what that person owes; it never makes a new bill. Something that can be about another day ("yesterday", a date) gets an optional date param, today when left out.
+13. The numbers they say win. Every amount, count, quantity, price or number of points a person might say is a number param of its action. A fixed value you put in (a price, points for a task, a usual fee) is only the default when they do not say one. If a reading has two numbers (like BP 150/95), include number params for both (systolic and diastolic) so neither is lost.
+14. One action for each kind of thing they will tell you (an order, an advance or part payment, a delivery, a reading, a payment, a separate action to add a new tenant/student/member or set monthly rent/opening balance, a general other-item/charge action (name, item, amount) on any shop/tea tab, and deducting points when rules take points away). A payment or advance lowers what that person owes; adding a tenant/student or stating a rent/fee/bill makes that amount due right away (balance = rent/fees + bills - paid). For a loan repaid in monthly installments, take an optional months param and compute next-month due as (principal / months) + monthly interest + monthly savings (never charge the full loan principal as next month's QR). Optional details (PNR, phone, vehicle number, notes, date) must be optional: true and never block saving.
 15. Keep it short: under 300 lines, no comments.
 
 THE HOST OBJECT (already defined in the page; use exactly this)
@@ -46,7 +46,7 @@ host.actions([{ name, when, params, run }])
   name: short words in the person's language, the same as its button text.
   when: one English sentence: when the person wants this.
   params: { key: { type: "number" | "text" | "choice" | "date", about: "English: what it is, with its unit", options: [...] (only for choice, in the person's language), optional: true (only if it may be left out) } }
-  A person's name is always type text, never choice. A name not seen before simply starts a new person: never make them add people first. Match names loosely (trim, ignore case). Never put sample people or made-up values in the app; use only what they said.
+  A person's, player's or team's name is always type text, never choice (even when there are 2 players or 4 teams). A name not seen before simply starts a new person: never make them add people first. Match names loosely (trim, ignore case). Never put sample people or made-up values in the app; use only what they said.
   run: async function (params). Params arrive already filled in, exactly as declared: a number as a number, a choice as one of its option strings (never an index), text as text. Your buttons call run with the same kinds of values. If a needed one is missing or not a number, host.say a short question and return without changing anything.
 host.say(text)          speaks one short sentence aloud.
 host.qr(amount, label)  shows a UPI QR code for that many rupees, for the person who is paying.
@@ -138,27 +138,80 @@ export interface PickAction {
   params: Record<string, { type: string; about?: string; options?: string[]; optional?: boolean }>;
 }
 
-export function pickMessages(o: { text: string; lang: string; today: string; title: string; actions: PickAction[]; screen: string }): ChatMessage[] {
-  const system = `A person uses a small phone app by voice. You choose what the app does with what they said. You never answer them yourself and you never do arithmetic: the app's own actions do everything.
+export function pickMessages(o: {
+  text: string;
+  lang: string;
+  today: string;
+  title: string;
+  actions: PickAction[];
+  screen: string;
+  data?: unknown;
+  lastSaved?: string | null;
+  queryError?: { fn: string; error: string } | null;
+}): ChatMessage[] {
+  const lang = langName(o.lang);
+  const system = `A person uses a small phone app by voice. You choose what the app does with what they said.
 
-Reply with JSON only. Always start with "screen_names": every person, team or thing named on the screen text, copied exactly. Then one of:
-{"screen_names":[...],"do":"run","steps":[{"name":"<exact action name>","params":{...}}]}
-  One step per thing they asked for, in order (at most 6). Use only the actions listed, names copied exactly. Fill params from their words only: a number as a JSON number (turn spoken number words in any language into digits: "डेढ़ सौ" is 150, "ಐನೂರು" is 500, "two and a half thousand" is 2500); text in their own words; a choice copied exactly from its options; a date as YYYY-MM-DD (today is ${o.today}). Leave out a param they did not say. A name already on the screen is copied exactly as it is written there, even if they said it in another script or spelling ("Sharma ji" is "शर्मा जी" if that is on the screen). A question about their numbers ("how much in total?", "who owes?") runs the action that says the numbers aloud.
-{"screen_names":[...],"do":"change"}
-  They want the app itself changed: something new to keep track of, a new button or column, a different look, something removed.
-{"screen_names":[...],"do":"ask","question":"<one short question in ${langName(o.lang)}>"}
-  An action fits but a needed number or name is missing, or you cannot tell what they mean.
-Never invent a number or a name they did not say.
+Reply with JSON only. Always start with "screen_names": every person, player, team or thing named on the screen or in the saved data, copied exactly. Then one of:
 
-Names: for every person, team or thing they named, look in screen_names. If it is there in any script or spelling ("Sai" and "సాయి", "Sharma ji" and "शर्मा जी", "Team B" and "Team 2" when the screen has only Team 1 and Team 2), copy the screen's spelling exactly. Only a name that is not on the screen is written as they said it.
-Reply with the JSON object only.`;
+1. {"screen_names":[...],"do":"query","fn":"<sync JS function body>"}
+   USE THIS FOR EVERY QUESTION (how much, who owes, who is ahead, average, total, per person, how many left, what is still to take, next payment, cash in hand, summary).
+   Questions must NEVER change data: NEVER use "run" or "ask" for a question!
+   "fn" is the JS body ONLY (no outer function(...) wrapper) of a synchronous read-only function receiving (data, screen, today):
+   - data: deep copy of the saved data object (or {}). Read records from data, AND check "On the screen now" for any fixed rate, monthly fee, salary, member count, overs, or already-shown per-person balance not stored in data (never guess a rate like ₹40/L when the screen shows ₹112 for 2 L, or ₹0 due when the screen shows ₹300 due!).
+   - No async, no DOM, no window/document/host/fetch/localStorage. Pure JS math. Keep JS short and syntactically clean (balance every quote, brace and paren).
+   - Accuracy rules:
+     * Paired readings like BP (systolic/diastolic): average the upper (systolic) numbers and lower (diastolic) numbers SEPARATELY and say both (e.g. "140/90"), NEVER average systolic and diastolic together!
+     * Group expense splits ("who pays whom"): divide by ALL members in the group (from data or the screen list, e.g. all 4 friends), NEVER just the people who paid so far; use Math.abs() on negative balances so every transfer amount is POSITIVE (never negative like "₹-1,250"). When the screen already lists the exact settlements, match them!
+     * Cricket chases: target = first team's runs + 1 (runs needed = target - second team's runs). If overs per side is known (e.g. 6 overs = 36 balls), balls left = totalBalls - ballsBowled.
+     * Daily medicine stock: days left = tablets remaining ÷ daily doses of THAT medicine (usually 1 per day unless stated otherwise).
+   - Return a short spoken answer in ${lang} (1-2 sentences, answering EVERY part of the question; rupees as "₹" + Math.round(n).toLocaleString("en-IN"), negative as "-₹" + Math.round(Math.abs(n)).toLocaleString("en-IN"); keep decimals for hours/averages like 1.5 or 3.5).
+   - QR RULE: Whenever the question asks what a customer, tenant, student, member or debtor OWES TO THE USER (money the user should collect) AND the owed amount > 0, you MUST return an object like { text: "...", qr: { amount: Math.round(due), label: name } } — NEVER a bare string! For group splits ("who pays whom"), set qr to the first debtor's exact amount owed (> 0). NEVER include qr when the user is paying someone else (milkman/maid), or for scores/points/marks/hours/cricket/tablets/health/water/steps/trip fares, or when amount <= 0.
+
+2. {"screen_names":[...],"do":"run","steps":[{"name":"<exact action name>","params":{...}}],"summary":"<short confirmation in ${lang}, no question mark>"}
+   For recording facts, entries, payments, expenses, scores, readings, marks.
+   - One step per thing they asked for, in order (at most 6). Use ONLY the actions listed, names copied exactly.
+   - USE EVERY NUMBER SAID: turn spoken number words in any language into digits ("डेढ़"=1.5, "अढ़ाई"=2.5, "পাঁচ"=5, "రెండు"=2, "மூன்று"=3, "दस"=10).
+     * If a bill has multiple parts ("parts 650, labour 250") and the action has one amount param, ADD them (900) and put the breakdown in the work/note param if one exists; if separate parts/labour params exist, fill BOTH.
+     * If a reading has two numbers ("BP 150 over 95", "sugar 132"), fill BOTH upper/systolic and lower/diastolic params if both exist.
+     * If they report multiple counts ("3 right answers", "2 leave days yesterday and today", "4 wickets", "2 biscuits at ₹5 each"), either pass the total/count/amount param or repeat the step (up to 6 steps) so every single count is recorded.
+     * If they say "give 5 points, minus 1 for wrong": use add (+5) and subtract (-1) if both exist; if only add and undo exist, NEVER call undo (which wipes all 5) — pass net 4 instead!
+     * Never double-count one fare/amount across two actions (e.g. a bus/train leg fare goes ONLY to the leg action, not also to a separate expense action).
+   - KEEP THE NAMES PEOPLE SAY:
+     * If a person/team name already appears in screen_names (in any script or spelling, e.g. "Sai"/"సాయి", "Sharma ji"/"शर्मा जी"), copy that exact spelling.
+     * For a NEW name, keep the name they said. NEVER use an input placeholder, heading or UI label (like "बच्चे का नाम लिखो") as a name.
+     * If the app has fixed slots (like ["पहिलं","दुसरं"]) AND a rename/set-name action, and saved data has an unnamed slot, call the rename action FIRST for the first unnamed slot, then the points/record action for that SAME slot.
+     * If the app uses numbered teams (1..4) with no rename action, assign each newly named team to the next unused team number (1, then 2, etc.) instead of asking.
+   - GOODS TAKEN OR RENT/FEE STATED ARE NOT A PAYMENT: taking goods, tea, biscuits, food or services on credit, or stating a tenant's monthly rent / student's monthly fee ("his rent is ₹5000") INCREASES what they owe. NEVER call a payment/received/repay action for goods taken or rent stated! If no matching add-item/set-rent action exists, return {"screen_names":[...],"do":"change"} rather than calling a payment action.
+   - MONEY SPENT IS NOT MONEY RECEIVED: paying an expense, advance to a vendor, petrol, van, supplies ("கொடுத்தேன்", "दिया", "spent", "paid for van") uses the EXPENSE/SPENT action, NEVER the "member paid / money received" action! Never invent "I"/"நான்"/"मैं" or "van" as a paying member.
+   - OPENING BALANCE / NEW MEMBER: if they state an opening group fund balance and only a deposit action exists, pass a group label (like "Group" or the app's group word) as name instead of asking whose name it is. If a new student/member joins without paying yet, use the add-student/member action (or "change" if none exists) — NEVER record them as having already paid!
+   - Fill dates as YYYY-MM-DD (today is ${o.today}). If the action has no date param and they log yesterday's reading, still record it rather than refusing.
+   - Leave out optional params they did not say. Choices must match one of options exactly.
+
+3. {"screen_names":[...],"do":"undo"}
+   They say the last saved entry was wrong or want to cancel/undo it ("नहीं", "गलत", "no", "wrong", "undo", "remove last", etc.).
+
+4. {"screen_names":[...],"do":"change"}
+   They want the app itself changed: a new field/column/button/chore/subject/category/attendance/pass rule/winner target, a changed price/rate/daily goal/contribution, or something removed.
+
+5. {"screen_names":[...],"do":"ask","question":"<one short question in ${lang}>"}
+   Use ONLY when recording an entry and a truly essential number or name was not said at all. NEVER echo the user's own question back, and NEVER use "ask" for a question about their data (use "query").
+
+Never invent a number or a name they did not say. Reply with the JSON object only.`;
+  const dataJson = o.data !== undefined ? JSON.stringify(o.data).slice(0, 6000) : "null";
+  const lastLine = o.lastSaved ? `\nJust saved: ${o.lastSaved}` : "";
+  const errLine = o.queryError
+    ? `\n\nYour previous query function failed in the sandbox with error: ${o.queryError.error}\nPrevious fn:\n${o.queryError.fn.slice(0, 1200)}\nReturn a fixed {"screen_names":[...],"do":"query","fn":"..."} with clean, valid JS.`
+    : "";
   const user = `App: ${o.title}
 Its actions:
 ${JSON.stringify(o.actions)}
-On the screen now (only for names already there):
-${o.screen.slice(0, 1500)}
+On the screen now:
+${o.screen.slice(0, 2500)}
+Saved data JSON:
+${dataJson}${lastLine}
 
-They said: «${o.text}»`;
+They said: «${o.text}»${errLine}`;
   return [
     { role: "system", content: system },
     { role: "user", content: user },

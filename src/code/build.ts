@@ -75,11 +75,22 @@ export async function saveCodeApp(html: string, sig: string, lang: string): Prom
 }
 
 export type PickReply =
-  | { do: "run"; steps: Array<{ name: string; params: Record<string, unknown> }> }
+  | { do: "run"; steps: Array<{ name: string; params: Record<string, unknown> }>; summary?: string }
+  | { do: "query"; fn: string }
+  | { do: "undo" }
   | { do: "change" }
   | { do: "ask"; question: string };
 
-export async function pickAction(o: { text: string; lang: string; title: string; actions: ActionInfo[]; screen: string }): Promise<{ ok: true; reply: PickReply | null } | { ok: false; code: string }> {
+export async function pickAction(o: {
+  text: string;
+  lang: string;
+  title: string;
+  actions: ActionInfo[];
+  screen: string;
+  data?: unknown;
+  lastSaved?: string | null;
+  queryError?: { fn: string; error: string } | null;
+}): Promise<{ ok: true; reply: PickReply | null } | { ok: false; code: string }> {
   try {
     const res = await fetch("/api/code/pick", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(o) });
     const j = (await res.json()) as { reply?: PickReply | null; code?: string };
@@ -87,6 +98,62 @@ export async function pickAction(o: { text: string; lang: string; title: string;
   } catch {
     return { ok: false, code: "NETWORK_ERROR" };
   }
+}
+
+const UNDO_WORDS = new Set([
+  // Hindi / Marathi / Devanagari
+  "नहीं", "नही", "ना", "नाही", "गलत", "ग़लत", "चूक", "चुकीचं", "चुकीचे",
+  "हटाओ", "हटा", "मिटाओ", "वापस", "रद्द", "कैंसल", "काढा",
+  // English / Romanized
+  "no", "nope", "nah", "nahi", "nahin", "galat", "ghalat", "wrong", "undo", "cancel", "revert", "remove", "delete",
+  // Bengali
+  "না", "ভুল", "মুছে", "বাদ",
+  // Gujarati
+  "ના", "નહીં", "ખોટું", "કાઢો", "રદ",
+  // Punjabi
+  "ਨਹੀਂ", "ਗਲਤ", "ਗ਼ਲਤ", "ਮਿਟਾਓ", "ਹਟਾਓ",
+  // Odia
+  "ନା", "ନାହିଁ", "ଭୁଲ୍", "ଭୁଲ", "ବାତିଲ",
+  // Tamil
+  "இல்லை", "இல்ல", "வேண்டாம்", "வேணாம்", "தவறு", "தப்பு", "நீக்கு",
+  // Telugu
+  "కాదు", "వద్దు", "తప్పు", "తీసేయి",
+  // Kannada
+  "ಇಲ್ಲ", "ಬೇಡ", "ತಪ್ಪು", "ಅಳಿಸು",
+  // Malayalam
+  "ഇല്ല", "വേണ്ട", "തെറ്റ്", "കളയൂ",
+]);
+
+const UNDO_FILLER = new Set([
+  "है", "था", "यह", "ये", "दो", "लो", "करो", "करा", "कर", "जी", "भैया", "भाई", "अरे",
+  "that", "is", "was", "its", "it", "last", "one", "please", "pls", "bhai", "ji", "re", "hai", "tha",
+  "दाओ", "দাও", "নাখো", "નાખો", "করো", "কરો", "আছে", "છે", "आहे", "ਹੈ", "ଅଛି", "இருக்கு", "ఉంది", "ಇದೆ", "ആണ്",
+]);
+
+/** True when a short spoken reply right after saving means "no / wrong / undo" (with no numbers). */
+export function isUndoSpeech(text: string): boolean {
+  const cleaned = text
+    .toLowerCase()
+    .replace(/[.,!?।॥'"’‘\-–—()]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!cleaned || /\d/.test(cleaned)) return false;
+  const words = cleaned.split(" ");
+  if (words.length === 0 || words.length > 4) return false;
+  let hasUndo = false;
+  for (const w of words) {
+    if (UNDO_WORDS.has(w)) hasUndo = true;
+    else if (!UNDO_FILLER.has(w)) return false;
+  }
+  return hasUndo;
+}
+
+const NEEDS_NETWORK_OR_HARDWARE_RE =
+  /(?:\blive\b.*(?:score|cricket|ipl|weather|rain|train|pnr|stock|share\s*price|news|map|gps|location)|\bweather\b|\bforecast\b|\bbattery\b|\bsms\b|\bphotos?\b|\bcamera\b|\bscan\b|\bslack\b|\be-?mails?\b|\bwebsite\b|\bserver\b|\bsync\b|\blog\s?in\b|\bgoogle\b|\bonline\b|\binternet\b|\btelegram\b|\bbluetooth\b|\bgps\b|लाइव|मौसम|बैटरी|फ़ोटो|फोटो|कैमरा|कॅमेरा|ईमेल|इंटरनेट|ऑनलाइन|వాతావరణం|లైవ్|ব্যাটারি|ছবি|ফটো|ক্যামেরা|ইন্টারনেট|போட்டோ|புகைப்பட|கேமரா|இணைய|ఫోటో|కెమెరా|ఇంటర్నెట్|ಫೋಟೋ|ಕ್ಯಾಮೆರಾ|ಇಂಟರ್ನೆಟ್|ഫോട്ടോ|ക്യാമറ|ഇന്റർനെറ്റ്|ફોટ|કેમેરા|ઇન્ટરનેટ|ਫੋਟੋ|ਕੈਮਰ|ਇੰਟਰਨੈੱਟ|ଫଟୋ|କ୍ୟାମେରା|ଇଣ୍ଟରନେଟ)/iu;
+
+/** True when a request today's engine returned "cannot" on can still work offline in the sandbox. */
+export function canCodeBuild(text: string): boolean {
+  return !NEEDS_NETWORK_OR_HARDWARE_RE.test(text);
 }
 
 const decode = (s: string) =>

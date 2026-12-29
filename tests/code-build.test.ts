@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { extractHtml, staticProblems, type PickAction } from "../server/code-prompt.js";
-import { checkPick, signCode, titleOf } from "../server/code-route.js";
+import { checkPick, checkQueryFn, signCode, titleOf } from "../server/code-route.js";
 import { glmCostInr } from "../server/glm.js";
-import { partsSoFar } from "../src/code/build.js";
+import { canCodeBuild, isUndoSpeech, partsSoFar } from "../src/code/build.js";
 
 const actions: PickAction[] = [
   { name: "उधार दिया", when: "credit given", params: { name: { type: "text" }, amount: { type: "number" } } },
@@ -68,5 +68,64 @@ describe("code apps: one name in two scripts", () => {
     expect(snapName("సాయి", ["Sai", "Ravi"])).toBe("Sai");
     expect(snapName("Asha", ["Sai", "Ravi"])).toBe("Asha");
     expect(snapName("सीता", ["Sita", "Seetha"])).toBe("सीता");
+  });
+});
+
+describe("code apps: read-only query and undo", () => {
+  it("accepts pure query functions and rejects unsafe ones", () => {
+    expect(checkQueryFn('const t = (data.items || []).reduce((a, b) => a + b.amt, 0); return "₹" + t;')).toBeTruthy();
+    expect(checkQueryFn("fetch('/x')")).toBeNull();
+    expect(checkQueryFn("localStorage.setItem('a','1')")).toBeNull();
+    expect(checkQueryFn("host.save(data)")).toBeNull();
+    expect(checkQueryFn("document.body.innerHTML = ''")).toBeNull();
+    expect(checkQueryFn("window.parent.postMessage({}, '*')")).toBeNull();
+    expect(checkQueryFn("return '</script><script>alert(1)'")).toBeNull();
+    expect(checkQueryFn("")).toBeNull();
+  });
+
+  it("checks query, undo, summary and data-backed names in checkPick", () => {
+    expect(checkPick({ do: "query", fn: "return '₹250';" }, actions)).toEqual({ do: "query", fn: "return '₹250';" });
+    expect(checkPick({ do: "query", fn: "host.save({})" }, actions)).toBeNull();
+    expect(checkPick({ do: "undo" }, actions)).toEqual({ do: "undo" });
+    expect(
+      checkPick(
+        {
+          screen_names: ["Sharma जी"],
+          do: "run",
+          steps: [{ name: "उधार दिया", params: { name: "शर्मा जी", amount: 450 } }],
+          summary: "शर्मा जी के ₹450 लिखे",
+        },
+        actions,
+        "",
+        '{"people":[{"name":"Sharma जी"}]}',
+      ),
+    ).toEqual({
+      do: "run",
+      steps: [{ name: "उधार दिया", params: { name: "Sharma जी", amount: 450 } }],
+      summary: "शर्मा जी के ₹450 लिखे",
+    });
+  });
+
+  it("recognises short undo/wrong replies without catching corrections with numbers", () => {
+    expect(isUndoSpeech("नहीं")).toBe(true);
+    expect(isUndoSpeech("गलत")).toBe(true);
+    expect(isUndoSpeech("नहीं, गलत है")).toBe(true);
+    expect(isUndoSpeech("galat hai")).toBe(true);
+    expect(isUndoSpeech("no wrong")).toBe(true);
+    expect(isUndoSpeech("undo")).toBe(true);
+    expect(isUndoSpeech("ভুল")).toBe(true);
+    expect(isUndoSpeech("தவறு")).toBe(true);
+    expect(isUndoSpeech("తప్పు")).toBe(true);
+    expect(isUndoSpeech("नहीं 400 रुपये थे")).toBe(false);
+    expect(isUndoSpeech("शर्मा जी ने 200 रुपये दिए")).toBe(false);
+  });
+
+  it("allows offline requests that the spec engine refuses, but keeps network/hardware requests out", () => {
+    expect(canCodeBuild("Keep the score of our Durga Puja quiz for four teams")).toBe(true);
+    expect(canCodeBuild("माझी दोन नातवंडं आहेत, त्यांच्याबरोबर पाढे म्हणायचा खेळ खेळायचा आहे.")).toBe(true);
+    expect(canCodeBuild("मला रोज तीन गोळ्या घ्यायच्या असतात — सकाळी बीपीची, दुपारी शुगरची")).toBe(true);
+    expect(canCodeBuild("Show me today's live weather forecast")).toBe(false);
+    expect(canCodeBuild("Send an automatic SMS when my battery is low")).toBe(false);
+    expect(canCodeBuild("लाइव क्रिकेट स्कोर बताओ")).toBe(false);
   });
 });

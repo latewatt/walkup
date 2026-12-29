@@ -1,4 +1,4 @@
-import { buildFontFaceCss, fontFilesForLang, type LayoutInfo } from "./rules.js";
+import { buildFontFaceCss, checkBadText, fontFilesForLang, type LayoutInfo } from "./rules.js";
 import { prepareHtml } from "./shim.js";
 import type {
   ActionInfo,
@@ -85,7 +85,11 @@ export function localStore(appId: string): CodeStore {
       }
     },
     async save(data: unknown): Promise<void> {
-      const serialized = JSON.stringify(data === undefined ? null : data);
+      if (data === null || data === undefined) {
+        localStorage.removeItem(key);
+        return;
+      }
+      const serialized = JSON.stringify(data);
       localStorage.setItem(key, serialized);
     },
   };
@@ -421,4 +425,126 @@ export function inspectApp(app: MountedApp): Promise<LayoutInfo> {
   const fn = inspectors.get(app);
   if (!fn) return Promise.reject(new Error("Unknown app instance."));
   return fn();
+}
+
+export type QueryResult =
+  | { ok: true; text: string; qr?: { amount: number; label: string } }
+  | { ok: false; error: string };
+
+/**
+ * Runs a read-only query function inside a separate hidden sandboxed iframe on a deep
+ * copy of the saved data. The iframe has no storage access and no handle to the app,
+ * so a question can never mutate saved records.
+ */
+export function runQuery(
+  fnBody: string,
+  o: { data: unknown; screen: string; today: string; timeoutMs?: number },
+): Promise<QueryResult> {
+  const timeoutMs = o.timeoutMs ?? 2000;
+  const safeBody = fnBody.replace(/<\/script/gi, "<\\/script");
+  const html =
+    `<!doctype html><html><head><meta charset="utf-8"></head><body>` +
+    `<script>` +
+    `window.__qDone=false;` +
+    `window.__qSend=function(m){if(window.__qDone)return;window.__qDone=true;window.parent.postMessage(m,"*");};` +
+    `window.addEventListener("error",function(ev){window.__qSend({type:"walkup:queryResult",ok:false,error:(ev&&ev.message)||"Query syntax error"});});` +
+    `</script>` +
+    `<script>window.__query=function(data,screen,today){"use strict";{\n${safeBody}\n}};</script>` +
+    `<script>` +
+    `(function(){` +
+    `window.addEventListener("message",function(e){` +
+    `if(e.source!==window.parent)return;` +
+    `var d=e.data;if(!d||d.type!=="walkup:queryRun")return;` +
+    `try{` +
+    `if(typeof window.__query!=="function"){window.__qSend({type:"walkup:queryResult",ok:false,error:"No query function"});return;}` +
+    `var out=window.__query(d.data,d.screen,d.today);` +
+    `window.__qSend({type:"walkup:queryResult",ok:true,result:out});` +
+    `}catch(err){` +
+    `window.__qSend({type:"walkup:queryResult",ok:false,error:err&&err.message?String(err.message):String(err)});` +
+    `}` +
+    `});` +
+    `window.parent.postMessage({type:"walkup:queryReady"},"*");` +
+    `})();` +
+    `</script></body></html>`;
+
+  const iframe = document.createElement("iframe");
+  iframe.setAttribute("sandbox", "allow-scripts");
+  iframe.title = "Walkup query";
+  iframe.style.position = "fixed";
+  iframe.style.left = "-10000px";
+  iframe.style.top = "0";
+  iframe.style.width = "1px";
+  iframe.style.height = "1px";
+  iframe.style.border = "0";
+  iframe.setAttribute("aria-hidden", "true");
+
+  const dataCopy = cloneJson(o.data) ?? {};
+
+  return new Promise<QueryResult>((resolve) => {
+    let settled = false;
+    const finish = (res: QueryResult) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      window.removeEventListener("message", onMessage);
+      iframe.remove();
+      resolve(res);
+    };
+
+    const timer = setTimeout(() => {
+      finish({ ok: false, error: "Query timed out." });
+    }, timeoutMs);
+
+    function onMessage(ev: MessageEvent): void {
+      if (settled || !iframe.contentWindow || ev.source !== iframe.contentWindow) return;
+      const d = ev.data;
+      if (!d || typeof d !== "object") return;
+      if (d.type === "walkup:queryReady") {
+        iframe.contentWindow.postMessage(
+          { type: "walkup:queryRun", data: dataCopy, screen: o.screen, today: o.today },
+          "*",
+        );
+        return;
+      }
+      if (d.type === "walkup:queryResult") {
+        if (!d.ok) {
+          finish({ ok: false, error: typeof d.error === "string" ? d.error : "Query failed." });
+          return;
+        }
+        const raw = d.result;
+        let text = "";
+        let qr: { amount: number; label: string } | undefined;
+        if (typeof raw === "string") {
+          text = raw.trim();
+        } else if (raw && typeof raw === "object") {
+          const r = raw as Record<string, unknown>;
+          if (typeof r.text === "string") text = r.text.trim();
+          if (r.qr && typeof r.qr === "object") {
+            const q = r.qr as Record<string, unknown>;
+            const amt = Math.round(Number(q.amount));
+            if (Number.isFinite(amt) && amt > 0 && amt <= 100_000) {
+              qr = { amount: amt, label: typeof q.label === "string" ? q.label.trim().slice(0, 80) : "" };
+            }
+          }
+        }
+        if (!text || checkBadText(text).length > 0) {
+          finish({ ok: false, error: "Query returned unusable answer." });
+          return;
+        }
+        finish({ ok: true, text: text.slice(0, 400), ...(qr ? { qr } : {}) });
+      }
+    }
+
+    window.addEventListener("message", onMessage);
+    iframe.addEventListener(
+      "load",
+      () => {
+        if (settled || !iframe.contentWindow) return;
+        iframe.contentWindow.postMessage({ type: "walkup:load", html }, "*");
+      },
+      { once: true },
+    );
+    iframe.src = "/run.html";
+    document.body.appendChild(iframe);
+  });
 }

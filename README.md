@@ -50,20 +50,21 @@ Results from the earlier version, with typed requests and forms, are in [eval/re
 | Product | What it does here | Without it |
 |---|---|---|
 | Saaras v4, speech to text | Hears requests, records, questions and changes in 11 languages, including mixed speech | You can still type a request or a change and fill records in by hand. Talking stops working. |
-| GLM 5.3 Flash, on Token Factory | Writes each app, and each change, as one HTML file | Apps are made the older way, from a JSON design. |
-| Sarvam 105B, language model | Picks which of the app's actions you meant and fills in its values. In the older engine it also designs apps and copies speech into rows | No spoken records or changes. Apps already made still open and calculate, with their buttons. |
+| Sarvam 105B, language model | Writes the lines on the shutter while you talk, turns requests into checked JSON app designs, and copies speech into rows, records and questions | No new JSON apps, no changes and no spoken records. Apps already made still open and calculate. |
+| GLM 5.3 Flash, on Token Factory | For offline requests the JSON engine cannot build (like quizzes, games or custom trackers), writes the app as one checked HTML file, picks its actions, and writes small read-only functions to answer questions | Those requests fall back to the JSON engine's plain notice. |
 | Bulbul v4 Flash, text to speech | Says back what it understood, reads answers aloud and records the reminder you can send | The phone's own voice reads answers if it has one for that language. Everything is still on screen. |
 
 ## How a request becomes an app
 
-GLM 5.3 Flash writes each app as one small HTML file. The phone checks it before you see it, and it runs in a sealed box.
+For everyday ledgers, lists, bills, splits, counters and timers, Sarvam 105B fills in a checked JSON design ([src/spec.ts](src/spec.ts)) and [src/renderer/](src/renderer/) draws it. When a request is outside those kinds (such as a quiz, a scoring game or a custom daily tracker) and does not need the internet or phone hardware, GLM 5.3 Flash writes one small HTML file, the phone checks it before you see it, and it runs in a sealed box.
 
 1. Saaras turns speech into text, piece by piece while you talk.
-2. GLM 5.3 Flash, on Sarvam's Token Factory, writes the app as one HTML file of plain JavaScript and CSS, with low thinking, streamed. Our instructions are in [server/code-prompt.ts](server/code-prompt.ts): simple words in your language, buttons at least 56 px tall, every sum worked out in code, the main number on top in huge type, a QR code whenever money is due, the bottom 150 px left empty for the microphone, and our colours and the Anek font. As the file streams in, its real title, headings and buttons are painted on the shutter. Nothing on the shutter is made up.
-3. The app runs in an `<iframe sandbox="allow-scripts">` from [public/run.html](public/run.html), whose content security policy blocks every network request. It can only talk to Walkup through a `host` object: `host.actions`, `host.say`, `host.qr`, `host.remind` (WhatsApp), `host.load` and `host.save`. See [src/code/shim.ts](src/code/shim.ts).
-4. Before you see it, the phone loads it hidden and runs every action twice with sample values. It fails the app on any error, a button that does nothing, a total that is not a number, a total that jumps when the same thing is added twice (like 50 + 50 = 5050), a QR amount that is not on the screen, records that do not come back after reopening, or sideways scrolling. See [src/code/check.ts](src/code/check.ts). What it finds goes back to GLM once. If the second file also fails, the app is made the older way, from a checked JSON design ([src/spec.ts](src/spec.ts), [src/renderer/](src/renderer/)).
-5. When you talk to the app, Saaras hears you and Sarvam 105B picks one of the app's own actions and fills in its values, such as a name and an amount. The app never reads what you said. If nothing fits, it treats it as a change, or asks you one question.
-6. A change ("add Maggi too") sends the app's file and your words back to GLM. The new app gets the same checks, plus one more: with your records, its totals must match the old ones. Your records stay.
+2. Sarvam 105B designs and checks a JSON app ([server/understand.ts](server/understand.ts), [server/repairs.ts](server/repairs.ts)). If it fits, [src/renderer/](src/renderer/) draws it and [src/logic/](src/logic/) does every calculation on the phone.
+3. When the JSON engine returns `cannot` for an offline request, GLM 5.3 Flash, on Sarvam's Token Factory, writes the app as one HTML file of plain JavaScript and CSS, with low thinking, streamed. Our instructions are in [server/code-prompt.ts](server/code-prompt.ts): simple words in your language, buttons at least 56 px tall, every sum worked out in code, the main number on top in huge type, a QR code whenever money is due, the bottom 150 px left empty for the microphone, and our colours and the Anek font. As the file streams in, its real title, headings and buttons are painted on the shutter. Nothing on the shutter is made up.
+4. The app runs in an `<iframe sandbox="allow-scripts">` from [public/run.html](public/run.html), whose content security policy blocks every network request. It can only talk to Walkup through a `host` object: `host.actions`, `host.say`, `host.qr`, `host.remind` (WhatsApp), `host.load` and `host.save`. See [src/code/shim.ts](src/code/shim.ts).
+5. Before you see it, the phone loads it hidden and runs every action twice with sample values. It fails the app on any error, a button that does nothing, a total that is not a number, a total that jumps when the same thing is added twice (like 50 + 50 = 5050), a QR amount that is not on the screen, records that do not come back after reopening, or sideways scrolling. See [src/code/check.ts](src/code/check.ts). What it finds goes back to GLM once.
+6. When you talk to a code app, Saaras hears you and GLM 5.3 Flash picks one of the app's own actions and fills in its values. After saving, the app says what was saved, and saying "नहीं" or "गलत" (or your language's word for no/wrong) undoes it. For a question, GLM writes a small read-only function that runs in a separate sandbox on a copy of the saved data so a question can never change data.
+7. A change ("add a pass button") sends the app's file and your words back to GLM. The new app gets the same checks, plus one more: with your records, its totals must match the old ones. Your records stay.
 
 ## Your records
 
@@ -74,9 +75,9 @@ GLM 5.3 Flash writes each app as one small HTML file. The phone checks it before
 - A reminder's words, with the name and amount, go to Bulbul to be spoken. Walkup never sends the message itself. You choose who gets it.
 - Your UPI ID is asked once and kept on the phone. The QR code is drawn on the phone too.
 - Recordings and what you said are not saved or logged by our server. Speech, text and answers do pass through Sarvam.
-- When you talk to an app, the words heard, the app's list of actions and the text on its screen go to Sarvam 105B, so it can pick the action and use names already there.
+- When you talk to a sandboxed code app, the words heard, the app's actions, the screen text and its saved data go in-memory to GLM 5.3 Flash to pick the action or answer your question. Our server never saves or logs any of it.
 - Your records are kept on your phone by Walkup. The app itself has no network and no storage of its own, so it cannot send them anywhere.
-- Only an app's code is stored, so its link can open. Anyone with the link gets an empty copy, not your records.
+- Only an app's design or code is stored, so its link can open. Anyone with the link gets an empty copy, not your records.
 
 ## Limits
 

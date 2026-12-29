@@ -13,17 +13,17 @@ import {
 import { streamGlm } from "./glm.js";
 import type { SpendingLimiter } from "./limits.js";
 import { snapName } from "./names.js";
-import { meterClient, type SarvamClient } from "./sarvam.js";
+import { type SarvamClient } from "./sarvam.js";
 import { MAX_CODE_BYTES, StorageFullError, type Storage } from "./storage.js";
 
 export const MAX_BUILD_TEXT = 1500;
 const MAX_BUILD_BODY = 2 * MAX_CODE_BYTES + 16 * 1024;
-const MAX_PICK_BODY = 24 * 1024;
+const MAX_PICK_BODY = 64 * 1024;
 /** Output cap for one app. Long enough for 300 lines, short enough to finish in time. */
 export const BUILD_MAX_TOKENS = 12_000;
 /** Up to 2 files of input (a change with its fix) and 12k tokens out */
 export const WORST_CASE_BUILD_INR = 0.85;
-export const WORST_CASE_PICK_INR = 0.1;
+export const WORST_CASE_PICK_INR = 0.15;
 
 export interface CodeRouteDeps {
   limits: SpendingLimiter;
@@ -197,9 +197,26 @@ export function createSaveHandler(deps: CodeRouteDeps) {
 }
 
 export type PickReply =
-  | { do: "run"; steps: Array<{ name: string; params: Record<string, unknown> }> }
+  | { do: "run"; steps: Array<{ name: string; params: Record<string, unknown> }>; summary?: string }
+  | { do: "query"; fn: string }
+  | { do: "undo" }
   | { do: "change" }
   | { do: "ask"; question: string };
+
+const FORBIDDEN_QUERY_RE =
+  /<\/script|\bfetch\b|XMLHttpRequest|WebSocket|EventSource|sendBeacon|localStorage|sessionStorage|indexedDB|\bdocument\b|\bwindow\b|\b(?:parent|top|self)\s*[.\[]|globalThis|postMessage|\beval\b|\bFunction\b|\bimport\b|\balert\b|\bconfirm\b|\bprompt\b|\blocation\b|\bnavigator\b|\bhost\b|setTimeout|setInterval/i;
+
+/** Validates a read-only query function body before sending it to the sandbox. */
+export function checkQueryFn(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  let fn = raw.trim();
+  // Unwrap if the model returned a full function or arrow wrapper around the body
+  const wrapped = /^(?:function\s*\([^)]*\)|\([^)]*\)\s*=>)\s*\{([\s\S]*)\}\s*;?$/.exec(fn);
+  if (wrapped) fn = wrapped[1]!.trim();
+  if (!fn || fn.length > 3000) return null;
+  if (FORBIDDEN_QUERY_RE.test(fn)) return null;
+  return fn;
+}
 
 function cleanActions(raw: unknown): PickAction[] {
   if (!Array.isArray(raw)) return [];
@@ -235,12 +252,22 @@ export function jsonIn(text: string): string {
 }
 
 /** Keeps only what the app really has: its own action names, its own params, the right types */
-export function checkPick(raw: unknown, actions: PickAction[], screen = ""): PickReply | null {
+export function checkPick(raw: unknown, actions: PickAction[], screen = "", dataJson = ""): PickReply | null {
   if (!raw || typeof raw !== "object") return null;
   const r = raw as Record<string, unknown>;
-  // Names the model saw on the screen, kept only when they really are there
-  const onScreen = Array.isArray(r.screen_names) ? r.screen_names.filter((n): n is string => typeof n === "string" && n.trim() !== "" && screen.includes(n.trim())).map((n) => n.trim()) : [];
+  const hay = dataJson ? `${screen}\n${dataJson}` : screen;
+  // Names the model saw on the screen or in saved data, kept only when they really are there
+  const onScreen = Array.isArray(r.screen_names)
+    ? r.screen_names
+        .filter((n): n is string => typeof n === "string" && n.trim() !== "" && hay.includes(n.trim()))
+        .map((n) => n.trim())
+    : [];
   if (r.do === "change") return { do: "change" };
+  if (r.do === "undo") return { do: "undo" };
+  if (r.do === "query") {
+    const fn = checkQueryFn(r.fn);
+    return fn ? { do: "query", fn } : null;
+  }
   if (r.do === "ask") return typeof r.question === "string" && r.question.trim() ? { do: "ask", question: r.question.trim().slice(0, 200) } : null;
   if (r.do !== "run") return null;
   const rawSteps = Array.isArray(r.steps) ? r.steps : typeof r.name === "string" ? [{ name: r.name, params: r.params }] : [];
@@ -270,10 +297,12 @@ export function checkPick(raw: unknown, actions: PickAction[], screen = ""): Pic
     }
     steps.push({ name: action.name, params });
   }
-  return steps.length > 0 ? { do: "run", steps } : null;
+  if (steps.length === 0) return null;
+  const summary = typeof r.summary === "string" && r.summary.trim() ? r.summary.trim().slice(0, 200) : undefined;
+  return summary ? { do: "run", steps, summary } : { do: "run", steps };
 }
 
-/** `POST /api/code/pick` { text, lang, title, actions, screen } -> one of the app's own actions, a change, or a question */
+/** `POST /api/code/pick` { text, lang, title, actions, screen, data?, lastSaved? } -> action, query, undo, change, or question */
 export function createPickHandler(deps: CodeRouteDeps) {
   return async (c: Context): Promise<Response> => {
     const start = performance.now();
@@ -289,28 +318,38 @@ export function createPickHandler(deps: CodeRouteDeps) {
     if (text.length > 1000) return fail("TEXT_TOO_LONG", 400);
     const actions = cleanActions(body.actions);
     const lang = str(body.lang, 12) || "hi-IN";
+    const screen = str(body.screen, 2500);
+    const data = body.data === undefined ? null : body.data;
+    const dataJson = JSON.stringify(data).slice(0, 6000);
+    const lastSaved = str(body.lastSaved, 200) || null;
+    const rawQErr = body.queryError && typeof body.queryError === "object" ? (body.queryError as Record<string, unknown>) : null;
+    const queryError =
+      rawQErr && typeof rawQErr.fn === "string" && typeof rawQErr.error === "string"
+        ? { fn: rawQErr.fn.slice(0, 3000), error: rawQErr.error.slice(0, 400) }
+        : null;
     const reserved = await deps.limits.reserveSpend(visitorId, WORST_CASE_PICK_INR);
     if (!reserved.ok) return fail(reserved.code, reserved.code === "STORE_UNAVAILABLE" ? 503 : 429);
-    const meter = meterClient(deps.sarvamClient);
+    const glm = deps.glm ?? streamGlm;
+    let cost = 0;
     try {
-      const messages = pickMessages({ text, lang, today: (deps.today ?? istToday)(), title: str(body.title, 80), actions, screen: str(body.screen, 1500) });
+      const messages = pickMessages({ text, lang, today: (deps.today ?? istToday)(), title: str(body.title, 80), actions, screen, data, lastSaved, queryError });
       let reply: PickReply | null = null;
       for (let i = 0; i < 2 && !reply; i += 1) {
-        // No thinking: with it, picks took 15 to 30 s under load. The reply lists the screen's names first instead.
-        const res = await meter.client.chat({ messages, maxTokens: 900, temperature: 0, reasoningEffort: "none", timeoutMs: 12_000, maxRetries: 1 });
+        const res = await glm({ messages, maxTokens: 1200, temperature: i === 0 ? 0 : 0.2, reasoningEffort: "low", timeoutMs: 12_000 });
+        cost += res.costInr;
         try {
-          reply = checkPick(JSON.parse(jsonIn(res.content)), actions, str(body.screen, 1500));
+          reply = checkPick(JSON.parse(jsonIn(res.content)), actions, screen, dataJson);
         } catch {
           reply = null;
         }
       }
-      deps.log("/api/code/pick", meter.spentInr(), performance.now() - start, reply ? "OK" : "NO_PICK", reply?.do);
+      deps.log("/api/code/pick", cost, performance.now() - start, reply ? "OK" : "NO_PICK", reply?.do);
       return c.json({ ok: true, reply });
     } catch {
-      deps.log("/api/code/pick", meter.spentInr(), performance.now() - start, "MODEL_FAILED");
+      deps.log("/api/code/pick", cost, performance.now() - start, "MODEL_FAILED");
       return c.json({ code: "MODEL_FAILED" }, 502);
     } finally {
-      await reserved.reservation.settle(meter.spentInr());
+      await reserved.reservation.settle(cost);
     }
   };
 }

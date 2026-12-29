@@ -9,14 +9,15 @@ import { Shutter } from "../shop/Shutter";
 import { upiLink } from "../shop/upi";
 import { buzz, say, stopVoice } from "../shop/voice";
 import { getShopWords } from "../shop/words";
-import { pickAction } from "./build";
-import { localStore, mountApp } from "./frame";
+import { isUndoSpeech, pickAction } from "./build";
+import { localStore, mountApp, runQuery } from "./frame";
 import { makeCodeApp, type MadeCode } from "./make";
 import type { MountedApp } from "./types";
 import "../shop/shop.css";
 import "./code.css";
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+const istToday = () => new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10);
 
 /** Copies what an app saved on this phone to its new version. Nothing leaves the phone. */
 export function carryData(fromId: string, toId: string): void {
@@ -89,6 +90,10 @@ export function CodeScreen({ made, onNew, onChanged, rollUp, parts }: Props) {
   const [changing, setChanging] = useState<PaintedLine[] | null>(null);
   const [up, setUp] = useState(!rollUp);
   const [broken, setBroken] = useState(false);
+  const [mountSeq, setMountSeq] = useState(0);
+  const undoStack = useRef<Array<{ data: unknown; summary: string }>>([]);
+  const lastSaved = useRef<string | null>(null);
+  const runSaid = useRef<string[] | null>(null);
 
   const speak = useCallback(
     (text: string) => {
@@ -122,7 +127,11 @@ export function CodeScreen({ made, onNew, onChanged, rollUp, parts }: Props) {
       lang: made.lang,
       store: localStore(made.id),
       handlers: {
-        say: (t) => void speak(String(t).slice(0, 300)),
+        say: (t) => {
+          const clean = String(t).slice(0, 300);
+          if (runSaid.current) runSaid.current.push(clean);
+          void speak(clean);
+        },
         qr: (amount, label) => showQr(Math.round(Number(amount)), label ?? ""),
         remind: (name, text) => setShare({ name: String(name).slice(0, 60), text: String(text).slice(0, 600), clip: null }),
       },
@@ -133,7 +142,7 @@ export function CodeScreen({ made, onNew, onChanged, rollUp, parts }: Props) {
       mounted.destroy();
       if (app.current === mounted) app.current = null;
     };
-  }, [made.id, made.html, made.lang, speak, showQr]);
+  }, [made.id, made.html, made.lang, mountSeq, speak, showQr]);
 
   useEffect(() => {
     if (up) return;
@@ -174,6 +183,38 @@ export function CodeScreen({ made, onNew, onChanged, rollUp, parts }: Props) {
     [made, onChanged, speak, words],
   );
 
+  const undoLast = useCallback(async () => {
+    const current = app.current;
+    const prev = undoStack.current.pop();
+    lastSaved.current = null;
+    if (prev !== undefined) {
+      await localStore(made.id).save(prev.data).catch(() => undefined);
+      setMountSeq((n) => n + 1);
+      await speak(words.undone);
+      buzz(18);
+      return;
+    }
+    if (current) {
+      const undoAct = current
+        .actions()
+        .find(
+          (a) =>
+            Object.values(a.params).every((p) => p.optional) &&
+            /undo|remove\s+last|cancel\s+last|delete\s+last|take\s+back|मिठा|मिटा|हटा|वापस|काढ|நீக்கு|వద్దు|ಅಳಿಸು|കളയ|মুছে|ବାତିଲ|ਮਿਟਾ/i.test(
+              `${a.name} ${a.when}`,
+            ),
+        );
+      if (undoAct) {
+        const r = await current.run(undoAct.name, {});
+        if (r.ok) {
+          buzz(18);
+          return;
+        }
+      }
+    }
+    await speak(words.nothingToUndo);
+  }, [made.id, speak, words]);
+
   const talk = useCallback(async () => {
     const current = app.current;
     if (!current) return;
@@ -204,9 +245,22 @@ export function CodeScreen({ made, onNew, onChanged, rollUp, parts }: Props) {
           else setCaption({ text: words.didNotHear, by: "app" });
           return;
         }
+        if (turn === 0 && lastSaved.current !== null && isUndoSpeech(heard.text)) {
+          await undoLast();
+          return;
+        }
         const screen = (await current.snapshot().catch(() => null))?.text ?? "";
+        const savedData = await localStore(made.id).load().catch(() => null);
         const said = before ? `${before} ${heard.text}` : heard.text;
-        const picked = await pickAction({ text: said, lang: made.lang, title: made.name, actions: current.actions(), screen });
+        const picked = await pickAction({
+          text: said,
+          lang: made.lang,
+          title: made.name,
+          actions: current.actions(),
+          screen,
+          data: savedData,
+          lastSaved: lastSaved.current,
+        });
         if (!picked.ok) {
           await speak(picked.code === "VISITOR_CAP" || picked.code === "GLOBAL_CAP" ? words.limit : picked.code === "NETWORK_ERROR" ? words.offline : words.busy);
           return;
@@ -216,18 +270,69 @@ export function CodeScreen({ made, onNew, onChanged, rollUp, parts }: Props) {
           await speak(words.didNotHear);
           return;
         }
-        if (reply.do === "change") return await change(said);
+        if (reply.do === "change") {
+          lastSaved.current = null;
+          return await change(said);
+        }
+        if (reply.do === "undo") {
+          await undoLast();
+          return;
+        }
+        if (reply.do === "query") {
+          lastSaved.current = null;
+          let qres = await runQuery(reply.fn, { data: savedData, screen, today: istToday() });
+          if (!qres.ok) {
+            // One retry with the exact sandbox error — still strictly read-only, never mutates data
+            const retry = await pickAction({
+              text: said,
+              lang: made.lang,
+              title: made.name,
+              actions: current.actions(),
+              screen,
+              data: savedData,
+              queryError: { fn: reply.fn, error: qres.error },
+            });
+            if (retry.ok && retry.reply?.do === "query") {
+              qres = await runQuery(retry.reply.fn, { data: savedData, screen, today: istToday() });
+            }
+          }
+          if (!qres.ok) {
+            await speak(words.didNotHear);
+            return;
+          }
+          await speak(qres.text);
+          if (qres.qr) showQr(qres.qr.amount, qres.qr.label);
+          buzz(18);
+          return;
+        }
         if (reply.do === "ask") {
           // One question, then their answer is heard at once
           before = `${said} (${reply.question})`;
           await speak(reply.question);
           continue;
         }
-        for (const step of reply.steps) {
-          const r = await current.run(step.name, step.params);
-          if (!r.ok) {
-            await speak(words.busy);
-            return;
+        const beforeJson = JSON.stringify(savedData);
+        runSaid.current = [];
+        try {
+          for (const step of reply.steps) {
+            const r = await current.run(step.name, step.params);
+            if (!r.ok) {
+              await speak(words.busy);
+              return;
+            }
+          }
+        } finally {
+          const spoken = runSaid.current ?? [];
+          runSaid.current = null;
+          const afterData = await localStore(made.id).load().catch(() => null);
+          if (JSON.stringify(afterData) !== beforeJson) {
+            const summary = spoken.join(" ").trim() || reply.summary || words.saved;
+            undoStack.current.push({ data: savedData, summary });
+            if (undoStack.current.length > 20) undoStack.current.shift();
+            lastSaved.current = summary;
+            if (spoken.length === 0) await speak(summary);
+          } else if (spoken.length === 0 && reply.summary) {
+            await speak(reply.summary);
           }
         }
         buzz(18);
@@ -237,7 +342,7 @@ export function CodeScreen({ made, onNew, onChanged, rollUp, parts }: Props) {
       setBusy(false);
       setListening(false);
     }
-  }, [made, speak, change, words]);
+  }, [made, speak, change, undoLast, showQr, words]);
 
   const tap = useCallback(() => {
     unlockAudioSession();
