@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { withFillableAmount, withSomeTotal } from "../server/fit.js";
-import { countedOnce, daySaid, leftAsked, nearDaySaid, sizeIsNoRow, stillAhead, withStock } from "../server/count.js";
+import { countedOnce, daySaid, keepsEveryBill, moneyOnItsSide, totalOfAll, leftAsked, nearDaySaid, sizeIsNoRow, stillAhead, withStock } from "../server/count.js";
 import { answerLookup } from "../src/logic/lookup.js";
 import { matchKnownName } from "../src/logic/names.js";
 import { pickSpokenName } from "../src/shop/talk.js";
@@ -214,4 +214,38 @@ it("time worked is not 0 when nobody said when it began", () => {
   const ask = (values: object) => answerLookup(calls, { records: [{ id: "a", created: now.getTime(), values }], settings: {} } as never, { what: "total" }, now);
   expect(ask({ time_out: "01:30" })).toMatchObject({ found: false });
   expect(ask({ time_in: "01:00", time_out: "01:30" })).toMatchObject({ found: true });
+});
+
+it("a total of all plants counts all plants", () => {
+  const items = [{ id: "plants", label: "गुलाब पौधे", step: 1, price: null }, { id: "tulsi", label: "तुलसी के पौधे", step: 1, price: null }];
+  const nursery = (label: string) => spec({ kind: "counter", lang: "hi-IN", counter: { items, reset: "never" }, totals: [{ id: "all", label, op: "sum", plus: ["count"], minus: [], period: "all", where: { field: "plants", is: true } }] });
+  const records = [{ id: "a", created: now.getTime(), values: { count: 38 }, counterItemId: "tulsi" }, { id: "b", created: now.getTime(), values: { count: 45 }, counterItemId: "plants" }];
+  const doc = totalOfAll(nursery("कुल पौधे")) as AppSpec;
+  expect(answerLookup(doc, { records, settings: {} } as never, { what: "total" }, now)).toMatchObject({ value: 83 });
+  expect(totalOfAll(nursery("कुल गुलाब"))).toBeNull();
+});
+
+it("an advance written in both boxes is only money that came in", () => {
+  const m = (id: string, label: string) => ({ id, label, type: "money", required: false });
+  const book = spec({ lang: "mr-IN", fields: [m("ply", "प्लायवुड खर्च"), m("nails", "खिळे खर्च"), m("advance", "Advance रक्कम")] });
+  const side = (values: TellRow["values"], said: string) => { const rows: TellRow[] = [{ part: "main", mode: "add", values }]; moneyOnItsSide(rows, book, said); return rows[0]!.values; };
+  expect(side({ ply: 5000, advance: 5000 }, "Sanjay साहेबांकडून कपाटाच्या कामासाठी ₹5000 advance घेतले.")).toEqual({ advance: 5000 });
+  expect(side({ ply: 5000 }, "₹5000 advance घेतले.")).toEqual({ advance: 5000 });
+  expect(side({ ply: 1850 }, "आज दुकानातून ₹1850-चं plywood आणि खिळे आणले.")).toEqual({ ply: 1850 });
+});
+
+it("a Friday of last January is the Friday to come", () => {
+  const visits = spec({ lang: "pa-IN", fields: [{ id: "visit", label: "Visit", type: "date", required: false }] });
+  const rows: TellRow[] = [{ part: "main", mode: "add", values: { visit: "2026-01-02" } }];
+  stillAhead(rows, visits, "ਸ਼ੁੱਕਰਵਾਰ Anil ਦੇ ਘਰ switch board ਬਦਲਣ ਜਾਣਾ ਹੈ।", "2026-12-29");
+  expect(rows[0]!.values.visit).toBe("2027-01-01");
+});
+
+it("cab on Monday and petrol on Wednesday add up", () => {
+  const m = (id: string, formula?: string) => ({ id, label: id, type: "money", required: false, ...(formula ? { formula } : {}) });
+  const trip = spec({ kind: "formula", fields: [m("cab"), m("petrol"), m("total_cost", "cab + petrol"), m("my_share", "total_cost / 2")] });
+  const book = keepsEveryBill(trip, "we split cab and petrol, and I forget the total");
+  const records = [{ id: "a", created: now.getTime(), values: { cab: 760 } }, { id: "b", created: now.getTime(), values: { petrol: 540 } }];
+  expect(answerLookup(book, { records, settings: {} } as never, { what: "total" }, now)).toMatchObject({ value: 1300 });
+  expect(keepsEveryBill(trip, "work out half of cab plus petrol").kind).toBe("formula");
 });

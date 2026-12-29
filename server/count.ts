@@ -118,13 +118,16 @@ export function moneyOnItsSide(rows: TellRow[], doc: AppDoc, text: string): void
     const money = spec.fields.filter((f) => f.type === "money" && f.formula === undefined);
     const side = (re: RegExp) => money.filter((f) => re.test(f.label) || re.test(f.id));
     const [came, went] = [side(IN_BOX_RE), side(OUT_BOX_RE)];
-    if (spec.kind !== "list" || came.length !== 1 || went.length !== 1 || came[0] === went[0]) return;
+    if (spec.kind !== "list" || came.length !== 1 || went.length === 0 || went.includes(came[0]!)) return;
     for (const r of rows) {
-      const v = r.values[went[0]!.id];
-      if (r.part !== id || r.mode !== "add" || typeof v !== "number" || r.values[came[0]!.id] !== undefined) continue;
-      r.values[came[0]!.id] = v;
-      delete r.values[went[0]!.id];
-      if (r.unsure) r.unsure = r.unsure.map((u) => (u === went[0]!.id ? came[0]!.id : u));
+      const filled = went.filter((f) => typeof r.values[f.id] === "number");
+      if (r.part !== id || r.mode !== "add" || filled.length !== 1) continue;
+      const [from, to] = [filled[0]!.id, came[0]!.id];
+      // The same advance in both boxes would leave nothing in hand
+      if (r.values[to] !== undefined && r.values[to] !== r.values[from]) continue;
+      r.values[to] = r.values[from]!;
+      delete r.values[from];
+      if (r.unsure) r.unsure = [...new Set(r.unsure.map((u) => (u === from ? to : u)))];
     }
   };
   if (isPartsApp(doc)) for (const p of doc.parts) fix(p.id, p.spec);
@@ -166,7 +169,13 @@ const FORGET_RE = /\b(?:forget|lose track|track|keep|log)\b|भूल|याद|
 /** "We split the cab and the petrol, and I forget the total": every bill has to stay and add up. One sum forgets the last one. */
 export function keepsEveryBill(spec: AppSpec, text: string): AppSpec {
   const typed = spec.fields.filter((f) => f.formula === undefined && (f.type === "money" || f.type === "number"));
-  if (spec.kind !== "formula" || !FORGET_RE.test(text) || typed.length !== 1 || typed[0]!.type !== "money" || spec.fields.length > 7) return spec;
+  if (spec.kind !== "formula" || !FORGET_RE.test(text) || spec.fields.length > 7) return spec;
+  // The cab on Monday, the petrol on Wednesday: each bill fills one box, and the sum of the row never comes
+  if (typed.length >= 2 && typed.length <= 3 && typed.every((f) => f.type === "money")) {
+    const both = parseSpec({ ...spec, kind: "list", totals: [{ id: "sum_all", label: at(TOTAL, spec.lang), op: "sum", plus: typed.map((f) => f.id), minus: [], period: "all" }] });
+    return both.ok ? both.value : spec;
+  }
+  if (typed.length !== 1 || typed[0]!.type !== "money") return spec;
   const money = spec.fields.filter((f) => f.type === "money").slice(0, 4);
   const next = parseSpec({
     ...spec,
@@ -368,6 +377,31 @@ export function countedOnce(rows: TellRow[], doc: AppDoc, old: AppDoc | null): A
   return changed ? next : null;
 }
 
+/**
+ * "Total plants" that only adds up the roses stays at 45 when 38 tulsi are put next to them. A total that
+ * doesn't name one of the things counts all of them. Null when nothing was wrong.
+ */
+export function totalOfAll(doc: AppDoc): AppDoc | null {
+  let changed = false;
+  const fix = (spec: AppSpec): AppSpec => {
+    const items = spec.counter?.items ?? [];
+    if (items.length < 2) return spec;
+    const totals = spec.totals.map((t) => {
+      const item = t.where?.is === true ? items.find((i) => i.id === t.where!.field) : undefined;
+      if (!item) return t;
+      const others = items.filter((i) => i !== item).flatMap((i) => words(i.label));
+      const own = words(item.label).filter((w) => !others.some((o) => sameThing(o, w) || o === w));
+      if (own.length === 0 || words(t.label).some((w) => own.some((o) => o === w || sameThing(o, w)))) return t;
+      changed = true;
+      const { where: _where, ...all } = t;
+      return all;
+    });
+    return { ...spec, totals };
+  };
+  const next: AppDoc = isPartsApp(doc) ? { ...doc, parts: doc.parts.map((p) => ({ ...p, spec: fix(p.spec) })) } : fix(doc);
+  return changed ? next : null;
+}
+
 const HAVE_TO_RE = /\b(?:have to|has to|need to|needs to|must|will|going to|is due|to be)\b|(?:ायच[ंाेी]|णार)(?![\p{L}\p{M}])|(?:ணும்|வேண்டும்|வேணும்)(?![\p{L}\p{M}])|(?:ాలి|ాల్సి)(?![\p{L}\p{M}])|ಬೇಕು(?![\p{L}\p{M}])|(?:ണം|ണ്ടതുണ്ട്)(?![\p{L}\p{M}])/iu;
 
 /** "Have to go there tomorrow", "renew it on Friday" came back as yesterday and as last Friday. What still has to be done lies ahead. */
@@ -385,6 +419,11 @@ export function stillAhead(rows: TellRow[], doc: AppDoc, text: string, today: st
         const v = r.values[f.id];
         if (r.part !== p.id || typeof v !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(v)) continue;
         const given = Date.parse(`${v}T00:00:00Z`);
+        // "Friday" once came back as a Friday in January of the year that is ending
+        if (days.length === 1 && now - given > 300 * DAY_MS) {
+          r.values[f.id] = key(now + (((days[0]! - new Date(now).getUTCDay() + 7) % 7) || 7) * DAY_MS);
+          continue;
+        }
         if (!(given < now) || now - given > 8 * DAY_MS) continue;
         if (days.length === 1 && new Date(given).getUTCDay() === days[0]) r.values[f.id] = key(given + 7 * DAY_MS * Math.ceil((now - given) / (7 * DAY_MS)));
         else if (days.length === 0 && given === now - DAY_MS && next === key(now + DAY_MS)) r.values[f.id] = next;

@@ -29,7 +29,7 @@ import { plainList, plainMoney } from "./plain-list.js";
 import { withoutRecords } from "./redact.js";
 import { GROUP_RE, isPayWord, isTopic, leftOut, NOT_PAID_RE as UNPAID_RE, PAID_RE, sideSaid, squareWithWords, WAGE_RE, saysADay, withoutUnsaidProduct, withRoomForWords, leftUnsaid, aboutSomebody, cleanRows, hourSaid, smallLeft } from "./settle.js";
 import { earnsAndSpends, fitToWords, splitPartPayment } from "./fit.js";
-import { countedOnce, countThings, daySaid, leftAsked, moneyOnItsSide, onlyMeantRenames, sizeIsNoRow, stillAhead, stockSide, targetSaid, weekdaySaid } from "./count.js";
+import { countedOnce, countThings, daySaid, leftAsked, moneyOnItsSide, onlyMeantRenames, sizeIsNoRow, stillAhead, stockSide, targetSaid, totalOfAll, weekdaySaid } from "./count.js";
 import { kindOf, type AskedPart } from "./kind.js";
 import { inferLangFromTranscript, isGenuineCannotRequest, textToReply, wholeSpokenNumbers } from "./understand.js";
 import { asHeard, extractJsonObject, pickTimerPreset, resolveNameWithSafety, textToUseAction, validateUseAction, wasTextSaid } from "./use.js";
@@ -2219,6 +2219,7 @@ export async function tellFirst(opts: Parameters<typeof designFirst>[0], simple:
     stillAhead(res.rows, res.newDoc, opts.text, opts.today);
     res.newDoc = daySaid(res.rows, res.newDoc, opts.text, opts.today) ?? res.newDoc;
     res.newDoc = countThings(res.rows, res.newDoc, opts.text, []) ?? res.newDoc;
+    res.newDoc = totalOfAll(res.newDoc) ?? res.newDoc;
   }
   const { plan } = opts;
   const need = plan?.parts?.[0];
@@ -2339,6 +2340,8 @@ export async function tellOn(opts: Parameters<typeof tell>[0]): Promise<TellResu
   if (dayed) doc = res.newDoc = dayed;
   const counted = countThings(res.rows, doc, opts.text, opts.hasRecords);
   if (counted) doc = res.newDoc = counted;
+  const all = totalOfAll(doc);
+  if (all) doc = res.newDoc = all;
   // Two things known about somebody is enough to write down. Anything more they can add.
   if (res.ask && res.rows.length > 0 && res.rows.every((r) => !r.unsure?.length && Object.keys(r.values).length + (r.item ? 2 : 0) >= 2)) delete res.ask;
   // "2 parcels" with only "parcel" written down, and no box for how many
