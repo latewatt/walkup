@@ -44,7 +44,7 @@ host.actions([{ name, when, params, run }])
   name: short words in the person's language, the same as its button text.
   when: one English sentence: when the person wants this.
   params: { key: { type: "number" | "text" | "choice" | "date", about: "English: what it is, with its unit", options: [...] (only for choice, in the person's language), optional: true (only if it may be left out) } }
-  run: async function (params). Params arrive already filled in, numbers as numbers. If a needed one is missing or not a number, host.say a short question and return without changing anything.
+  run: async function (params). Params arrive already filled in, exactly as declared: a number as a number, a choice as one of its option strings (never an index), text as text. Your buttons call run with the same kinds of values. If a needed one is missing or not a number, host.say a short question and return without changing anything.
 host.say(text)          speaks one short sentence aloud.
 host.qr(amount, label)  shows a UPI QR code for that many rupees, for the person who is paying.
 host.remind(name, text) offers to send text to that person on WhatsApp (dues, reminders).

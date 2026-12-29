@@ -158,6 +158,19 @@ export async function checkApp(
       if (!changed) {
         addError(`Button "${action.name}" did nothing.`);
       }
+      // Given every number it asks for, an entry that only speaks has thrown its input away
+      const onlySpoke =
+        sayCount !== sayBefore &&
+        numberParams.length > 0 &&
+        snap1.text === snapBefore.text &&
+        data1 === dataBefore &&
+        remindCount === remindBefore &&
+        qrRun1.length === 0;
+      if (onlySpoke) {
+        addError(
+          `Action "${action.name}" was run with ${JSON.stringify(params)} and saved nothing; it only spoke. run() must accept its params exactly as declared: a choice arrives as one of its option strings, a number as a number. The buttons must pass the same values.`,
+        );
+      }
 
       addErrors(checkTotalsFinite(snap1.totals, snap1.main, `after "${action.name}"`));
       addErrors(checkBadText(snap1.text, `after "${action.name}"`));
