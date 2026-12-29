@@ -1565,7 +1565,8 @@ function summarizeJobsPart(
       : undefined;
 
     const isDone = matched ? Boolean(matched.done) : Boolean(row.done);
-    const displayLabel = label || person || spec.name;
+    const told = textField && typeof row.values[textField.id] === "string" ? String(row.values[textField.id]) : "";
+    const displayLabel = label || person || (isDone ? "" : truncateWords(told, 4)) || spec.name;
 
     if (isDone) {
       doneNames.push(displayLabel);
@@ -1575,10 +1576,13 @@ function summarizeJobsPart(
         : row.values;
       const amt = moneyField ? Number(vals[moneyField.id] ?? 0) : 0;
       const paise = Number.isFinite(amt) && amt > 0 ? toPaise(amt) : 0;
-      const itemText =
+      // "7 laptop chargers": the record keeps the 7 in a box of its own, and it has to be heard
+      const counted = typeof vals[HOW_MANY_ID] === "number" && told !== "";
+      const item =
         textField && typeof vals[textField.id] === "string"
-          ? truncateWords(vals[textField.id] as string, 4)
+          ? truncateWords(counted ? told : (vals[textField.id] as string), 4)
           : "";
+      const itemText = item === displayLabel ? "" : item;
       const dueDateRaw = spec.jobs?.due ? vals[spec.jobs.due] : undefined;
       const dueWhen =
         typeof dueDateRaw === "string" && dueDateRaw.trim()

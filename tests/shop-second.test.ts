@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { withFillableAmount, withSomeTotal } from "../server/fit.js";
-import { countedOnce, daySaid, keepsEveryBill, moneyOnItsSide, totalOfAll, leftAsked, nearDaySaid, newTarget, noDayMadeUp, sizeIsNoRow, stillAhead, withStock } from "../server/count.js";
+import { countedOnce, countThings, daySaid, keepsEveryBill, moneyOnItsSide, totalOfAll, leftAsked, nearDaySaid, newTarget, noDayMadeUp, sizeIsNoRow, stillAhead, withStock } from "../server/count.js";
 import { answerLookup } from "../src/logic/lookup.js";
 import { matchKnownName } from "../src/logic/names.js";
 import { pickSpokenName } from "../src/shop/talk.js";
@@ -283,4 +283,20 @@ it("180 rupees are not 180 boxes", () => {
   expect(fix(180, 180, "Sandeep-चे ₹180 बाकी जतन करा.")).toEqual({ amount: 180 });
   expect(fix(50, 50, "50 boxes for ₹50")).toEqual({ boxes: 50, amount: 50 });
   expect(fix(2, 180, "2 boxes, ₹180")).toEqual({ boxes: 2, amount: 180 });
+});
+
+it("a list whose box is called plant counts 45 plants as 45", () => {
+  const pots = spec({ lang: "hi-IN", name: "गमले की गिनती", fields: [{ id: "plant", label: "पौधे का नाम", type: "text", required: false }] });
+  const rows: TellRow[] = [{ part: "main", mode: "add", values: { plant: "45 गुलाब" } }];
+  const doc = countThings(rows, pots, "सुबह 45 गुलाब के पौधे गमले में लगाए।", []) as AppSpec;
+  expect(rows[0]!.values).toEqual({ plant: "गुलाब", how_many: 45 });
+  const records = [45, 38].map((n, i) => ({ id: String(i), created: now.getTime(), values: { how_many: n } }));
+  expect(answerLookup(doc, { records, settings: {} } as never, { what: "total" }, now)).toMatchObject({ value: 83 });
+});
+
+it("says back how many went out", () => {
+  const desk = spec({ kind: "jobs", fields: [{ id: "who", label: "Who", type: "person", required: false }, { id: "item", label: "Item", type: "text", required: false }, { id: "back", label: "Return by", type: "date", required: false }, { id: "how_many", label: "How many", type: "number", required: false }], totals: [{ id: "out", label: "Items out", op: "sum", plus: ["how_many"], minus: [], period: "all", where: { field: "done", is: false } }], jobs: { due: "back", doneLabel: "Mark returned" } });
+  const say = (values: TellRow["values"]) => { const p = addStep(startPending("x", desk, {}), reply([{ part: "main", mode: "add", values }]), now); return buildSayBack(desk, p.data, pendingReply(p), now).text; };
+  expect(say({ who: "Deepak", item: "laptop chargers", how_many: 7 })).toContain("7 laptop chargers");
+  expect(say({ item: "HDMI cables", how_many: 12 })).toBe("Added 12 HDMI cables. OK?");
 });

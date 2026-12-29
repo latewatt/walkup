@@ -25,13 +25,13 @@ const sameThing = (a: string, b: string) => {
 };
 
 /** Does this app count the very thing they named? Then forty five plants are forty five, not one. */
-function countsIt(spec: AppSpec, thing: readonly string[]): boolean {
+function countsIt(spec: AppSpec, thing: readonly string[], box = ""): boolean {
   const done = spec.jobs?.doneLabel ?? spec.fields.find((f) => f.type === "yesno")?.label ?? "";
   // Lent things come back one by one
   if (COMES_BACK_RE.test(done)) return true;
   const counted = spec.totals.filter((t) => t.op === "count").map((t) => t.label);
   if (counted.length === 0 && (spec.kind === "jobs" || spec.fields.some((f) => f.type === "yesno"))) return false;
-  return words((counted.length > 0 ? counted : [spec.name]).join(" ")).some((w) => thing.some((x) => sameThing(w, x)));
+  return words((counted.length > 0 ? counted : [spec.name, box]).join(" ")).some((w) => thing.some((x) => sameThing(w, x)));
 }
 
 function withHowMany(spec: AppSpec): AppSpec | null {
@@ -90,7 +90,7 @@ export function countThings(rows: TellRow[], doc: AppDoc, text: string, hasRecor
     if (!["list", "jobs"].includes(spec.kind) || hasRecords.includes(id) || spec.fields.length > 7) return spec;
     if (spec.fields.some((f) => f.type === "number" || f.type === "money") || spec.totals.some((t) => t.op !== "count" && t.op !== "formula")) return spec;
     const found = own.map((r) => ({ r, many: howMany(r, spec, text) }));
-    if (!found.some((x) => x.many && countsIt(spec, x.many.thing))) return spec;
+    if (!found.some((x) => x.many && countsIt(spec, x.many.thing, spec.fields.find((f) => f.id === x.many!.box)?.label))) return spec;
     const next = withHowMany(spec);
     if (!next) return spec;
     oneOf(id, spec);
