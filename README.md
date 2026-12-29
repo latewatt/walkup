@@ -50,19 +50,20 @@ Results from the earlier version, with typed requests and forms, are in [eval/re
 | Product | What it does here | Without it |
 |---|---|---|
 | Saaras v4, speech to text | Hears requests, records, questions and changes in 11 languages, including mixed speech | You can still type a request or a change and fill records in by hand. Talking stops working. |
-| Sarvam 105B, language model | Writes the lines on the shutter while you talk, turns a request into an app design, checks it, and copies what was said or written into rows, records and questions | No new apps, no changes and no spoken records. Apps already made still open and calculate. |
+| GLM 5.3 Flash, on Token Factory | Writes each app, and each change, as one HTML file | Apps are made the older way, from a JSON design. |
+| Sarvam 105B, language model | Picks which of the app's actions you meant and fills in its values. In the older engine it also designs apps and copies speech into rows | No spoken records or changes. Apps already made still open and calculate, with their buttons. |
 | Bulbul v4 Flash, text to speech | Says back what it understood, reads answers aloud and records the reminder you can send | The phone's own voice reads answers if it has one for that language. Everything is still on screen. |
 
 ## How a request becomes an app
 
-The model never writes code. It fills in a form.
+GLM 5.3 Flash writes each app as one small HTML file. The phone checks it before you see it, and it runs in a sealed box.
 
-1. Saaras turns speech into text, piece by piece while you talk. After each piece the model lists who and how much so far, and those lines are painted on the shutter. Our code drops any line with a name or amount you didn't say.
-2. Sarvam 105B returns a JSON design: up to three parts, such as rent and complaints, and a shared list of people. Each part has its boxes, settings and totals. The format is in [src/spec.ts](src/spec.ts) and [src/parts.ts](src/parts.ts).
-3. Our code repairs small slips, then checks the design. It looks for made-up numbers, totals whose label does not match what they add up, details that were asked for but left out, and the wrong language. See [server/understand.ts](server/understand.ts) and [server/repairs.ts](server/repairs.ts).
-4. The model takes a second look at the design. If something is wrong it gets one quick retry, and if that fails, one slower try where it is allowed to think, which can take up to 16 seconds. After that we make the nearest useful app, usually a plain list, and say in one sentence what it does not do. Walkup only says no when nothing it makes would help.
-5. The speech is cut into numbered pieces, and the model copies each piece into a row. Our code drops any number or name that was not said or typed, joins a thing that broke and was then fixed into one row, and lists whatever it could not place so you can see it. See [server/tell.ts](server/tell.ts).
-6. [src/renderer/](src/renderer/) draws the app, and [src/logic/](src/logic/) does every calculation on the phone. The model never works out an answer.
+1. Saaras turns speech into text, piece by piece while you talk.
+2. GLM 5.3 Flash, on Sarvam's Token Factory, writes the app as one HTML file of plain JavaScript and CSS, with low thinking, streamed. Our instructions are in [server/code-prompt.ts](server/code-prompt.ts): simple words in your language, buttons at least 56 px tall, every sum worked out in code, the main number on top in huge type, a QR code whenever money is due, the bottom 150 px left empty for the microphone, and our colours and the Anek font. As the file streams in, its real title, headings and buttons are painted on the shutter. Nothing on the shutter is made up.
+3. The app runs in an `<iframe sandbox="allow-scripts">` from [public/run.html](public/run.html), whose content security policy blocks every network request. It can only talk to Walkup through a `host` object: `host.actions`, `host.say`, `host.qr`, `host.remind` (WhatsApp), `host.load` and `host.save`. See [src/code/shim.ts](src/code/shim.ts).
+4. Before you see it, the phone loads it hidden and runs every action twice with sample values. It fails the app on any error, a button that does nothing, a total that is not a number, a total that jumps when the same thing is added twice (like 50 + 50 = 5050), a QR amount that is not on the screen, records that do not come back after reopening, or sideways scrolling. See [src/code/check.ts](src/code/check.ts). What it finds goes back to GLM once. If the second file also fails, the app is made the older way, from a checked JSON design ([src/spec.ts](src/spec.ts), [src/renderer/](src/renderer/)).
+5. When you talk to the app, Saaras hears you and Sarvam 105B picks one of the app's own actions and fills in its values, such as a name and an amount. The app never reads what you said. If nothing fits, it treats it as a change, or asks you one question.
+6. A change ("add Maggi too") sends the app's file and your words back to GLM. The new app gets the same checks, plus one more: with your records, its totals must match the old ones. Your records stay.
 
 ## Your records
 
@@ -73,7 +74,9 @@ The model never writes code. It fills in a form.
 - A reminder's words, with the name and amount, go to Bulbul to be spoken. Walkup never sends the message itself. You choose who gets it.
 - Your UPI ID is asked once and kept on the phone. The QR code is drawn on the phone too.
 - Recordings and what you said are not saved or logged by our server. Speech, text and answers do pass through Sarvam.
-- Only an app's design is stored, so its link can open. Anyone with the link gets an empty copy, not your records.
+- When you talk to an app, the words heard, the app's list of actions and the text on its screen go to Sarvam 105B, so it can pick the action and use names already there.
+- Your records are kept on your phone by Walkup. The app itself has no network and no storage of its own, so it cannot send them anywhere.
+- Only an app's code is stored, so its link can open. Anyone with the link gets an empty copy, not your records.
 
 ## Limits
 
