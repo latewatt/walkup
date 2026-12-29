@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import type { Failure, PaintedLine } from "../lib/api";
 import { hearAudioPiece } from "../lib/api";
 import { unlockAudioSession } from "../lib/audio";
-import { QrScreen, SendButton, savedUpiId, UpiForm } from "../shop/Helpers";
+import { LevelBars, MicButton, NewButton, QrScreen, Say, SendButton, savedUpiId, showLevel, UpiForm } from "../shop/Helpers";
 import { ShopEar } from "../shop/ear";
 import { ImpossibleCard, LanguagesSheet, MicHelpCard, TroubleCard, TypeForm, WaitLine } from "../shop/LanguagesSheet";
 import { inAppBrowser, turnOver, watchLanguage } from "../shop/micHelp";
@@ -77,7 +77,7 @@ interface Props {
   /** The free example, on the first screen */
   onExample: () => void;
   onChanged: (next: MadeCode) => void;
-  /** The shutter rolls up the first time, with the parts that were painted on it */
+  /** The first time, the screen it was made on fades away, with the parts that were written on it */
   rollUp?: boolean;
   parts?: PaintedLine[];
 }
@@ -91,7 +91,7 @@ export function CodeScreen({ made, onNew, onExample, onChanged, rollUp, parts }:
   const now = useRef({ lang, words });
   now.current = { lang, words };
   const box = useRef<HTMLDivElement>(null);
-  const ring = useRef<HTMLSpanElement>(null);
+  const level = useRef<HTMLSpanElement>(null);
   const app = useRef<MountedApp | null>(null);
   const ear = useRef<ShopEar | null>(null);
   const stop = useRef(false);
@@ -105,6 +105,8 @@ export function CodeScreen({ made, onNew, onExample, onChanged, rollUp, parts }:
   const [changing, setChanging] = useState<PaintedLine[] | null>(null);
   const [retryChange, setRetryChange] = useState<string | null>(null);
   const [up, setUp] = useState(!rollUp);
+  /** Kept a moment longer than `up`, so it can fade */
+  const [covered, setCovered] = useState(Boolean(rollUp));
   const [broken, setBroken] = useState(false);
   const [mountSeq, setMountSeq] = useState(0);
   const undoStack = useRef<Array<{ data: unknown; summary: string }>>([]);
@@ -302,6 +304,15 @@ export function CodeScreen({ made, onNew, onExample, onChanged, rollUp, parts }:
     [],
   );
 
+  useEffect(() => {
+    if (changing !== null || !up) {
+      setCovered(true);
+      return;
+    }
+    const t = setTimeout(() => setCovered(false), 500);
+    return () => clearTimeout(t);
+  }, [changing !== null, up]);
+
   const change = useCallback(
     async (text: string) => {
       clearNotices();
@@ -384,7 +395,7 @@ export function CodeScreen({ made, onNew, onExample, onChanged, rollUp, parts }:
           onText: (t) => setCaption({ text: t.length > 70 ? `…${t.slice(-66)}` : t, by: "person" }),
           onLevel: (l) => {
             emitMicLevel(l);
-            if (ring.current) ring.current.style.transform = `scale(${(1 + l * 0.42).toFixed(3)})`;
+            showLevel(level, l);
           },
           onListening: (on) => {
             if (on) {
@@ -542,26 +553,37 @@ export function CodeScreen({ made, onNew, onExample, onChanged, rollUp, parts }:
 
   return (
     <main class="sh code" lang={lang} data-phase="open" data-listening={listening ? "yes" : "no"} data-code-app={made.id}>
-      <div ref={box} class="code-box" />
-      {broken && <p class="code-broken">{words.busy}</p>}
-      {(changing !== null || !up) && <Shutter word={words.working} lang={made.lang} lines={changing ?? parts ?? []} talking={true} up={changing === null && up} />}
-      {notOurs && (
-        <LanguagesSheet
-          words={words}
-          lang={lang}
-          notOurs
-          onPick={(code) => {
-            stopVoice();
-            rememberLang(code);
-            setLang(code);
-            setNotOurs(false);
-          }}
-          onClose={() => {
-            stopVoice();
-            setNotOurs(false);
-          }}
-        />
-      )}
+      <div class="sh-stage">
+        <div ref={box} class="code-box" />
+        {broken && <p class="code-broken">{words.busy}</p>}
+        {covered && (
+          <Shutter
+            words={words}
+            title={made.name || words.working}
+            lang={made.lang}
+            lines={(changing ?? parts ?? []).slice(1)}
+            making={changing !== null}
+            up={changing === null && up}
+          />
+        )}
+        {notOurs && (
+          <LanguagesSheet
+            words={words}
+            lang={lang}
+            notOurs
+            onPick={(code) => {
+              stopVoice();
+              rememberLang(code);
+              setLang(code);
+              setNotOurs(false);
+            }}
+            onClose={() => {
+              stopVoice();
+              setNotOurs(false);
+            }}
+          />
+        )}
+      </div>
       <div class="sh-talk">
         {waiting && <WaitLine key={changing !== null ? "change" : "seed"} words={words} stage={() => (changing !== null ? stage.current : { kind: "seeding" })} />}
         {card && impossible && (
@@ -593,16 +615,12 @@ export function CodeScreen({ made, onNew, onExample, onChanged, rollUp, parts }:
             }}
           />
         )}
-        {caption && !waiting && !card && !notOurs && (
-          <div key={`${caption.by}${caption.by === "app" ? caption.text : ""}`} class={`sh-say ${caption.by === "app" ? "sh-say--app" : ""} ${caption.text.length > 70 ? "sh-say--long" : ""}`} aria-live="polite" data-testid="shop-say">
-            <span>{caption.text}</span>
-          </div>
-        )}
+        {caption && !waiting && !card && !notOurs && <Say key={`${caption.by}${caption.by === "app" ? caption.text : ""}`} by={caption.by} text={caption.text} />}
         {share && <SendButton share={share} lang={made.lang} />}
         {!busy && !waiting && !notOurs && retryChange && (
           <button
             type="button"
-            class="sh-retry"
+            class="sh-big sh-big--soft"
             onClick={() => {
               unlockAudioSession();
               buzz(10);
@@ -615,21 +633,18 @@ export function CodeScreen({ made, onNew, onExample, onChanged, rollUp, parts }:
             {words.tryAgain}
           </button>
         )}
-        {listening && <span class="sh-tapdone" data-testid="tap-when-done">{words.tapWhenDone}</span>}
-        <button type="button" class="sh-mic" onClick={tap} aria-label={listening ? words.tapWhenDone : words.talk} aria-pressed={listening} data-testid="shop-mic">
-          <span ref={ring} class="sh-ring" />
-          {busy && !listening && <span class="sh-spin" />}
+        {listening && <LevelBars level={level} />}
+        <div class="sh-mic-row">
+          {!busy && !share && !waiting && <NewButton label={words.newOne} onTap={onNew} />}
           {listening ? (
-            <svg width="34" height="34" viewBox="0 0 34 34" aria-hidden="true"><rect x="5" y="5" width="24" height="24" fill="#fff" /></svg>
+            <MicButton look="stop" label={words.tapWhenDone} note="tap-when-done" onTap={tap} />
           ) : (
-            <svg width="42" height="50" viewBox="0 0 42 50" fill="none" stroke="#fff" stroke-width="4.5" stroke-linecap="round" aria-hidden="true"><rect x="13" y="3" width="16" height="27" rx="8" fill="#fff" /><path d="M4 23c0 10 7 16 17 16s17-6 17-16M21 39v8" /></svg>
+            // A change can't be added to while it is made, so the button says so instead of doing nothing
+            <MicButton look={busy || waiting ? "wait" : "talk"} label={busy || waiting ? words.moment : words.speak} onTap={tap} disabled={changing !== null} />
           )}
-        </button>
+        </div>
       </div>
-      {!busy && !share && !waiting && (
-        <button type="button" class="sh-side sh-side--l" onClick={onNew} data-testid="shop-new">{words.newOne}</button>
-      )}
-      {qr && <QrScreen qr={qr} lang={made.lang} listening={false} onPaid={() => { buzz(18); setQr(null); }} onClose={() => setQr(null)} />}
+      {qr && <QrScreen qr={qr} lang={made.lang} listening={false} byVoice={false} onPaid={() => { buzz(18); setQr(null); }} onClose={() => setQr(null)} />}
       {upiFor && (
         <UpiForm
           lang={made.lang}

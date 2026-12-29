@@ -1,27 +1,36 @@
 @import "./fonts.css";
 
-/* One idea: a shop shutter. Your words are painted on it, then it rolls up and the shop is open. */
+/* The screens around every app: warm paper, white cards, one blue button. Colour is kept for what it means. */
 .sh {
-  --red: #8c1c13;
-  --red-d: #6d130c;
-  --red-l: #a3261a;
-  --paper: #f8e9c4;
-  --cream: #fdf0cf;
-  --green: #1c7a45;
-  --ink: #221a14;
-  --white: #fff;
+  --canvas: #faf8f5;
+  --card: #fff;
+  --line: #e5e0d8;
+  --field: #8a8f96;
+  --ink: #1a1d21;
+  --soft-ink: #596068;
+  --blue: #1e509e;
+  --blue-soft: #eef3fa;
+  --stop: #b92d21;
+  --due: #c42b1c;
+  --due-soft: #fbecea;
+  --paid: #16794b;
+  --paid-soft: #e7f4ed;
+  --plain-soft: #f3f0ea;
+  --lift: 0 1px 3px rgba(26, 29, 33, 0.05);
   --out: cubic-bezier(0.22, 1, 0.36, 1);
-  --roll: cubic-bezier(0.7, 0, 0.2, 1);
   --shop-font: "Anek", system-ui, sans-serif;
   position: fixed;
   inset: 0;
   max-width: 440px;
   margin: auto;
   container-type: inline-size;
+  display: flex;
+  flex-direction: column;
   overflow: hidden;
-  background: var(--paper);
+  background: var(--canvas);
   color: var(--ink);
-  font: 500 18px/1.35 var(--shop-font);
+  font: 500 18px/1.4 var(--shop-font);
+  font-variant-numeric: tabular-nums;
   -webkit-tap-highlight-color: transparent;
   -webkit-user-select: none;
   user-select: none;
@@ -30,252 +39,174 @@
 .sh *,
 .sh *::before,
 .sh *::after { box-sizing: border-box; min-width: 0; }
-:where(.sh) button { font: inherit; color: inherit; border: 0; border-radius: 0; background: none; padding: 0; cursor: pointer; }
-:where(.sh) button:focus-visible { outline: 4px solid var(--ink); outline-offset: 3px; }
-.sh ::selection { background: var(--ink); color: var(--paper); }
+:where(.sh) :is(h1, h2, p, ul) { margin: 0; padding: 0; list-style: none; }
+.sh small { font-size: 18px; }
+:where(.sh, .sh-back) button { font: inherit; color: inherit; border: 0; border-radius: 0; background: none; padding: 0; cursor: pointer; }
+:is(.sh, .sh-back) button:focus-visible { outline: 3px solid var(--blue, #1e509e); outline-offset: 2px; }
+.sh button:disabled { cursor: default; }
+.sh ::selection { background: var(--blue); color: #fff; }
+/* UiIcon leaves the stroke to the page it is on */
+:is(.sh, .sh-back) svg:not([stroke-width]) { flex: none; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
 
-.sh-shutter {
-  position: absolute;
-  inset: 0;
-  z-index: 2;
-  padding: calc(26px + env(safe-area-inset-top)) 22px 218px;
-  color: var(--cream);
-  background: repeating-linear-gradient(180deg, var(--red-l) 0 2px, var(--red) 2px 23px, var(--red-d) 23px 28px);
-  border-inline: 10px solid var(--red-d);
-  will-change: transform;
-}
-.sh-shutter::after { content: ""; position: absolute; inset: auto -10px 0; height: 26px; background: var(--ink); }
-.sh-shutter--up { transform: translateY(-101%); transition: transform 1.1s var(--roll); pointer-events: none; }
-.sh-shutter--gone { visibility: hidden; }
+/* What is on the screen, and under it the button. Neither ever covers the other. */
+.sh-stage { position: relative; flex: 1 1 0; min-height: 0; overflow: hidden; }
+.sh-home,
+.sh-cover { position: absolute; inset: 0; z-index: 2; display: flex; flex-direction: column; background: var(--canvas); }
+.sh-cover { transition: opacity 0.3s ease-out, visibility 0s 0.3s; }
+.sh-cover--up { opacity: 0; visibility: hidden; pointer-events: none; }
 
-.sh-paint {
-  font-weight: 800;
-  line-height: 1.02;
-}
-.sh-hello {
-  position: absolute;
-  inset: 0 6px 170px;
-  display: grid;
-  place-content: center;
-  text-align: center;
-  white-space: nowrap;
-  font-size: clamp(110px, 36cqw, 160px);
-  transition: opacity 0.25s, transform 0.4s var(--out);
-}
-.sh-hello--with-recent {
-  inset: calc(50px + env(safe-area-inset-top)) 6px auto;
-  height: 100px;
-  font-size: clamp(76px, 26cqw, 108px);
-}
-.sh-hello span { width: max-content; }
-.sh-hello--away { opacity: 0; transform: scale(0.94); }
+.sh-top { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: calc(68px + env(safe-area-inset-top)); padding: calc(12px + env(safe-area-inset-top)) 16px 8px; }
+.sh-brand { padding-left: 4px; font-size: 24px; font-weight: 700; letter-spacing: -0.01em; }
+.sh-title { flex: 1; padding-left: 4px; font-size: 24px; line-height: 1.3; font-weight: 700; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.sh-body { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; gap: 16px; padding: 4px 16px 20px; overflow: hidden auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
+.sh-body > * { flex: none; }
 
-.sh-recents {
-  position: absolute;
-  inset: calc(152px + env(safe-area-inset-top)) 16px calc(154px + env(safe-area-inset-bottom));
-  z-index: 3;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  gap: 8px;
-}
-.sh-recent {
-  width: 100%;
-  min-height: 48px;
-  padding: 7px 14px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  background: rgba(109, 19, 12, 0.88);
-  border: 3px solid var(--ink);
-  box-shadow: 0 3px 0 var(--ink);
-  text-align: left;
-  transition: transform 0.14s var(--out);
-}
-.sh-recent:active { transform: translateY(2px); box-shadow: 0 1px 0 var(--ink); }
-.sh-recent-name {
-  flex: 1;
-  font-size: clamp(22px, 6.4cqw, 28px);
-  line-height: 1.15;
-  color: var(--cream);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.sh-recent-go {
-  flex: none;
-  font-size: 28px;
-  line-height: 1;
-  font-weight: 800;
-  color: var(--white);
-}
+.sh-hello { padding: 0 4px; }
+.sh .sh-hello h1 { font-size: 30px; line-height: 1.24; font-weight: 700; letter-spacing: -0.01em; text-wrap: balance; }
+.sh .sh-hello p { padding-top: 4px; font-size: 19px; color: var(--soft-ink); }
 
-.sh-lines { position: relative; height: 100%; overflow: hidden; margin: 0 -8px; padding: 0 8px; list-style: none; }
-.sh-line { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; column-gap: 12px; padding: 12px 0 14px; }
-.sh-line b { display: block; font-size: clamp(50px, 15.5cqw, 68px); line-height: 1.12; padding: 2px 8px 6px 0; max-width: 100%; overflow-wrap: break-word; }
-.sh-line b.sh-long { font-size: clamp(34px, 10.5cqw, 46px); }
-.sh-line em { font-style: normal; color: var(--white); font-weight: 700; font-size: clamp(28px, 8.4cqw, 37px); font-variant-numeric: tabular-nums; white-space: nowrap; margin-left: auto; }
-.sh-line em svg { width: 0.8em; height: 0.8em; margin-left: 8px; vertical-align: -0.06em; }
-.sh-line span { flex: 0 0 100%; color: var(--white); font-size: 20px; font-weight: 600; }
-.sh-lines--many .sh-line { padding: 6px 0 8px; }
-.sh-lines--many .sh-line b { font-size: 38px; }
-.sh-lines--many .sh-line b.sh-long { font-size: 34px; }
-.sh-lines--many .sh-line em { font-size: 26px; }
-.sh-lines--many .sh-line span { font-size: 17px; }
-.sh-brush { animation: sh-brush 0.62s cubic-bezier(0.3, 0.1, 0.2, 1) both; animation-delay: var(--d, 0s); }
-@keyframes sh-brush {
-  from { clip-path: inset(-12px 100% -12px -6px); }
-  to { clip-path: inset(-12px -12px -12px -6px); }
-}
+/* A white card with a row for each thing */
+.sh-panel { background: var(--card); border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--lift); }
+.sh-group h2 { padding: 0 4px 6px; font-size: 18px; line-height: 1.4; font-weight: 600; color: var(--soft-ink); }
+.sh-list { overflow: hidden; }
+.sh-row { width: 100%; min-height: 64px; display: flex; align-items: center; gap: 12px; padding: 9px 14px; text-align: start; }
+.sh-row + .sh-row { border-top: 1px solid var(--line); }
+.sh-list button.sh-row { transition: background-color 0.15s; }
+.sh-list button.sh-row:active { background: var(--plain-soft); }
+.sh-list button.sh-row:focus-visible { outline-offset: -4px; border-radius: 16px; }
+@media (hover: hover) { .sh-list button.sh-row:hover { background: var(--canvas); } }
+.sh-badge { flex: none; width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; font-size: 20px; line-height: 1; font-weight: 600; background: var(--blue-soft); color: var(--blue); }
+.sh-badge--due { background: var(--due-soft); color: var(--due); }
+.sh-badge--paid { background: var(--paid-soft); color: var(--paid); }
+.sh-badge--plain { background: var(--plain-soft); color: var(--soft-ink); }
+.sh-name { flex: 1; font-size: 20px; line-height: 1.3; font-weight: 600; overflow-wrap: anywhere; }
+.sh-name b { font-weight: 600; }
+.sh-name :is(b, small) { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.sh-name small { color: var(--soft-ink); font-weight: 500; line-height: 1.35; }
+.sh-go { color: var(--field); }
+.sh-amount { flex: none; max-width: 48%; text-align: end; font-size: 22px; line-height: 1.25; font-weight: 700; overflow-wrap: anywhere; }
+.sh-amount small { display: block; font-weight: 500; line-height: 1.3; }
+.sh-due { color: var(--due); }
+.sh-paid { color: var(--paid); }
+.sh-soon { color: var(--blue); }
 
-.sh-talk {
-  position: absolute;
-  inset: auto 0 0;
-  z-index: 4;
-  padding: 0 20px calc(22px + env(safe-area-inset-bottom));
-  display: grid;
-  justify-items: center;
-  gap: 14px;
-  pointer-events: none;
-}
-.sh-say {
-  max-width: 100%;
-  min-height: 54px;
-  max-height: 88px;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  overflow: hidden;
-  text-align: center;
-  font-size: 21px;
-  line-height: 1.28;
-  font-weight: 600;
-  background: var(--ink);
-  color: var(--white);
-  padding: 9px 16px;
-  animation: sh-rise 0.3s var(--out);
-}
-.sh-say--app { background: var(--white); color: var(--ink); max-height: 170px; }
-.sh-say--long { font-size: 18px; }
-@keyframes sh-rise {
-  from { opacity: 0; transform: translateY(8px); }
-}
-.sh-mic {
-  pointer-events: auto;
-  position: relative;
-  width: 96px;
-  height: 96px;
-  border-radius: 50%;
-  background: var(--red);
-  display: grid;
-  place-content: center;
-  box-shadow: 0 0 0 7px var(--white);
-  transition: transform 0.16s var(--out);
-}
-.sh-mic:active { transform: scale(0.95); }
-.sh-ring { position: absolute; inset: -7px; border-radius: 50%; background: var(--white); opacity: 0.45; z-index: -1; transition: transform 0.12s linear; }
-.sh-spin { position: absolute; inset: -7px; border-radius: 50%; border: 7px solid var(--red); border-top-color: var(--ink); animation: sh-turn 0.8s linear infinite; }
+/* While an app is made: its parts, and an empty place for the next one */
+.sh-row--part { min-height: 56px; padding-block: 8px; }
+.sh-row--part .sh-badge { width: 36px; height: 36px; }
+.sh-row--part .sh-name { font-size: 19px; font-weight: 500; }
+.sh-next .sh-badge { background: var(--line); }
+.sh-next i { width: 46%; height: 14px; border-radius: 7px; background: var(--line); }
+.sh-next > * { animation: sh-pulse 1.2s ease-in-out infinite alternate; }
+@keyframes sh-pulse { to { opacity: 0.45; } }
+.sh-in { animation: sh-in 0.3s var(--out); }
+@keyframes sh-in { from { opacity: 0; transform: translateY(6px); } }
+
+/* Under everything: what was said, what can be pressed, and the microphone */
+.sh-talk { flex: 0 1 auto; min-height: 0; z-index: 4; display: flex; flex-direction: column; gap: 10px; padding: 12px 16px calc(18px + env(safe-area-inset-bottom)); overflow-y: auto; background: var(--card); border-top: 1px solid var(--line); }
+.sh-talk > * { flex: none; }
+.sh-mic-row,
+.sh-pair { display: flex; align-items: center; gap: 12px; }
+.sh-pair > * { flex: 1; }
+.sh-pair--links { margin: -6px 0 -4px; }
+
+.sh-mic,
+.sh-big { width: 100%; min-height: 60px; display: flex; align-items: center; justify-content: center; gap: 12px; padding: 8px 20px; border-radius: 999px; font-size: 21px; font-weight: 700; line-height: 1.2; text-align: center; transition: transform 0.16s var(--out), background-color 0.2s; }
+:where(.sh) :is(.sh-mic, .sh-big) { background: var(--blue); color: #fff; }
+.sh-mic svg,
+.sh-big svg { flex: none; }
+.sh-mic { flex: 1; min-height: 64px; }
+.sh :is(.sh-mic, .sh-big):active:not(:disabled) { transform: scale(0.98); }
+.sh .sh-mic--stop { background: var(--stop); }
+.sh :is(.sh-mic--more, .sh-mic--wait, .sh-big--soft) { background: var(--blue-soft); color: var(--blue); }
+.sh .sh-big--paid { background: var(--paid); }
+.sh .sh-big:disabled { background: var(--plain-soft); color: var(--soft-ink); }
+.sh-spin { flex: none; width: 24px; height: 24px; border-radius: 50%; border: 3px solid currentColor; border-right-color: transparent; animation: sh-turn 0.8s linear infinite; }
 @keyframes sh-turn { to { transform: rotate(360deg); } }
 
-.sh-side {
-  position: absolute;
-  z-index: 5;
-  bottom: calc(34px + env(safe-area-inset-bottom));
-  min-height: 50px;
-  padding: 6px 13px;
-  max-width: 112px;
-  background: var(--ink);
-  color: var(--white);
-  font-size: 16px;
-  font-weight: 600;
-  line-height: 1.15;
-  transition: transform 0.16s var(--out);
-}
-.sh-side:active { transform: scale(0.97); }
-.sh-side--l { left: 14px; }
-.sh-side--r { right: 14px; }
-.sh-side--big { min-width: 92px; min-height: 60px; font-size: 24px; font-weight: 700; }
-.sh-side--yes { background: var(--green); }
-.sh-tag { position: absolute; z-index: 5; right: 14px; bottom: calc(46px + env(safe-area-inset-bottom)); font-size: 14px; font-weight: 600; color: var(--white); background: var(--ink); padding: 3px 8px; }
+.sh-link { flex: none; min-height: 48px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 4px 10px; border-radius: 12px; font-size: 19px; font-weight: 600; line-height: 1.2; transition: background-color 0.15s; }
+:where(.sh, .sh-back) .sh-link { color: #1e509e; }
+.sh-link:active { background: #eef3fa; }
+.sh-pair--links .sh-link { flex: 1; }
+.sh-link--back { margin-left: -6px; padding-left: 4px; }
+.sh .sh-langs-open { flex: none; display: inline-flex; align-items: center; gap: 4px; min-height: 44px; padding: 4px 10px 4px 16px; background: var(--card); border: 1px solid var(--line); border-radius: 999px; font-size: 18px; font-weight: 600; line-height: 1.2; }
+.sh-langs-open:active { background: var(--plain-soft); }
 
-.sh-answer { position: absolute; inset: 0; bottom: 200px; z-index: 1; display: flex; flex-direction: column; justify-content: center; gap: 8px; padding: 24px 20px; background: var(--paper); animation: sh-rise 0.3s var(--out); }
-.sh-answer p { margin: 0; font-size: 26px; font-weight: 600; }
-.sh-answer strong { display: block; font-size: clamp(64px, 21cqw, 96px); line-height: 1.1; font-weight: 800; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
-.sh-answer strong.sh-long { font-size: 42px; }
+/* Their voice: the bars stand still in silence */
+.sh-level { height: 34px; padding: 0 8px; display: flex; align-items: center; justify-content: space-between; gap: 3px; color: var(--stop); }
+.sh-level i { flex: 1; max-width: 5px; height: 100%; border-radius: 3px; background: currentColor; transform: scaleY(calc(0.14 + 0.86 * var(--h) * var(--level, 0))); transition: transform 0.12s linear; }
 
-.sh-type { position: absolute; inset: 0; z-index: 6; display: flex; flex-direction: column; gap: 14px; padding: 24px 20px; background: var(--paper); }
-.sh-type textarea { flex: 1; width: 100%; border: 4px solid var(--ink); border-radius: 0; background: var(--white); color: var(--ink); font: 500 20px/1.4 var(--shop-font); padding: 14px; resize: none; user-select: text; -webkit-user-select: text; caret-color: var(--red); outline: 0; }
-.sh-type div { display: flex; gap: 12px; }
-.sh-type button { flex: 1; min-height: 60px; background: var(--ink); color: var(--white); font-size: 22px; font-weight: 700; }
-.sh-type button:last-child { background: var(--green); }
-.sh-type button:disabled { opacity: 0.45; }
+.sh-say { max-height: 148px; overflow-y: auto; padding: 10px 16px; border: 1px solid var(--line); border-radius: 16px; background: var(--card); font-size: 20px; line-height: 1.4; font-weight: 500; overflow-wrap: anywhere; animation: sh-in 0.3s var(--out); }
+.sh-say--app { background: var(--blue-soft); border-color: transparent; }
+.sh-say--long { font-size: 19px; }
+.sh-say--big { max-height: none; padding: 16px 18px; font-size: 22px; line-height: 1.5; box-shadow: var(--lift); }
+.sh-say--empty { color: var(--soft-ink); }
+.sh-tag { align-self: center; padding: 3px 14px; border-radius: 999px; background: var(--blue-soft); color: var(--blue); font-size: 18px; font-weight: 600; }
 
-.sh-send { pointer-events: auto; width: 100%; min-height: 66px; display: flex; align-items: center; justify-content: center; gap: 12px; background: var(--green); color: var(--white); font-size: 24px; font-weight: 700; line-height: 1.15; padding: 8px 14px; margin-bottom: 6px; animation: sh-rise 0.3s var(--out); transition: transform 0.16s var(--out); }
-.sh-send:active { transform: scale(0.98); }
-.sh-send svg { flex: none; }
-
-.sh-retry { pointer-events: auto; min-height: 58px; padding: 8px 24px; background: var(--green); color: var(--white); border: 3px solid var(--ink); box-shadow: 0 4px 0 var(--ink); font-size: 22px; font-weight: 800; line-height: 1.15; animation: sh-rise 0.3s var(--out); transition: transform 0.14s var(--out); }
-.sh-retry:active { transform: translateY(2px); box-shadow: 0 2px 0 var(--ink); }
-
-.sh-qr { position: absolute; inset: 0; z-index: 7; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 16px 20px calc(18px + env(safe-area-inset-bottom)); background: var(--paper); color: var(--ink); text-align: center; animation: sh-rise 0.3s var(--out); }
-.sh-qr p { margin: 0; font-size: 34px; line-height: 1.25; font-weight: 700; overflow-wrap: anywhere; }
-.sh-qr p.sh-long { font-size: 26px; }
-.sh-qr strong { font-size: clamp(52px, 17cqw, 76px); line-height: 1; font-weight: 800; font-variant-numeric: tabular-nums; }
-.sh-qr-code { flex: 1 1 0; min-height: 0; width: 100%; max-height: 420px; margin: 8px 0 2px; }
-.sh-qr small { font-size: 16px; font-weight: 600; overflow-wrap: anywhere; }
-.sh-qr-say { font-size: 19px; font-weight: 600; line-height: 1.25; padding: 4px 12px; }
-.sh-qr-say[data-listening="yes"] { background: var(--red); color: var(--white); }
-.sh-qr-row { width: 100%; display: flex; gap: 12px; margin-top: 8px; }
-.sh-qr-row button { min-height: 60px; padding: 6px 16px; background: var(--ink); color: var(--white); font-size: 20px; font-weight: 700; line-height: 1.15; }
-.sh-qr-row .sh-qr-yes { flex: 1; display: flex; align-items: center; justify-content: center; gap: 8px; background: var(--green); font-size: 24px; }
-
-.sh-qr-yes svg { flex: none; stroke-width: 3.6; }
-
-.sh-upi label { font-size: 34px; line-height: 1.2; font-weight: 800; }
-.sh-upi input { width: 100%; min-height: 66px; border: 4px solid var(--ink); border-radius: 0; background: var(--white); color: var(--ink); font: 600 24px/1.2 var(--shop-font); padding: 8px 14px; outline: 0; caret-color: var(--red); user-select: text; -webkit-user-select: text; }
-.sh-upi p { margin: 0; font-size: 19px; line-height: 1.35; font-weight: 500; }
-
-/* The first screen: which languages it speaks */
-.sh-langs-open { position: absolute; z-index: 3; top: calc(8px + env(safe-area-inset-top)); right: 14px; min-height: 44px; padding: 4px 14px; background: var(--ink); color: var(--white); font-size: 17px; font-weight: 600; line-height: 1.15; transition: transform 0.16s var(--out); }
-.sh-langs-open:active { transform: scale(0.97); }
-.sh-langs { position: absolute; inset: 0 0 142px; z-index: 5; display: flex; flex-direction: column; gap: 10px; padding: calc(14px + env(safe-area-inset-top)) 16px 10px; background: var(--paper); color: var(--ink); overflow-y: auto; animation: sh-rise 0.3s var(--out); }
-.sh-langs header { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
-.sh-langs h2 { margin: 6px 0 0; font-size: 25px; line-height: 1.2; font-weight: 800; }
-.sh-langs header button { flex: none; width: 48px; height: 48px; display: grid; place-content: center; }
-.sh-langs-list { flex: 1; display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: repeat(6, minmax(44px, 1fr)); max-height: 510px; gap: 8px; }
-.sh-langs-list button { min-height: 44px; padding: 4px 8px; background: var(--white); border: 3px solid var(--ink); font-size: 23px; font-weight: 700; line-height: 1.2; }
-.sh-langs-list button[aria-pressed="true"] { background: var(--ink); color: var(--white); }
-
-.sh-tapdone { margin-bottom: 2px; padding: 5px 14px; background: var(--white); color: var(--ink); font-size: 18px; font-weight: 700; line-height: 1.2; text-align: center; }
+.sh-wait { display: grid; gap: 8px; padding: 0 4px; }
+.sh .sh-wait p { display: flex; justify-content: space-between; gap: 12px; font-size: 19px; font-weight: 600; line-height: 1.35; }
+.sh-wait b { font-weight: 500; color: var(--soft-ink); }
+.sh-wait small { color: var(--soft-ink); }
+.sh-bar { height: 6px; border-radius: 3px; overflow: hidden; background: var(--line); }
+.sh-bar i { display: block; height: 100%; border-radius: 3px; background: var(--blue); transform-origin: 0 50%; transition: transform 0.6s var(--out); }
 
 /* What went wrong, and a button that works */
-.sh-card { pointer-events: auto; width: 100%; max-height: 380px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding: 14px; margin-bottom: 6px; background: var(--white); color: var(--ink); border: 3px solid var(--ink); font-size: 19px; line-height: 1.3; text-align: left; animation: sh-rise 0.3s var(--out); }
-.sh-card p { margin: 0; overflow-wrap: anywhere; }
-.sh-card strong { font-size: 22px; font-weight: 800; line-height: 1.2; }
-.sh-card button { min-height: 54px; padding: 6px 12px; background: var(--ink); color: var(--white); font-size: 19px; font-weight: 700; line-height: 1.15; }
-.sh-card .sh-card-go { background: var(--green); }
+.sh-card { display: flex; flex-direction: column; gap: 12px; padding: 16px; background: var(--card); color: var(--ink); border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--lift); font-size: 19px; line-height: 1.4; animation: sh-in 0.3s var(--out); }
+.sh .sh-card p { overflow-wrap: anywhere; }
+.sh-card strong { font-size: 21px; font-weight: 700; line-height: 1.3; }
+.sh .sh-card button { min-height: 52px; padding: 6px 14px; border-radius: 999px; background: var(--blue-soft); color: var(--blue); font-size: 19px; font-weight: 700; line-height: 1.2; }
+.sh .sh-card .sh-card-go { background: var(--blue); color: #fff; }
 .sh-card-row { display: flex; gap: 10px; }
 .sh-card-row button { flex: 1; }
-.sh-card-link { font-size: 16px; user-select: text; -webkit-user-select: text; }
+.sh-card-link { user-select: text; -webkit-user-select: text; }
 
-.sh-wait { min-width: 250px; }
-.sh-wait b { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; }
-.sh-wait small { font-size: 16px; font-weight: 600; }
+/* The answer to a question about the app behind it */
+.sh-answer { position: absolute; inset: 0; z-index: 1; display: flex; flex-direction: column; justify-content: center; padding: 20px 16px; background: var(--canvas); animation: sh-in 0.3s var(--out); }
+.sh-answer > div { display: grid; gap: 6px; padding: 24px 20px; }
+.sh .sh-answer p { font-size: 20px; color: var(--soft-ink); overflow-wrap: anywhere; }
+.sh-answer strong { font-size: clamp(44px, 15cqw, 64px); line-height: 1.15; font-weight: 700; overflow-wrap: anywhere; }
+.sh-answer strong.sh-long { font-size: 32px; line-height: 1.25; }
 
-/* On top of the older screens, which have their own look */
-.sh-back { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 48px; padding: 6px 16px; border: 0; background: #221a14; color: #fff; font: 600 17px/1.2 "Anek", system-ui, sans-serif; cursor: pointer; }
+/* Sheets over everything: typing, the UPI ID, the QR code */
+.sh-sheet { position: absolute; inset: 0; z-index: 7; display: flex; flex-direction: column; gap: 14px; padding: 0 16px; overflow-y: auto; background: var(--canvas); color: var(--ink); animation: sh-in 0.25s var(--out); }
+.sh-sheet > * { flex: none; }
+.sh-sheet > .sh-top { margin: 0 -16px -6px; }
+.sh-type :is(textarea, input) { width: 100%; border: 1px solid var(--field); border-radius: 16px; background: var(--card); color: var(--ink); font: 500 21px/1.45 var(--shop-font); padding: 14px 16px; user-select: text; -webkit-user-select: text; caret-color: var(--blue); outline: 0; }
+.sh-type textarea { height: 210px; resize: none; }
+.sh-type input { min-height: 60px; }
+.sh-type :is(textarea, input):focus { border-color: var(--blue); box-shadow: 0 0 0 1px var(--blue); }
+.sh-type label { font-size: 26px; line-height: 1.3; font-weight: 700; }
+.sh .sh-note { font-size: 18px; color: var(--soft-ink); }
+
+.sh-qr-card { padding: 4px 0 16px; display: flex; flex-direction: column; align-items: center; }
+.sh-qr-card .sh-amount { font-size: 28px; }
+.sh-qr-code { width: 100%; max-width: 268px; height: auto; }
+.sh-qr-id { padding: 0 14px; font-size: 18px; color: var(--soft-ink); overflow-wrap: anywhere; text-align: center; }
+.sh-qr-say { align-self: center; padding: 6px 16px; border-radius: 16px; color: var(--soft-ink); font-size: 19px; line-height: 1.35; text-align: center; }
+.sh-qr-say[data-listening="yes"] { background: var(--due-soft); color: var(--stop); font-weight: 600; }
+.sh-foot { margin: auto -16px 0; padding: 12px 16px calc(18px + env(safe-area-inset-bottom)); background: var(--card); border-top: 1px solid var(--line); }
+
+/* Which languages it speaks. The microphone stays in reach under it. */
+.sh-langs { position: absolute; inset: 0; z-index: 5; display: flex; flex-direction: column; gap: 12px; padding: calc(14px + env(safe-area-inset-top)) 16px 14px; background: var(--canvas); overflow-y: auto; animation: sh-in 0.25s var(--out); }
+.sh-langs > * { flex: none; }
+.sh-langs header { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.sh .sh-langs h2 { padding: 6px 4px 0; font-size: 24px; line-height: 1.3; font-weight: 700; }
+.sh-langs header button { flex: none; width: 48px; height: 48px; display: grid; place-content: center; border-radius: 50%; color: var(--soft-ink); }
+.sh-langs-list { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.sh .sh-langs-list button { min-height: 58px; padding: 4px 8px; background: var(--card); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--lift); font-size: 21px; font-weight: 600; line-height: 1.25; }
+.sh .sh-langs-list button[aria-pressed="true"] { background: var(--blue-soft); border-color: var(--blue); color: var(--blue); }
+
+/* On top of the older screens. Together they are one screen tall. */
+.sh-back { height: 52px; padding: 2px 12px; display: flex; align-items: center; max-width: 480px; margin: 0 auto; background: #faf8f5; border-bottom: 1px solid #e5e0d8; font: 500 18px/1.4 "Anek", system-ui, sans-serif; box-sizing: border-box; }
+.sh-back .sh-link--back { margin-left: 0; }
+.sh-back ~ .wu-shell { min-height: calc(100dvh - 52px); }
+/* Both say "saved" on a short phone, so the one with "undo" stands below the other */
+body:has(.wu-toast-wrap) .wu-summary-wrap { bottom: calc(172px + env(safe-area-inset-bottom, 0px)); }
 
 @media (max-height: 660px) {
-  .sh-line b { font-size: 46px; }
-  .sh-line { padding: 6px 0 8px; }
-  .sh-say { font-size: 19px; }
+  .sh .sh-hello h1 { font-size: 26px; }
+  .sh-row { min-height: 58px; padding-block: 6px; }
+  .sh-mic { min-height: 58px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .sh *, .sh *::before, .sh *::after { animation: none !important; transition: none !important; }
 }
-
-/* The bar with "back" sits above the details, so together they are one screen tall */
-.sh-back ~ .wu-shell { min-height: calc(100dvh - 48px); }
-/* Both say "saved" on a short phone, so the one with "undo" stands below the other */
-body:has(.wu-toast-wrap) .wu-summary-wrap { bottom: calc(172px + env(safe-area-inset-bottom, 0px)); }

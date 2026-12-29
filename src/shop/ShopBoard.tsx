@@ -5,6 +5,9 @@ import {
   formatMoney,
   normalizeLang,
 } from "../logic/format";
+import { getStrings } from "../renderer/strings";
+import { Badge, initial, type Tone } from "./Helpers";
+import { getShopWords, type ShopWords } from "./words";
 import type {
   ShopBoard as ShopBoardModel,
   ShopHero,
@@ -39,7 +42,7 @@ function StripGlyph({ icon }: { icon: StripIcon }) {
     case "clock":
       return (
         <svg
-          class="sb-row-icon"
+          class="sb-icon"
           viewBox="0 0 34 34"
           fill="none"
           stroke="currentColor"
@@ -54,7 +57,7 @@ function StripGlyph({ icon }: { icon: StripIcon }) {
     case "check":
       return (
         <svg
-          class="sb-row-icon"
+          class="sb-icon"
           viewBox="0 0 34 34"
           fill="none"
           stroke="currentColor"
@@ -69,7 +72,7 @@ function StripGlyph({ icon }: { icon: StripIcon }) {
     case "calendar":
       return (
         <svg
-          class="sb-row-icon"
+          class="sb-icon"
           viewBox="0 0 34 34"
           fill="none"
           stroke="currentColor"
@@ -85,7 +88,7 @@ function StripGlyph({ icon }: { icon: StripIcon }) {
     case "wrench":
       return (
         <svg
-          class="sb-row-icon"
+          class="sb-icon"
           viewBox="0 0 34 34"
           fill="none"
           stroke="currentColor"
@@ -100,7 +103,7 @@ function StripGlyph({ icon }: { icon: StripIcon }) {
     case "person":
       return (
         <svg
-          class="sb-row-icon"
+          class="sb-icon"
           viewBox="0 0 34 34"
           fill="none"
           stroke="currentColor"
@@ -116,7 +119,7 @@ function StripGlyph({ icon }: { icon: StripIcon }) {
     case "tag":
       return (
         <svg
-          class="sb-row-icon"
+          class="sb-icon"
           viewBox="0 0 34 34"
           fill="none"
           stroke="currentColor"
@@ -141,9 +144,10 @@ function DetailsButton({
 }) {
   if (!onDetails) return null;
   return (
-    <button type="button" class="sb-details" onClick={onDetails}>
+    <button type="button" class="sh-link" onClick={onDetails}>
       <svg
-        class="sb-details-icon"
+        width="20"
+        height="20"
         viewBox="0 0 18 18"
         fill="none"
         stroke="currentColor"
@@ -168,13 +172,6 @@ function formatCountStep(current: number, targetValue: string): string {
     return formatMoney(rounded);
   }
   return formatIndianNumber(Math.round(current), { maxDecimals: 0 });
-}
-
-function heroValueSizeClass(text: string): string {
-  const len = Array.from(text).length;
-  if (len >= 11) return "sb-head-value--sm";
-  if (len >= 8) return "sb-head-value--md";
-  return "";
 }
 
 function isCountableDisplayValue(text: string): boolean {
@@ -259,62 +256,85 @@ function stripAccessibleName(strip: ShopStrip): string {
     .join(", ");
 }
 
+const STRIP_BADGE: Record<ShopStrip["tone"], Tone> = { due: "due", done: "paid", soon: "blue", plain: "plain" };
+const STRIP_COLOUR: Record<ShopStrip["tone"], string> = { due: "sh-due", done: "sh-paid", soon: "sh-soon", plain: "" };
+
+/** The state under the amount, and the small line without it, so nothing is said twice */
+export function stripState(strip: ShopStrip, words: ShopWords, doneWord: string): { state: string | null; detail: string | undefined } {
+  const facts = strip.detail?.split(", ") ?? [];
+  const short: Record<string, string> = { [words.stillOwes]: words.due, [words.paid]: words.paid, [doneWord]: doneWord };
+  const said = facts[0] !== undefined && Object.hasOwn(short, facts[0]) ? short[facts[0]]! : null;
+  if (said) return { state: said, detail: facts.slice(1).join(", ") || undefined };
+  return { state: strip.tone === "soon" ? words.upcoming : null, detail: strip.detail };
+}
+
+/** What the people who paid gave, added from the rows on the screen. Nothing when no row says "paid". */
+export function paidOnScreen(strips: readonly ShopStrip[], words: ShopWords): string | null {
+  const paid = strips.filter((x) => x.tone === "done" && x.amount?.startsWith("₹") && x.detail?.split(", ")[0] === words.paid);
+  const sum = paid.reduce((n, x) => n + Number(x.amount!.replace(/[₹,]/g, "")), 0);
+  return Number.isFinite(sum) && sum > 0 ? formatMoney(sum) : null;
+}
+
 function StripButton({
   strip,
+  lang,
   focusId,
   onStrip,
 }: {
   strip: ShopStrip;
+  lang: string;
   focusId?: string | null;
   onStrip?: (s: ShopStrip) => void;
 }) {
-  const hasFocus = Boolean(focusId);
-  const isFocused = hasFocus && focusId === strip.id;
-  const isDim = hasFocus && !isFocused;
-
-  const nameLen = Array.from(strip.name).length;
-  const amountLen = strip.amount ? Array.from(strip.amount).length : 0;
-  const isLongName = nameLen >= 12 || (nameLen >= 9 && amountLen >= 8);
-  const isLongAmount = amountLen >= 8;
-
-  const rowClasses = [
-    "sb-row",
-    `sb-row--${strip.tone}`,
-    !strip.amount ? "sb-row--no-amount" : "",
-    isFocused ? "sb-row--focused" : "",
-    isDim ? "sb-row--dim" : "",
-  ]
-    .filter(Boolean)
-    .join(" ");
+  const el = useRef<HTMLButtonElement>(null);
+  const isFocused = Boolean(focusId) && focusId === strip.id;
+  // They are talking about this person, so the row comes into sight
+  useEffect(() => {
+    if (isFocused) el.current?.scrollIntoView({ block: "nearest", behavior: prefersReducedMotion() ? "auto" : "smooth" });
+  }, [isFocused]);
+  const { state, detail } = stripState(strip, getShopWords(lang), getStrings(lang).done);
 
   return (
     <button
+      ref={el}
       type="button"
-      class={rowClasses}
+      class={`sh-row${isFocused ? " sb-row--focused" : ""}`}
       aria-label={stripAccessibleName(strip)}
       onClick={() => onStrip?.(strip)}
     >
-      <b class={`sb-row-name${isLongName ? " sb-row-name--long" : ""}`}>
-        {strip.name}
-      </b>
-      {strip.amount && (
-        <i
-          class={`sb-row-amount sb-num${isLongAmount ? " sb-row-amount--long" : ""}`}
-        >
-          {strip.amount}
-        </i>
-      )}
-      {strip.detail && <small class="sb-row-detail">{strip.detail}</small>}
-      <StripGlyph icon={strip.icon} />
+      <Badge tone={STRIP_BADGE[strip.tone]}>{initial(strip.name)}</Badge>
+      <span class="sh-name">
+        <b>{strip.name}</b>
+        {detail && <small>{detail}</small>}
+      </span>
+      <span class={`sh-amount ${STRIP_COLOUR[strip.tone]}`}>
+        {strip.amount}
+        {state ? <small>{state}</small> : <StripGlyph icon={strip.icon} />}
+      </span>
     </button>
   );
 }
 
-const COUNTER_PALETTE = [
-  "sb-counter-item--a",
-  "sb-counter-item--b",
-  "sb-counter-item--c",
-] as const;
+function Strips({ strips, lang, focusId, onStrip }: { strips: readonly ShopStrip[]; lang: string; focusId?: string | null; onStrip?: (s: ShopStrip) => void }) {
+  if (strips.length === 0) return null;
+  return (
+    <div class="sh-panel sh-list">
+      {strips.map((strip) => (
+        <StripButton key={strip.id} strip={strip} lang={lang} focusId={focusId} onStrip={onStrip} />
+      ))}
+    </div>
+  );
+}
+
+/** One number of the card at the top, with what it is */
+function Total({ label, value, colour = "" }: { label: string; value: string; colour?: string }) {
+  return (
+    <div class="sb-total">
+      <span>{label}</span>
+      <strong class={`${colour} ${Array.from(value).length > 9 ? "sb-long" : ""}`}>{value}</strong>
+    </div>
+  );
+}
 
 export function ShopBoard(props: ShopBoardProps) {
   const {
@@ -333,257 +353,75 @@ export function ShopBoard(props: ShopBoardProps) {
 
   const hero = board.kind === "strips" ? board.hero : null;
   const heroDisplay = useCountedHeroValue(hero, open);
-  const rootClasses = `sb-root${open ? " sb-open" : ""}`;
-  const htmlLang = normalizeLang(lang);
+  const words = getShopWords(lang);
+  const list = <Strips strips={board.strips} lang={lang} focusId={focusId} onStrip={onStrip} />;
 
-  // Timer board
+  let body: JSX.Element;
   if (board.kind === "timer") {
-    return (
-      <section
-        class={rootClasses}
-        lang={htmlLang}
-        aria-label={name}
-        data-saved={saved ? "true" : "false"}
-      >
-        <div class="sb-head sb-head--compact">
-          <div class="sb-head-top">
-            <p class="sb-head-label">{name}</p>
-            <DetailsButton onDetails={onDetails} label={detailsLabel} />
-          </div>
-        </div>
-        <div class="sb-timer-frame">{timerSlot}</div>
-        {board.strips.length > 0 && (
-          <div class="sb-extra-strips">
-            {board.strips.map((strip) => (
-              <StripButton
-                key={strip.id}
-                strip={strip}
-                focusId={focusId}
-                onStrip={onStrip}
-              />
-            ))}
+    body = (
+      <>
+        <div class="sh-panel sb-timer-frame">{timerSlot}</div>
+        {list}
+      </>
+    );
+  } else if (board.kind === "counter") {
+    const single = board.items.length === 1;
+    body = (
+      <>
+        {board.totals.length > 0 && (
+          <div class="sh-panel sb-totals">
+            {board.totals.map((t) => <Total key={t.label} label={t.label} value={t.value} />)}
           </div>
         )}
-      </section>
-    );
-  }
-
-  // Counter board
-  if (board.kind === "counter") {
-    const singleItem = board.items.length === 1 ? board.items[0] : undefined;
-    const primaryTotal = board.totals[0];
-
-    return (
-      <section
-        class={rootClasses}
-        lang={htmlLang}
-        aria-label={name}
-        data-saved={saved ? "true" : "false"}
-      >
-        <div class="sb-head sb-head--compact">
-          <div class="sb-head-top">
-            <p class="sb-head-label">
-              {!singleItem && primaryTotal ? primaryTotal.label : name}
-            </p>
-            <DetailsButton onDetails={onDetails} label={detailsLabel} />
-          </div>
-          {!singleItem && primaryTotal && (
-            <strong
-              class={`sb-head-value sb-num ${heroValueSizeClass(primaryTotal.value)}`}
-            >
-              {primaryTotal.value}
-            </strong>
-          )}
+        <div class={`sh-panel sh-list${single ? " sb-one" : ""}`}>
+          {board.items.map((item) => {
+            const count = formatIndianNumber(item.count, { maxDecimals: 0 });
+            const inside = (
+              <>
+                <span class="sh-name">
+                  <b>{item.label}</b>
+                  {item.money && <small>{item.money}</small>}
+                </span>
+                <strong class="sb-count">{count}</strong>
+                {onCount && <span class="sb-plus" aria-hidden="true">+</span>}
+              </>
+            );
+            return onCount ? (
+              <button key={item.id} type="button" class="sh-row" aria-label={`${item.label}, ${count}${item.money ? `, ${item.money}` : ""}`} onClick={() => onCount(item.id)}>
+                {inside}
+              </button>
+            ) : (
+              <div key={item.id} class="sh-row">{inside}</div>
+            );
+          })}
         </div>
-
-        <div class="sb-counter-body">
-          {singleItem ? (
-            <>
-              {onCount ? (
-                <button
-                  type="button"
-                  class="sb-counter-giant"
-                  aria-label={`${singleItem.label}, ${formatIndianNumber(singleItem.count, { maxDecimals: 0 })}${singleItem.money ? `, ${singleItem.money}` : ""}`}
-                  onClick={() => onCount(singleItem.id)}
-                >
-                  <strong class="sb-counter-giant-num sb-num">
-                    {formatIndianNumber(singleItem.count, { maxDecimals: 0 })}
-                  </strong>
-                  <span class="sb-counter-giant-label">{singleItem.label}</span>
-                  {singleItem.money && (
-                    <span class="sb-counter-giant-money sb-num">
-                      {singleItem.money}
-                    </span>
-                  )}
-                </button>
-              ) : (
-                <div class="sb-counter-giant sb-counter-giant--static">
-                  <strong class="sb-counter-giant-num sb-num">
-                    {formatIndianNumber(singleItem.count, { maxDecimals: 0 })}
-                  </strong>
-                  <span class="sb-counter-giant-label">{singleItem.label}</span>
-                  {singleItem.money && (
-                    <span class="sb-counter-giant-money sb-num">
-                      {singleItem.money}
-                    </span>
-                  )}
-                </div>
-              )}
-              {board.totals.length > 0 && (
-                <div class="sb-counter-totals">
-                  {board.totals.map((t) => (
-                    <div class="sb-counter-total" key={t.label}>
-                      <span class="sb-counter-total-label">{t.label}</span>
-                      <strong class="sb-counter-total-val sb-num">
-                        {t.value}
-                      </strong>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </>
-          ) : (
-            <div class="sb-counter-items">
-              {board.items.map((item, idx) => {
-                const palette =
-                  COUNTER_PALETTE[idx % COUNTER_PALETTE.length] ??
-                  "sb-counter-item--a";
-                const countStr = formatIndianNumber(item.count, {
-                  maxDecimals: 0,
-                });
-                const isLongName = Array.from(item.label).length >= 12;
-                const label = `${item.label}, ${countStr}${item.money ? `, ${item.money}` : ""}`;
-                if (onCount) {
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      class={`sb-counter-item ${palette}`}
-                      aria-label={label}
-                      onClick={() => onCount(item.id)}
-                    >
-                      <b
-                        class={`sb-row-name${isLongName ? " sb-row-name--long" : ""}`}
-                      >
-                        {item.label}
-                      </b>
-                      {item.money && (
-                        <small class="sb-row-detail sb-num">{item.money}</small>
-                      )}
-                      <strong class="sb-counter-item-count sb-num">
-                        {countStr}
-                      </strong>
-                    </button>
-                  );
-                }
-                return (
-                  <div key={item.id} class={`sb-counter-item ${palette}`}>
-                    <b
-                      class={`sb-row-name${isLongName ? " sb-row-name--long" : ""}`}
-                    >
-                      {item.label}
-                    </b>
-                    {item.money && (
-                      <small class="sb-row-detail sb-num">{item.money}</small>
-                    )}
-                    <strong class="sb-counter-item-count sb-num">
-                      {countStr}
-                    </strong>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-
-          {board.strips.length > 0 && (
-            <div class="sb-extra-strips">
-              {board.strips.map((strip) => (
-                <StripButton
-                  key={strip.id}
-                  strip={strip}
-                  focusId={focusId}
-                  onStrip={onStrip}
-                />
-              ))}
-            </div>
-          )}
-        </div>
-      </section>
+        {list}
+      </>
     );
-  }
-
-  // Strips board: empty state
-  if (board.strips.length === 0 && !board.hero) {
-    return (
-      <section
-        class={rootClasses}
-        lang={htmlLang}
-        aria-label={name}
-        data-saved={saved ? "true" : "false"}
-      >
-        {onDetails && (
-          <div class="sb-head sb-head--compact">
-            <div class="sb-head-top">
-              <span />
-              <DetailsButton onDetails={onDetails} label={detailsLabel} />
-            </div>
+  } else {
+    const owed = board.strips.some((x) => x.tone === "due" && x.icon === "clock");
+    const paid = hero?.value.startsWith("₹") && owed ? paidOnScreen(board.strips, words) : null;
+    body = (
+      <>
+        {hero && (
+          <div class="sh-panel sb-totals">
+            <Total label={hero.label} value={heroDisplay} colour={owed && hero.amount ? "sh-due" : ""} />
+            {paid && <Total label={words.paid} value={paid} colour="sh-paid" />}
           </div>
         )}
-        <div class="sb-empty">
-          <p class="sb-empty-name">{name}</p>
-        </div>
-      </section>
+        {!hero && board.strips.length === 0 && <p class="sb-empty">{getStrings(lang).noEntriesYet}</p>}
+        {list}
+      </>
     );
   }
-
-  // Strips board: normal / scrolling
-  const shouldScroll = board.strips.length > 6;
-  const stripsClasses = [
-    "sb-strips",
-    shouldScroll ? "sb-strips--scroll" : "sb-strips--fit",
-    !shouldScroll && board.strips.length <= 4 ? "sb-strips--fit-few" : "",
-  ]
-    .filter(Boolean)
-    .join(" ");
 
   return (
-    <section
-      class={rootClasses}
-      lang={htmlLang}
-      aria-label={name}
-      data-saved={saved ? "true" : "false"}
-    >
-      {hero ? (
-        <div class="sb-head">
-          <div class="sb-head-top">
-            <p class="sb-head-label">{hero.label}</p>
-            <DetailsButton onDetails={onDetails} label={detailsLabel} />
-          </div>
-          <strong
-            class={`sb-head-value sb-num ${heroValueSizeClass(hero.value)}`}
-          >
-            {heroDisplay}
-          </strong>
-        </div>
-      ) : (
-        <div class="sb-head sb-head--compact">
-          <div class="sb-head-top">
-            <p class="sb-head-label">{name}</p>
-            <DetailsButton onDetails={onDetails} label={detailsLabel} />
-          </div>
-        </div>
-      )}
-
-      <div class={stripsClasses}>
-        {board.strips.map((strip) => (
-          <StripButton
-            key={strip.id}
-            strip={strip}
-            focusId={focusId}
-            onStrip={onStrip}
-          />
-        ))}
-      </div>
+    <section class="sb-root" lang={normalizeLang(lang)} aria-label={name} data-saved={saved ? "true" : "false"}>
+      <header class="sh-top">
+        <h1 class="sh-title">{name}</h1>
+        <DetailsButton onDetails={onDetails} label={detailsLabel} />
+      </header>
+      <div class="sh-body">{body}</div>
     </section>
   );
 }

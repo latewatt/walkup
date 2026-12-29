@@ -7,7 +7,6 @@ import { loadCachedSpec, resolveAppAlias, saveCachedSpec } from "../lib/specCach
 import type { TimerPersistedState } from "../logic/types";
 import { partsOf, partStoreId, type AppDoc } from "../parts";
 import { AppDocView } from "../renderer";
-import { UiIcon } from "../renderer/icons";
 import { saveMeta } from "../renderer/store";
 import { TimerView } from "../renderer/views/TimerView";
 import { buildShopBoard, stripSpeech } from "./board";
@@ -15,11 +14,11 @@ import { ShopEar } from "./ear";
 import type { Pending } from "./pending";
 import { pendingReply } from "./pending";
 import { ShopBoard } from "./ShopBoard";
-import { Shutter } from "./Shutter";
+import { Home, Shutter } from "./Shutter";
 import { EXAMPLE_SAYBACK, exampleIo } from "./example";
 import { ShopTalk, type ShopIo, type ShopState } from "./talk";
 import { buzz, loadPrompts, makeClip, playClip, playPrompt, playSound, playUrl, say, stopVoice } from "./voice";
-import { QrScreen, SendButton, savedUpiId, UpiForm } from "./Helpers";
+import { BackButton, LevelBars, MicButton, NewButton, QrScreen, Say, SendButton, savedUpiId, showLevel, UpiForm } from "./Helpers";
 import { getShopWords, startLang } from "./words";
 import type { MakeResult, PaintedLine } from "../lib/api";
 import { CodeScreen } from "../code/CodeScreen";
@@ -72,16 +71,16 @@ async function findApp(id: string): Promise<{ id: string; doc: AppDoc } | null> 
   return { id: res.id, doc: res.spec };
 }
 
-/** Only what was just said. The rest is already painted. */
-function lastWords(text: string): string {
-  if (text.length <= 60) return text;
-  const tail = text.slice(-56);
+/** Only what was just said. The rest is already written down. */
+function lastWords(text: string, max: number): string {
+  if (text.length <= max) return text;
+  const tail = text.slice(4 - max);
   return `…${tail.slice(tail.indexOf(" ") + 1)}`;
 }
 
-/** The whole app: a shutter to talk to, and the shop behind it. One button. */
+/** The whole app: one place to talk, and what was made from it. One button. */
 export function ShopScreen({ appId, publicOrigin, onNavigate }: ShopScreenProps) {
-  const ring = useRef<HTMLSpanElement>(null);
+  const level = useRef<HTMLSpanElement>(null);
   const [state, setState] = useState<ShopState | null>(null);
   const [shutterGone, setShutterGone] = useState(appId !== null);
   const [details, setDetails] = useState<{ pending: Pending | null } | null>(null);
@@ -158,9 +157,9 @@ export function ShopScreen({ appId, publicOrigin, onNavigate }: ShopScreenProps)
         playSound(kind);
         buzz(kind === "saved" ? 18 : [10, 60, 10, 60, 10]);
       },
-      onLevel: (level) => {
-        emitMicLevel(level);
-        if (ring.current) ring.current.style.transform = `scale(${(1 + level * 0.42).toFixed(3)})`;
+      onLevel: (l) => {
+        emitMicLevel(l);
+        showLevel(level, l);
       },
       onAppId: (id, doc, replacesId) => {
         saveCachedSpec(id, doc);
@@ -186,7 +185,7 @@ export function ShopScreen({ appId, publicOrigin, onNavigate }: ShopScreenProps)
   useWakeLock(s.listening || s.phase === "hearing" || s.phase === "making" || (s.busy && s.phase !== "open"));
 
   const open = s.phase === "open";
-  // Making another app from inside one: the shutter comes down again
+  // Making another app from inside one: the talking screen comes back
   const closing = s.phase === "making" || s.phase === "hearing";
   useEffect(() => {
     if (closing) setShutterGone(false);
@@ -196,7 +195,7 @@ export function ShopScreen({ appId, publicOrigin, onNavigate }: ShopScreenProps)
       setRaised(false);
       return;
     }
-    // The strips come up after the shop is drawn once, and the shutter is taken away when it is up
+    // The app is drawn once behind it, then the talking screen fades and is taken away
     const up = requestAnimationFrame(() => requestAnimationFrame(() => setRaised(true)));
     const gone = setTimeout(() => setShutterGone(true), 1250);
     return () => {
@@ -327,10 +326,7 @@ export function ShopScreen({ appId, publicOrigin, onNavigate }: ShopScreenProps)
     const p = details.pending;
     return (
       <>
-        <button type="button" class="sh-back" onClick={closeDetails} data-testid="shop-back">
-          <UiIcon name="back" size={20} />
-          {words.back}
-        </button>
+        <div class="sh-back"><BackButton label={words.back} onTap={closeDetails} testId="shop-back" /></div>
         {p ? (
           <AppDocView
             doc={p.baseDoc}
@@ -350,88 +346,115 @@ export function ShopScreen({ appId, publicOrigin, onNavigate }: ShopScreenProps)
 
   const board = open && s.app ? buildShopBoard(s.app.doc, s.data, talk.now()) : null;
   const timerPart = board?.kind === "timer" && s.app ? partsOf(s.app.doc).find((p) => p.id === board.partId) : undefined;
-  const word = s.phase === "closed" ? words.talk : "";
-  const caption = s.caption && (s.caption.by === "person" ? lastWords(s.caption.text) : s.caption.text);
-  const long = (caption?.length ?? 0) > 70;
+  /** While they talk, their words are the screen. Everywhere else they stand over the button. */
+  const talking = s.phase === "hearing";
+  const caption = s.caption && (s.caption.by === "person" ? lastWords(s.caption.text, talking ? 150 : 90) : s.caption.text);
   const sheet = s.phase !== "hearing" && s.phase !== "making" && typing === null && (langsOpen || s.unsupported);
   const first = s.phase === "closed" && appId === null && typing === null && !sheet;
   const card = !sheet && !example && (s.impossible !== null || s.trouble !== null || s.micProblem !== null);
 
+  const written = s.phase === "making" && codeParts.length > 0;
+  const mic = example
+    ? { look: s.listening ? ("stop" as const) : ("wait" as const), label: words.stop }
+    : s.listening
+      ? { look: "stop" as const, label: words.tapWhenDone, note: "tap-when-done" }
+      : s.phase === "making"
+        ? { look: "more" as const, label: words.sayMore }
+        : s.busy
+          ? { look: "wait" as const, label: words.moment }
+          : { look: "talk" as const, label: s.phase === "closed" ? words.tapSpeak : words.speak };
+
   return (
     <main class="sh" lang={s.lang} data-phase={s.phase} data-saved={s.saved ? "yes" : "no"} data-listening={s.listening ? "yes" : "no"}>
-      {board && s.app && (
-        <ShopBoard
-          board={board}
-          name={s.app.doc.name}
-          lang={s.lang}
-          open={raised}
-          saved={s.saved}
-          focusId={s.focus ? (board.strips.find((x) => x.personName === s.focus || x.name === s.focus)?.id ?? null) : null}
-          onStrip={(strip) => {
-            unlockAudioSession();
-            void talk.readOut(stripSpeech(strip, s.lang));
-          }}
-          onCount={board.kind === "counter" ? (item) => {
-            buzz(12);
-            void talk.count(board.partId, item);
-          } : undefined}
-          onDetails={openDetails}
-          detailsLabel={words.details}
-          timerSlot={
-            timerPart ? (
-              <TimerView
-                embedded
-                spec={timerPart.spec}
-                savedState={s.data[timerPart.id]?.meta.timer}
-                onPersistState={(timer: TimerPersistedState) => {
-                  void saveMeta(partStoreId(s.app!.id, s.app!.doc, timerPart.id), { timer });
-                }}
-              />
-            ) : undefined
-          }
-        />
-      )}
-      {s.answer && (
-        <section class="sh-answer" data-testid="shop-answer">
-          <p>{s.answer.label}</p>
-          <strong class={s.answer.headline.length > 9 ? "sh-long" : ""}>{s.answer.headline}</strong>
-          {s.answer.detail && <p>{s.answer.detail}</p>}
-        </section>
-      )}
-      {!shutterGone && (
-        <Shutter
-          word={word || words.talk}
-          lang={s.lang}
-          lines={s.phase === "making" && codeParts.length > 0 ? codeParts : s.lines}
-          talking={s.phase !== "closed"}
-          up={open}
-          recents={first && !s.busy && !s.retryText && !card ? recents : undefined}
-          onOpenRecent={(id) => onNavigate(`/a/${encodeURIComponent(id)}`)}
-        />
-      )}
-
-      {first && (
-        <button type="button" class="sh-langs-open" onClick={() => setLangsOpen(true)} data-testid="shop-langs">{words.langs}</button>
-      )}
-      {sheet && (
-        <LanguagesSheet
-          words={words}
-          lang={s.lang}
-          notOurs={s.unsupported}
-          onPick={(code) => {
-            stopVoice();
-            talk.setLang(code);
-            setLangsOpen(false);
-          }}
-          onClose={() => {
-            stopVoice();
-            if (s.unsupported) talk.setLang(s.lang);
-            setLangsOpen(false);
-          }}
-        />
-      )}
+      <div class="sh-stage">
+        {board && s.app && (
+          <ShopBoard
+            board={board}
+            name={s.app.doc.name}
+            lang={s.lang}
+            open={raised}
+            saved={s.saved}
+            focusId={s.focus ? (board.strips.find((x) => x.personName === s.focus || x.name === s.focus)?.id ?? null) : null}
+            onStrip={(strip) => {
+              unlockAudioSession();
+              void talk.readOut(stripSpeech(strip, s.lang));
+            }}
+            onCount={board.kind === "counter" ? (item) => {
+              buzz(12);
+              void talk.count(board.partId, item);
+            } : undefined}
+            onDetails={openDetails}
+            detailsLabel={words.details}
+            timerSlot={
+              timerPart ? (
+                <TimerView
+                  embedded
+                  spec={timerPart.spec}
+                  savedState={s.data[timerPart.id]?.meta.timer}
+                  onPersistState={(timer: TimerPersistedState) => {
+                    void saveMeta(partStoreId(s.app!.id, s.app!.doc, timerPart.id), { timer });
+                  }}
+                />
+              ) : undefined
+            }
+          />
+        )}
+        {s.answer && (
+          <section class="sh-answer" data-testid="shop-answer">
+            <div class="sh-panel">
+              <p>{s.answer.label}</p>
+              <strong class={s.answer.headline.length > 9 ? "sh-long" : ""}>{s.answer.headline}</strong>
+              {s.answer.detail && <p>{s.answer.detail}</p>}
+            </div>
+          </section>
+        )}
+        {!shutterGone && s.phase === "closed" && (
+          <Home
+            words={words}
+            lang={s.lang}
+            recents={recents}
+            quiet={card || s.retryText !== null}
+            onLangs={() => setLangsOpen(true)}
+            onOpenRecent={(id) => onNavigate(`/a/${encodeURIComponent(id)}`)}
+            onIdea={(prompt) => {
+              talk.leave();
+              setTyping(prompt);
+            }}
+          />
+        )}
+        {!shutterGone && s.phase !== "closed" && (
+          <Shutter
+            words={words}
+            title={s.phase === "making" ? (written ? codeParts[0]!.name : words.working) : s.phase === "open" ? (s.app?.doc.name ?? "") : s.listening ? words.hearing : words.moment}
+            lang={s.lang}
+            lines={written ? codeParts.slice(1) : s.lines}
+            making={s.phase === "making"}
+            up={open}
+          >
+            {talking && (caption ? <Say by={s.caption!.by} text={caption} big /> : <div class="sh-say sh-say--big sh-say--empty">{words.tellMe}</div>)}
+          </Shutter>
+        )}
+        {sheet && (
+          <LanguagesSheet
+            words={words}
+            lang={s.lang}
+            notOurs={s.unsupported}
+            onPick={(code) => {
+              stopVoice();
+              talk.setLang(code);
+              setLangsOpen(false);
+            }}
+            onClose={() => {
+              stopVoice();
+              if (s.unsupported) talk.setLang(s.lang);
+              setLangsOpen(false);
+            }}
+          />
+        )}
+      </div>
 
       <div class="sh-talk">
+        {example && <span class="sh-tag">{words.example}</span>}
         {s.phase === "making" && !example && <WaitLine key={talk.madeSince} words={words} stage={() => stage.current} canAdd={s.canAdd} />}
         {card && s.impossible && (
           <ImpossibleCard
@@ -455,16 +478,12 @@ export function ShopScreen({ appId, publicOrigin, onNavigate }: ShopScreenProps)
             }}
           />
         )}
-        {s.caption && !card && !sheet && (s.phase !== "making" || example) && (
-          <div key={`${s.caption.by}${s.caption.by === "app" ? s.caption.text : ""}`} class={`sh-say ${s.caption.by === "app" ? "sh-say--app" : ""} ${long ? "sh-say--long" : ""}`} aria-live="polite" data-testid="shop-say">
-            <span>{caption}</span>
-          </div>
-        )}
+        {caption && !talking && !card && !sheet && (s.phase !== "making" || example) && <Say key={`${s.caption!.by}${s.caption!.by === "app" ? s.caption!.text : ""}`} by={s.caption!.by} text={caption} />}
         {s.share && <SendButton share={s.share} lang={s.lang} />}
         {s.phase === "closed" && !s.busy && !sheet && s.retryText && s.trouble !== "limit" && (
           <button
             type="button"
-            class="sh-retry"
+            class="sh-big sh-big--soft"
             onClick={() => {
               unlockAudioSession();
               buzz(10);
@@ -475,33 +494,25 @@ export function ShopScreen({ appId, publicOrigin, onNavigate }: ShopScreenProps)
             {words.tryAgain}
           </button>
         )}
-        {s.listening && !example && <span class="sh-tapdone" data-testid="tap-when-done">{words.tapWhenDone}</span>}
-        <button type="button" class="sh-mic" onClick={tap} aria-label={s.listening ? words.tapWhenDone : words.talk} aria-pressed={s.listening} data-testid="shop-mic">
-          <span ref={ring} class="sh-ring" />
-          {s.phase === "making" && <span class="sh-spin" />}
-          {s.listening ? (
-            <svg width="34" height="34" viewBox="0 0 34 34" aria-hidden="true"><rect x="5" y="5" width="24" height="24" fill="#fff" /></svg>
-          ) : (
-            <svg width="42" height="50" viewBox="0 0 42 50" fill="none" stroke="#fff" stroke-width="4.5" stroke-linecap="round" aria-hidden="true"><rect x="13" y="3" width="16" height="27" rx="8" fill="#fff" /><path d="M4 23c0 10 7 16 17 16s17-6 17-16M21 39v8" /></svg>
-          )}
-        </button>
+        {s.byTap && (
+          <div class="sh-pair">
+            <button type="button" class="sh-big sh-big--soft" onClick={openDetails} data-testid="shop-no">{words.no}</button>
+            <button type="button" class="sh-big sh-big--paid" onClick={() => void talk.yes()} data-testid="shop-yes">{words.yes}</button>
+          </div>
+        )}
+        {first && !s.busy && (
+          <div class="sh-pair sh-pair--links">
+            <button type="button" class="sh-link" onClick={() => void showExample()} data-testid="shop-example">{words.example}</button>
+            <button type="button" class="sh-link" onClick={() => setTyping("")} data-testid="shop-type">{words.type}</button>
+          </div>
+        )}
+        {s.listening && <LevelBars level={level} />}
+        <div class="sh-mic-row">
+          {open && !s.busy && !s.byTap && !s.share && <NewButton label={words.newOne} onTap={() => onNavigate("/")} />}
+          <MicButton {...mic} onTap={tap} />
+        </div>
       </div>
 
-      {first && !s.busy && (
-        <>
-          <button type="button" class="sh-side sh-side--l" onClick={() => setTyping("")} data-testid="shop-type">{words.type}</button>
-          <button type="button" class="sh-side sh-side--r" onClick={() => void showExample()} data-testid="shop-example">{words.example}</button>
-        </>
-      )}
-      {s.byTap && (
-        <>
-          <button type="button" class="sh-side sh-side--l sh-side--big" onClick={openDetails} data-testid="shop-no">{words.no}</button>
-          <button type="button" class="sh-side sh-side--r sh-side--big sh-side--yes" onClick={() => void talk.yes()} data-testid="shop-yes">{words.yes}</button>
-        </>
-      )}
-      {open && !s.busy && !s.byTap && !s.share && (
-        <button type="button" class="sh-side sh-side--l" onClick={() => onNavigate("/")} data-testid="shop-new">{words.newOne}</button>
-      )}
       {s.qr && <QrScreen qr={s.qr} lang={s.lang} listening={s.listening} onPaid={() => void talk.paid()} onClose={() => talk.closeHelp()} />}
       {s.upiFor !== null && (
         <UpiForm
@@ -513,7 +524,6 @@ export function ShopScreen({ appId, publicOrigin, onNavigate }: ShopScreenProps)
           }}
         />
       )}
-      {example && <div class="sh-tag">{words.example}</div>}
       {typing !== null && (
         <TypeForm
           words={words}
