@@ -1,9 +1,9 @@
-import type { PaintedLine } from "../lib/api";
+import { failureFields, type Failure, type PaintedLine } from "../lib/api";
 import type { ActionInfo } from "./types";
 
 export type BuildResult =
   | { ok: true; html: string; sig: string; problems: string[]; name: string }
-  | { ok: false; code: string };
+  | Failure;
 
 /** One GLM call through our server. Every piece of the file goes to onText as it is written. */
 export async function streamBuild(
@@ -19,13 +19,15 @@ export async function streamBuild(
   }
   if (!res.ok || !res.body) {
     let code = "SERVER_ERROR";
+    let more: ReturnType<typeof failureFields> = {};
     try {
       const j = (await res.json()) as { code?: string };
       if (typeof j.code === "string") code = j.code;
+      more = failureFields(j);
     } catch {
       // Not JSON
     }
-    return { ok: false, code };
+    return { ok: false, code, ...more };
   }
   const reader = res.body.getReader();
   const dec = new TextDecoder();
@@ -54,7 +56,7 @@ export async function streamBuild(
         } else if (j.t === "done" && typeof j.html === "string" && typeof j.sig === "string") {
           end = { ok: true, html: j.html, sig: j.sig, problems: Array.isArray(j.problems) ? j.problems.filter((p): p is string => typeof p === "string") : [], name: typeof j.name === "string" ? j.name : "" };
         } else if (j.t === "error") {
-          end = { ok: false, code: typeof j.code === "string" ? j.code : "MODEL_FAILED" };
+          end = { ok: false, code: typeof j.code === "string" ? j.code : "MODEL_FAILED", ...failureFields(j) };
         }
       }
     }
@@ -92,11 +94,11 @@ export async function pickAction(o: {
   lastSaved?: string | null;
   queryError?: { fn: string; error: string } | null;
   seed?: boolean;
-}): Promise<{ ok: true; reply: PickReply | null } | { ok: false; code: string }> {
+}): Promise<{ ok: true; reply: PickReply | null } | Failure> {
   try {
     const res = await fetch("/api/code/pick", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(o) });
     const j = (await res.json()) as { reply?: PickReply | null; code?: string };
-    return res.ok ? { ok: true, reply: j.reply ?? null } : { ok: false, code: j.code ?? "SERVER_ERROR" };
+    return res.ok ? { ok: true, reply: j.reply ?? null } : { ok: false, code: j.code ?? "SERVER_ERROR", ...failureFields(j) };
   } catch {
     return { ok: false, code: "NETWORK_ERROR" };
   }

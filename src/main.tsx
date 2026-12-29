@@ -28,14 +28,23 @@ function useIsLaptop(): boolean {
 
 function parseAppRoute(pathname: string): string | null {
   const match = /^\/a\/([^/]+)\/?$/.exec(pathname);
-  return match ? decodeURIComponent(match[1]!) : null;
+  if (!match) return null;
+  try {
+    return decodeURIComponent(match[1]!);
+  } catch {
+    return match[1]!;
+  }
 }
+
+/** They went to the first screen themselves, so a refresh there doesn't open their last app instead */
+const HOME = { walkupHome: true };
+const choseHome = (): boolean => (window.history.state as { walkupHome?: boolean } | null)?.walkupHome === true;
 
 function App() {
   const isLaptop = useIsLaptop();
   // The screen itself moves the address on when an app is made, so each real move gets a fresh screen
   const [place, setPlace] = useState(() => {
-    const last = window.location.pathname === "/" ? lastApp() : null;
+    const last = window.location.pathname === "/" && !choseHome() ? lastApp() : null;
     if (last) window.history.replaceState({}, "", `/a/${encodeURIComponent(last)}`);
     return { pathname: window.location.pathname, visit: 0 };
   });
@@ -49,6 +58,10 @@ function App() {
 
   useEffect(() => {
     const onPopState = () => {
+      if (window.location.pathname === "/") {
+        window.history.replaceState(HOME, "", "/");
+        document.title = "Walkup";
+      }
       setPlace((p) => ({ pathname: window.location.pathname, visit: p.visit + 1 }));
     };
     window.addEventListener("popstate", onPopState);
@@ -57,7 +70,9 @@ function App() {
 
   const navigate = useCallback((nextPath: string) => {
     if (typeof window !== "undefined" && window.location.pathname !== nextPath) {
-      window.history.pushState({}, "", nextPath);
+      window.history.pushState(nextPath === "/" ? HOME : {}, "", nextPath);
+    } else if (nextPath === "/") {
+      window.history.replaceState(HOME, "", "/");
     }
     setPlace((p) => ({ pathname: nextPath, visit: p.visit + 1 }));
     if (nextPath === "/") {

@@ -37,15 +37,42 @@ export interface MakeReplyEvent {
   voice?: string;
 }
 
+/** What the server says when it makes nothing. The last three come with IMPOSSIBLE_REQUEST. */
+export interface Failure {
+  ok: false;
+  code: string;
+  status?: number;
+  reason?: string;
+  offer?: string;
+  offerPrompt?: string;
+}
+
+/** The parts of an error body we pass on, whatever else is in it */
+export function failureFields(raw: unknown): Pick<Failure, "reason" | "offer" | "offerPrompt"> {
+  const j = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const text = (k: string) => (typeof j[k] === "string" && j[k].trim() ? { [k]: j[k].trim() } : {});
+  return { ...text("reason"), ...text("offer"), ...text("offerPrompt") };
+}
+
+/** Trying again or falling back to the other engine can't help with these */
+export const FINAL_CODES: ReadonlySet<string> = new Set([
+  "ABORTED",
+  "UNSUPPORTED_LANG",
+  "IMPOSSIBLE_REQUEST",
+  "OUT_OF_CREDIT",
+  "SARVAM_DOWN",
+  "VISITOR_CAP",
+  "GLOBAL_CAP",
+  "RATE_LIMIT",
+  "STORAGE_FULL",
+]);
+
 export type MakeResult =
   | ({ ok: true } & MakeReplyEvent)
-  | {
-      ok: false;
-      code: string;
-      status?: number;
+  | (Failure & {
       transcript?: string;
       lang?: string | null;
-    };
+    });
 
 export interface MakeCallbacks {
   onHeard?: (transcript: string, lang: string | null) => void;
@@ -241,6 +268,7 @@ export async function consumeMakeResponse(
     let code = "SERVER_ERROR";
     let transcript: string | undefined;
     let lang: string | null = null;
+    let more: ReturnType<typeof failureFields> = {};
     try {
       const json = (await res.json()) as {
         code?: string;
@@ -250,6 +278,7 @@ export async function consumeMakeResponse(
       if (typeof json.code === "string") code = json.code;
       if (typeof json.transcript === "string") transcript = json.transcript;
       if (typeof json.lang === "string") lang = json.lang;
+      more = failureFields(json);
     } catch {
       // Ignore non-JSON error body
     }
@@ -257,6 +286,7 @@ export async function consumeMakeResponse(
       ok: false,
       code,
       status: res.status,
+      ...more,
       ...(transcript !== undefined ? { transcript } : {}),
       ...(lang !== null ? { lang } : {}),
     };
@@ -400,6 +430,7 @@ export async function consumeMakeResponse(
       finalResult = {
         ok: false,
         code,
+        ...failureFields(parsed),
         ...(transcript !== undefined ? { transcript } : {}),
         ...(lang !== null ? { lang } : {}),
       };
@@ -498,7 +529,7 @@ export async function hearAudioPiece(
   mime: string,
   durationMs: number,
   signal?: AbortSignal,
-): Promise<HearPieceResult> {
+): Promise<HearPieceResult & { unsupportedLang?: boolean }> {
   const form = new FormData();
   const cleanBlob = blob.type ? blob : new Blob([blob], { type: mime });
   form.append("audio", cleanBlob, `speech.${extensionForMime(mime)}`);
@@ -521,6 +552,8 @@ export async function hearAudioPiece(
       const nonRetryable =
         code === "VISITOR_CAP" ||
         code === "GLOBAL_CAP" ||
+        code === "OUT_OF_CREDIT" ||
+        code === "UNSUPPORTED_LANG" ||
         code === "AUDIO_TOO_LONG" ||
         code === "AUDIO_TOO_LARGE" ||
         code === "INVALID_AUDIO_TYPE";
@@ -530,6 +563,7 @@ export async function hearAudioPiece(
       ok?: boolean;
       text?: unknown;
       lang?: unknown;
+      unsupportedLang?: unknown;
     };
     if (data.ok !== true || typeof data.text !== "string") {
       return { ok: false, code: "SERVER_ERROR", retryable: true };
@@ -538,6 +572,7 @@ export async function hearAudioPiece(
       ok: true,
       text: data.text,
       lang: typeof data.lang === "string" ? data.lang : null,
+      ...(data.unsupportedLang === true ? { unsupportedLang: true } : {}),
     };
   } catch (err) {
     if (err instanceof Error && err.name === "AbortError") {
@@ -858,11 +893,7 @@ export async function changeApp(
 
 export type TellResult =
   | TellReply
-  | {
-      ok: false;
-      code: string;
-      status?: number;
-    };
+  | Failure;
 
 /**
  * POST /api/tell with JSON `{ appId, text, names, hasRecords, today }` as specified in `src/tell-types.ts`.
@@ -892,13 +923,15 @@ export async function tellApp(opts: {
     });
     if (!res.ok) {
       let code = "SERVER_ERROR";
+      let more: ReturnType<typeof failureFields> = {};
       try {
         const j = (await res.json()) as { code?: string };
         if (typeof j.code === "string") code = j.code;
+        more = failureFields(j);
       } catch {
         // Ignore non-JSON body
       }
-      return { ok: false, code, status: res.status };
+      return { ok: false, code, status: res.status, ...more };
     }
     const raw = (await res.json()) as unknown;
     const parsed = parseTellReply(raw);

@@ -1,5 +1,5 @@
 import { fillStillOwed, commitChangeToStore, loadDocDataFromStore, undoTellFromStore, type DocData, type TellCommitSnapshot } from "../lib/applyTell";
-import type { MakeResult, PaintedLine, TellResult } from "../lib/api";
+import type { Failure, MakeResult, PaintedLine, TellResult } from "../lib/api";
 import { collectDocNames } from "../lib/people";
 import { answerLookup } from "../logic/lookup";
 import { computeTimerDisplay, effectiveSettings } from "../logic/compute";
@@ -16,20 +16,25 @@ import { daySummary, owedBy, readAsk, TODAY_RE, reminderText, type ShopAsk } fro
 import { saysMoneyCame } from "./moneyCame";
 import { upiLink } from "./upi";
 import type { Ear, EarCallbacks } from "./ear";
+import { DONE_QUIET_MS, inAppBrowser, isShortYesNo, looksUnfinished, ourLang, turnOver, watchLanguage, YES_NO_QUIET_MS } from "./micHelp";
 import { addStep, asCorrection, answerOpen, carryAmount, withoutCount, withoutOldRow, withoutAsk, withoutUnused, commandRows, markPaid, markPartDone, pendingReply, plainFix, replay, rowName, savePending, startPending, type Pending } from "./pending";
 import type { UseLookup } from "../use-types";
 import { Said, type HearFn } from "./said";
 import { buildSayBack } from "./sayback";
 import type { PromptName } from "./voice";
-import { getShopWords, alreadyPaid } from "./words";
+import { getShopWords, alreadyPaid, rememberLang } from "./words";
 
 /** How long somebody may think before the app asks "anything else?" */
-export const ASK_MORE_MS = 4000;
+export const ASK_MORE_MS = 6000;
 /** Their app is already being made by then. If they go on, it's made again. */
-export const EARLY_MS = 2000;
-export const AFTER_MORE_MS = 2600;
-/** A question or an answer is short, so the app may answer sooner */
-export const SHORT_QUIET_MS = 1500;
+export const EARLY_MS = 3500;
+export const AFTER_MORE_MS = 5000;
+/** A question or an answer: a plain yes ends sooner, and "Ravi and ..." is waited for longer (`turnOver`) */
+export const SHORT_QUIET_MS = DONE_QUIET_MS;
+/** A second tap this soon is the same tap: a finger that bounced */
+export const TAP_AGAIN_MS = 400;
+/** They talk again while it's being made: this often, and then a noisy room no longer starts it over */
+const MAX_REBUILDS = 5;
 export const START_WAIT_MS = 9000;
 export const ANSWER_WAIT_MS = 7000;
 
@@ -59,13 +64,39 @@ export interface ShopState {
   upiFor: string | null;
   /** What they said when making an app failed, kept so one tap tries again */
   retryText: string | null;
+  /** Nothing can be made now: today's limit, too fast, or our service is down. The example still runs. */
+  trouble: "limit" | "wait" | "down" | null;
+  /** What it can't do, and the nearest thing it can */
+  impossible: { reason: string; offer: string; offerPrompt: string } | null;
+  /** They spoke a language that isn't one of the 11 */
+  unsupported: boolean;
+  micProblem: "blocked" | "missing" | "unknown" | null;
+  /** The microphone stays on while the app is made, so they can still add to it */
+  canAdd: boolean;
 }
+
+/** What went wrong last time goes away as soon as they do something else */
+const NO_NOTICE = { retryText: null, trouble: null, impossible: null, unsupported: false, micProblem: null, canAdd: false } as const;
+
+export const SPEAK_ANY = "You can speak in any of these";
+
+const TROUBLE: Record<string, "limit" | "wait" | "down"> = {
+  VISITOR_CAP: "limit",
+  GLOBAL_CAP: "limit",
+  STORAGE_FULL: "limit",
+  RATE_LIMIT: "wait",
+  OUT_OF_CREDIT: "down",
+  SARVAM_DOWN: "down",
+};
+export const troubleOf = (code: string | null): "limit" | "wait" | "down" | null => TROUBLE[code ?? ""] ?? null;
 
 export interface ShopIo {
   ear: Ear;
   hear: HearFn;
   paint: (text: string, signal?: AbortSignal) => Promise<PaintedLine[] | null>;
-  make: (text: string, lang: string | null) => Promise<MakeResult>;
+  make: (text: string, lang: string | null, signal: AbortSignal) => Promise<MakeResult>;
+  /** Shows the code app that `make` just finished. Only called when they have nothing more to add. */
+  openCode?: () => void;
   tell: (o: { appId: string; text: string; names: string[]; hasRecords: string[]; today: string }) => Promise<TellResult>;
   prompt: (name: PromptName, lang: string) => Promise<void>;
   say: (text: string, lang: string, ticket: string | undefined) => Promise<void>;
@@ -108,7 +139,13 @@ export class ShopTalk {
   private lastUndo: TellCommitSnapshot | null = null;
   private run = 0;
   private finishNow = false;
-  private made: { text: string; job: Promise<MakeResult> } | null = null;
+  private made: { text: string; job: Promise<MakeResult>; abort: AbortController } | null = null;
+  private startingMic = false;
+  /** The page went away while the app was made, and its microphone with it */
+  private hidden = false;
+  private micOpenAt = 0;
+  private makingAt = 0;
+  private exampleFrom: string | null = null;
   private sayTo: string | null = null;
   private lastHeardText: string | null = null;
 
@@ -117,7 +154,7 @@ export class ShopTalk {
     lang: string,
     private readonly onState: (s: ShopState) => void,
   ) {
-    this.state = { phase: "closed", lang, lines: [], caption: null, listening: false, busy: false, app: null, data: {}, saved: true, focus: null, answer: null, byTap: false, share: null, qr: null, upiFor: null, retryText: null };
+    this.state = { phase: "closed", lang, lines: [], caption: null, listening: false, busy: false, app: null, data: {}, saved: true, focus: null, answer: null, byTap: false, share: null, qr: null, upiFor: null, ...NO_NOTICE };
   }
 
   private set(patch: Partial<ShopState>): void {
@@ -137,9 +174,13 @@ export class ShopTalk {
   /** Swaps the recorded person of the example for the real one, or back */
   async useIo(io: ShopIo): Promise<void> {
     this.leave();
+    // The example is in Hindi. Afterwards the screen is in their own language again.
+    if (io.sample && !this.io.sample) this.exampleFrom = this.state.lang;
+    const own = io.sample ? null : this.exampleFrom;
+    if (!io.sample) this.exampleFrom = null;
     this.io = io;
     this.pending = null;
-    this.made = null;
+    if (own && this.state.phase !== "open") this.set({ lang: own });
     if (this.state.phase !== "open") this.set({ phase: "closed", lines: [], caption: null });
     else await this.reloadAll();
   }
@@ -148,16 +189,30 @@ export class ShopTalk {
     return this.io === io;
   }
 
+  /** When this app was started. A new number when it starts over. */
+  get madeSince(): number {
+    return this.makingAt;
+  }
+
   /** The one button. Resolves when the conversation is over. */
   start(): Promise<void> {
     return this.converse();
   }
   tap(): void {
+    if (this.startingMic) return;
+    const now = Date.now();
     if (this.state.listening) {
+      if (now - this.micOpenAt < TAP_AGAIN_MS && !this.said?.text()) return;
       this.finishNow = true;
       return;
     }
+    if (this.state.phase === "making" && !this.io.sample) {
+      // The tap that said "I'm done" may have bounced
+      if (now - this.makingAt >= TAP_AGAIN_MS * 2) this.addMore();
+      return;
+    }
     if (this.state.busy) {
+      if (now - this.micOpenAt < TAP_AGAIN_MS) return;
       // Tapping while it speaks: they have heard enough
       this.io.stopVoice();
       return;
@@ -165,13 +220,36 @@ export class ShopTalk {
     void this.converse();
   }
 
+  /** They picked a language by hand. It stays until they speak another one. */
+  setLang(code: string): void {
+    const lang = ourLang(code);
+    if (!lang) return;
+    rememberLang(lang);
+    this.set({ lang, unsupported: false, ...(this.state.caption?.by === "app" ? { caption: null } : {}) });
+  }
+
+  /** Tapped while it's being made: they have more to say, and it's made from all of it */
+  private addMore(): void {
+    const before = this.lastHeardText ?? "";
+    this.abortMade();
+    void this.converse(before);
+  }
+
+  private abortMade(): void {
+    this.made?.abort.abort();
+    this.made = null;
+  }
+
   /** Leaves the conversation: another page, or unmount. Nothing unsaved is saved. */
   leave(): void {
     this.run += 1;
+    this.startingMic = false;
+    this.abortMade();
+    this.said?.cancel();
     this.io.stopVoice();
     this.io.ear.close();
     const halfway = this.state.phase === "hearing" || this.state.phase === "making";
-    this.set({ listening: false, busy: false, ...(halfway ? { phase: "closed" as const, lines: [], caption: null } : {}) });
+    this.set({ listening: false, busy: false, canAdd: false, ...(halfway ? { phase: "closed" as const, lines: [], caption: null } : {}) });
   }
 
   /**
@@ -179,10 +257,11 @@ export class ShopTalk {
    * but NEVER cancel an app being made or changed.
    */
   hide(): void {
+    this.hidden = true;
     this.io.stopVoice();
     this.io.ear.close();
     if (this.state.phase === "making" || (this.state.busy && !this.state.listening)) {
-      this.set({ listening: false });
+      this.set({ listening: false, canAdd: false });
       return;
     }
     if (this.state.phase === "hearing" && (this.made !== null || (this.said?.text().trim().length ?? 0) > 0)) {
@@ -195,7 +274,7 @@ export class ShopTalk {
 
   async openApp(id: string, doc: AppDoc): Promise<void> {
     this.pending = null;
-    this.set({ app: { id, doc }, lang: doc.lang, data: await loadDocDataFromStore(id, doc), phase: "open", saved: true, answer: null, focus: null, caption: null, byTap: false, share: null, qr: null, upiFor: null, retryText: null });
+    this.set({ app: { id, doc }, lang: doc.lang, data: await loadDocDataFromStore(id, doc), phase: "open", saved: true, answer: null, focus: null, caption: null, byTap: false, share: null, qr: null, upiFor: null, ...NO_NOTICE });
   }
 
   /** Gives what is waiting to the check list, where it is kept or changed by hand. */
@@ -222,23 +301,38 @@ export class ShopTalk {
     };
   }
   private said: Said | null = null;
+  /** What a new word in `said` does right now */
+  private onWords: () => void = () => undefined;
+  private onlyOdd: () => boolean = () => false;
 
-  private async converse(): Promise<void> {
+  /** `before` is what they already said when they tap to add more to an app that is being made */
+  private async converse(before = ""): Promise<void> {
     this.run += 1;
     const run = this.run;
-    const fresh = this.state.phase === "closed";
+    const fresh = this.state.phase === "closed" || this.state.phase === "making";
     this.finishNow = false;
-    this.lastHeardText = null;
-    this.set({ busy: true, answer: null, byTap: false, caption: null, share: null, qr: null, upiFor: null, retryText: null, ...(fresh ? { lines: [] } : {}) });
+    this.lastHeardText = before || null;
+    this.hidden = false;
+    this.startingMic = true;
+    this.io.stopVoice();
+    this.set({ busy: true, answer: null, byTap: false, caption: null, share: null, qr: null, upiFor: null, ...NO_NOTICE, ...(fresh && !before ? { lines: [] } : {}) });
+    // Some built-in browsers never answer at all, so the way out is shown while we still wait
+    const slow = !this.io.sample && inAppBrowser() ? setTimeout(() => run === this.run && this.set({ micProblem: "unknown" }), 4000) : undefined;
     const opened = await this.io.ear.open(this.earCallbacks());
+    clearTimeout(slow);
     if (run !== this.run) return;
+    this.startingMic = false;
+    this.micOpenAt = Date.now();
     if (!opened.ok) {
       this.io.ear.close();
-      this.set({ busy: false, caption: { text: opened.error === "no_microphone" ? this.words.noMic : this.words.micBlocked, by: "app" } });
+      const micProblem = opened.error === "no_microphone" ? ("missing" as const) : opened.error === "permission_denied" ? ("blocked" as const) : ("unknown" as const);
+      // Tapped while it was being made: their words aren't lost with the microphone
+      this.set({ busy: false, micProblem, ...(before ? { phase: "closed" as const, lines: [], retryText: before } : {}), caption: { text: micProblem === "missing" ? this.words.noMic : this.words.micBlocked, by: "app" } });
       return;
     }
+    this.set({ micProblem: null });
     try {
-      if (fresh) await this.newShop(run);
+      if (fresh) await this.newShop(run, before);
       else await this.inShop(run);
     } catch {
       if (run === this.run) {
@@ -248,9 +342,10 @@ export class ShopTalk {
       }
     } finally {
       if (run === this.run) {
+        this.said?.cancel();
         this.io.ear.close();
         this.io.onLevel(0);
-        this.set({ busy: false, listening: false });
+        this.set({ busy: false, listening: false, canAdd: false });
       }
     }
   }
@@ -272,9 +367,12 @@ export class ShopTalk {
 
   /**
    * Hears one stretch of talking. Resolves with the careful reading of all of it, or
-   * null when nobody said anything.
+   * null when nobody said anything new.
+   *
+   * `keep` is what they said before. `going` goes on with an ear that never stopped listening:
+   * it is the talking so far, of which everything up to `skip` is already in `keep`.
    */
-  private async hearOut(run: number, o: { askMore: boolean; paint: boolean; startWaitMs: number }): Promise<{ text: string; error: string | null; missed: boolean } | null> {
+  private async hearOut(run: number, o: { askMore: boolean; paint: boolean; startWaitMs: number; keep?: string; skip?: string; going?: Said }): Promise<{ text: string; error: string | null; missed: boolean } | null> {
     const { ear } = this.io;
     let painting = false;
     let wanted = "";
@@ -286,6 +384,7 @@ export class ShopTalk {
       painting = true;
       // The careful reading of the same words, or one more "that's all", changes nothing on the shutter
       const news = () => soundOf(wanted) !== soundOf(done) && readSpokenAnswer(wanted.startsWith(askedText) ? wanted.slice(askedText.length) || "-" : "-", this.state.lang, "more").kind !== "done";
+      // `text` is all of it, with what they said before
       while (news() && !this.gone(run) && this.state.phase === "hearing") {
         done = wanted;
         const lines = await this.io.paint(done);
@@ -296,45 +395,58 @@ export class ShopTalk {
     };
     let askedAt: number | null = null;
     let ready: string | null = null;
-    const said = new Said(this.io.hear, (text) => {
+    const said = o.going ?? this.newSaid();
+    const added = () => after(said.text(), o.skip ?? "");
+    const whole = () => join(o.keep ?? "", added());
+    const heardMore = () => {
       if (this.gone(run) || this.said !== said) return;
-      if (said.lang && this.state.phase === "hearing" && said.lang !== this.state.lang) this.set({ lang: said.lang });
+      const lang = ourLang(said.lang);
+      if (lang && this.state.phase === "hearing" && lang !== this.state.lang) {
+        if (!this.io.sample) rememberLang(lang);
+        this.set({ lang });
+      }
+      const text = whole();
       const tail = text.startsWith(askedText) ? text.slice(askedText.length).trim() : text;
       const shown = askedAt !== null ? withoutEcho(tail, this.words.anythingElse) : text;
       if (shown) this.set({ caption: { text: shown, by: "person" } });
       if (o.paint) void paintSoon(text);
-    });
-    this.said?.cancel();
-    this.said = said;
+    };
+    this.onWords = heardMore;
     this.finishNow = false;
-    ear.listen();
+    if (!o.going) ear.listen();
+    this.micOpenAt = Date.now();
     this.set({ listening: true });
+    if (o.going) heardMore();
     const began = Date.now();
     const end = async (): Promise<string> => {
       this.set({ listening: false });
-      await ear.flush(false);
+      // A new app is made while the ear stays open, so nothing they add is lost in between
+      await ear.flush(o.askMore);
       await said.settle();
-      return said.text();
+      return whole();
     };
-    const result = (text: string) => ({ text: text.trim(), error: said.error, missed: said.missed });
+    const result = (text: string) => (this.onlyOdd() ? { text: "", error: "UNSUPPORTED_LANG", missed: false } : { text: text.trim(), error: said.error, missed: said.missed });
 
     for (;;) {
       await sleep(80);
       if (this.gone(run)) return null;
       const now = Date.now();
-      const has = said.text() !== "";
+      const has = added() !== "";
       if (this.finishNow) return result(await end());
       // Noise all around never gets quiet. Then it's the words that stopped coming.
       const wordless = has ? now - said.lastWordAt : now - began;
       const quiet = Math.max(ear.quietMs ?? 0, said.waiting === 0 ? wordless - 2500 : 0);
       if (!has && said.waiting === 0 && (!ear.spoke || wordless > o.startWaitMs + 6000) && now - began > o.startWaitMs) {
         const text = await end();
-        return text ? result(text) : said.error ? { text: "", error: said.error, missed: true } : null;
+        return this.onlyOdd() || added() ? result(text) : said.error ? { text: "", error: said.error, missed: true } : null;
       }
       if (!o.askMore) {
-        if ((has || (ear.spoke && said.waiting > 0)) && quiet >= SHORT_QUIET_MS) return result(await end());
+        // Nothing is read yet: the longest wait, because it may be a yes or half a sentence
+        const over = has ? turnOver({ text: added(), waiting: said.waiting, quietMs: ear.quietMs, wordlessMs: wordless }) : ear.spoke && said.waiting > 0 && quiet >= SHORT_QUIET_MS + 1000;
+        if (over || (this.onlyOdd() && said.waiting === 0 && quiet >= SHORT_QUIET_MS)) return result(await end());
         continue;
       }
+      if (this.onlyOdd() && said.waiting === 0 && quiet >= EARLY_MS) return result(await end());
       if (askedAt === null) {
         if (!has || quiet < EARLY_MS) {
           ready = null;
@@ -344,31 +456,31 @@ export class ShopTalk {
           await ear.flush(true);
           await said.settle();
           if (this.gone(run)) return null;
-          ready = said.text();
-          if ((ear.quietMs ?? EARLY_MS) >= EARLY_MS && wordsOf(ready).length >= 6 && !this.finishNow) void this.makeEarly(ready, said.lang).catch(() => undefined);
+          ready = whole();
+          if (!looksUnfinished(ready) && !this.onlyOdd() && (ear.quietMs ?? EARLY_MS) >= EARLY_MS && wordsOf(ready).length >= 6 && !this.finishNow) void this.makeEarly(ready, said.lang).catch(() => undefined);
           continue;
         }
         if (quiet < ASK_MORE_MS) continue;
-        if (ready !== said.text()) {
+        if (ready !== whole()) {
           await ear.flush(true);
           await said.settle();
         }
         if (this.gone(run)) return null;
         if ((ear.quietMs ?? ASK_MORE_MS) < 1000 && !this.finishNow) continue;
-        askedText = said.text();
+        askedText = whole();
         // Most people are finished here, so their shop is already being made
-        this.makeEarly(askedText, said.lang);
+        if (!this.onlyOdd()) void this.makeEarly(askedText, said.lang).catch(() => undefined);
         ear.setDeaf(true);
         await this.prompt("more", this.words.anythingElse);
         ear.setDeaf(false);
         askedAt = Date.now();
         continue;
       }
-      const whole = said.text();
-      const tail = withoutEcho(whole.startsWith(askedText) ? whole.slice(askedText.length) : "", this.words.anythingElse).trim();
+      const all = whole();
+      const tail = withoutEcho(all.startsWith(askedText) ? all.slice(askedText.length) : "", this.words.anythingElse).trim();
       if (tail) {
         const answer = readSpokenAnswer(tail, this.state.lang, "more");
-        if (answer.kind === "done" && quiet >= 700) {
+        if (answer.kind === "done" && quiet >= YES_NO_QUIET_MS) {
           await end();
           return result(askedText);
         }
@@ -389,56 +501,166 @@ export class ShopTalk {
 
   private makeEarly(text: string, lang: string | null): Promise<MakeResult> {
     if (this.made?.text === text) return this.made.job;
-    const job = this.io.make(text, lang);
-    this.made = { text, job };
+    this.abortMade();
+    const abort = new AbortController();
+    const job = this.io.make(text, lang, abort.signal);
+    this.made = { text, job, abort };
     return job;
   }
 
   private problem(code: string | null): string {
     const w = this.words;
     if (code === "NETWORK_ERROR") return w.offline;
-    if (code === "VISITOR_CAP" || code === "GLOBAL_CAP" || code === "STORAGE_FULL") return w.limit;
+    const trouble = troubleOf(code);
+    if (trouble) return trouble === "limit" ? w.limit : trouble === "down" ? w.down : w.busy;
     if (code === null || code === "HEARD_NOTHING" || code === "HEARD_LITTLE") return w.didNotHear;
     return w.busy;
   }
 
-  private async newShop(run: number): Promise<void> {
-    this.made = null;
-    this.pending = null;
-    this.set({ phase: "hearing", lines: [], saved: true });
-    await this.prompt("tellMe", this.words.tellMe);
-    if (this.gone(run)) return;
-    const heard = await this.hearOut(run, { askMore: true, paint: true, startWaitMs: START_WAIT_MS });
-    if (this.gone(run)) return;
-    if (!heard?.text) {
-      this.set({ phase: "closed", lines: [], caption: { text: this.problem(heard?.error ?? null), by: "app" } });
-      if (!heard?.error) await this.io.prompt("noSound", this.state.lang);
-      return;
+  /**
+   * Shows and says why nothing was made. The voice isn't waited for, so every button works at once.
+   * `retryText` is kept only where the same words can work the next time.
+   */
+  private fail(res: Pick<Failure, "code" | "reason" | "offer" | "offerPrompt">, retryText: string | null, notice?: string | null): void {
+    const at = { phase: this.state.app ? ("open" as const) : ("closed" as const), listening: false, canAdd: false };
+    const tell = (text: string, lang: string) => {
+      this.io.ear.drop();
+      void this.io.say(text, lang, undefined).catch(() => undefined);
+    };
+    if (res.code === "UNSUPPORTED_LANG") {
+      this.set({ ...at, ...NO_NOTICE, lines: [], caption: null, unsupported: true });
+      return tell(SPEAK_ANY, "en-IN");
     }
-    if (await this.openShop(run, heard)) await this.confirm(run, this.ticket);
+    if (res.code === "IMPOSSIBLE_REQUEST" && res.reason) {
+      const { reason, offer = "", offerPrompt = "" } = res;
+      this.set({ ...at, ...NO_NOTICE, lines: [], caption: null, impossible: { reason, offer, offerPrompt } });
+      return tell(prepareTextForBulbul(`${reason} ${offer}`.trim(), this.state.lang, this.now()), this.state.lang);
+    }
+    const text = notice || this.problem(res.code);
+    this.set({ ...at, ...NO_NOTICE, trouble: troubleOf(res.code), caption: { text, by: "app" }, retryText });
+    tell(text, this.state.lang);
+  }
+
+  /** Nothing was heard, and that is said aloud too */
+  private async heardNothing(error: string | null): Promise<void> {
+    if (error && error !== "HEARD_NOTHING" && error !== "HEARD_LITTLE") return this.fail({ code: error }, null);
+    this.set({ listening: false, caption: { text: this.words.didNotHear, by: "app" } });
+    await this.io.prompt("noSound", this.state.lang);
+  }
+
+  private newSaid(): Said {
+    this.said?.cancel();
+    const watch = watchLanguage(this.io.hear);
+    const said: Said = new Said(watch.hear, () => {
+      if (this.said === said) this.onWords();
+    });
+    this.onlyOdd = watch.onlyOdd;
+    this.said = said;
+    return said;
+  }
+
+  private async newShop(run: number, before: string): Promise<void> {
+    this.abortMade();
+    this.pending = null;
+    this.set({ phase: "hearing", saved: true });
+    if (!before) await this.prompt("tellMe", this.words.tellMe);
+    if (this.gone(run)) return;
+    let heard = await this.hearOut(run, { askMore: true, paint: true, startWaitMs: START_WAIT_MS, keep: before });
+    let all = before;
+    for (let round = 0; !this.gone(run); round += 1) {
+      // A mistaken tap adds nothing, and what they said before still counts
+      if (!heard?.text && !all) {
+        this.set({ phase: "closed", lines: [] });
+        return this.heardNothing(heard?.error ?? null);
+      }
+      all = heard?.text || all;
+      const opened = await this.openShop(run, { text: all, missed: heard?.missed ?? false }, round < MAX_REBUILDS);
+      if (this.gone(run)) return;
+      if (opened !== "more") {
+        if (opened) await this.confirm(run, this.ticket);
+        return;
+      }
+      this.set({ phase: "hearing", canAdd: false });
+      heard = await this.hearOut(run, { askMore: true, paint: true, startWaitMs: START_WAIT_MS, keep: all, skip: this.heardUntil, going: this.said! });
+    }
+  }
+
+  private heardUntil = "";
+  /**
+   * The microphone never closed, so they can go on talking while their app is made.
+   * Resolves with the app, or with "more" as soon as there are new words.
+   */
+  private async makeAndListen(run: number, job: Promise<MakeResult>): Promise<MakeResult | "more"> {
+    const said = this.said!;
+    this.heardUntil = said.text();
+    this.onWords = () => undefined;
+    let over = false;
+    void job.catch(() => undefined).then(() => (over = true));
+    await sleep(0);
+    const { ear } = this.io;
+    let doneAt = 0;
+    while (!this.gone(run)) {
+      if (addsSomething(withoutEcho(after(said.text(), this.heardUntil), this.words.anythingElse), this.state.lang)) return "more";
+      if (over) {
+        doneAt ||= Date.now();
+        // In the middle of a word: wait to read it, but a noisy room can't hold up the app
+        const talking = said.waiting > 0 || (ear.spoke && ear.quietMs !== null && ear.quietMs < 700);
+        if (!talking || Date.now() - doneAt > 3000) break;
+      } else if (!this.state.canAdd && !this.hidden) {
+        this.set({ canAdd: true });
+      }
+      await sleep(100);
+    }
+    return job;
   }
 
   /** Typed instead of spoken: somewhere loud, or without a microphone */
   async typed(text: string): Promise<void> {
-    this.run += 1;
-    this.made = null;
+    if (this.state.phase === "open" && this.state.app) return this.typedInShop(text);
+    return this.makeNew(text);
+  }
+
+  /** Makes a new app from written words, from any screen */
+  async makeNew(text: string): Promise<void> {
+    this.leave();
+    this.said = null;
+    const run = this.run;
     this.lastHeardText = text;
-    this.set({ busy: true, retryText: null });
+    this.set({ busy: true, ...NO_NOTICE, answer: null, byTap: false, share: null });
     try {
-      if (await this.openShop(this.run, { text, missed: false })) this.askByTap();
+      if ((await this.openShop(run, { text, missed: false }, false)) === true && !this.gone(run)) this.askByTap();
     } catch {
-      this.set({ phase: "closed", caption: { text: this.words.busy, by: "app" }, retryText: text });
-      void this.io.say(this.words.busy, this.state.lang, undefined).catch(() => undefined);
+      if (!this.gone(run)) this.fail({ code: "SERVER_ERROR" }, text);
     } finally {
-      this.set({ busy: false });
+      if (!this.gone(run)) this.set({ busy: false });
     }
+  }
+
+  /** The same as talking to the open app, for somebody whose microphone doesn't work */
+  private async typedInShop(text: string): Promise<void> {
+    this.leave();
+    const run = this.run;
+    this.set({ busy: true, ...NO_NOTICE, answer: null, byTap: false, caption: null, share: null });
+    try {
+      await this.inShop(run, text);
+    } catch {
+      if (!this.gone(run)) this.fail({ code: "SERVER_ERROR" }, null);
+    } finally {
+      if (!this.gone(run)) this.set({ busy: false, listening: false });
+    }
+  }
+
+  /** The nearest thing it can make, instead of what it can't */
+  async takeOffer(): Promise<void> {
+    const prompt = this.state.impossible?.offerPrompt;
+    if (prompt) await this.makeNew(prompt);
   }
 
   /** One tap tries again with what they already said when making an app failed. */
   async retryMake(): Promise<void> {
     const text = this.state.retryText;
     if (!text || this.state.busy) return;
-    await this.typed(text);
+    await this.makeNew(text);
   }
 
   private askByTap(): void {
@@ -462,25 +684,31 @@ export class ShopTalk {
 
   private ticket: string | undefined;
 
-  private async openShop(run: number, heard: { text: string; missed: boolean }): Promise<boolean> {
+  private async openShop(run: number, heard: { text: string; missed: boolean }, keepListening: boolean): Promise<boolean | "more"> {
     this.lastHeardText = heard.text;
+    this.makingAt = Date.now();
     this.set({ phase: "making", caption: { text: this.words.working, by: "app" }, retryText: null });
-    const res = await this.makeEarly(heard.text, this.said?.lang ?? null);
+    const job = this.makeEarly(heard.text, this.said?.lang ?? null);
+    const res = keepListening && this.said && !this.io.sample ? await this.makeAndListen(run, job) : await job;
     if (this.gone(run)) return false;
+    if (res === "more") {
+      this.abortMade();
+      return "more";
+    }
     this.made = null;
-    // A sandboxed code app succeeded and ShopScreen has already opened it
+    // A sandboxed code app is ready, and they have nothing to add
     if (!res.ok && res.code === "CODE_APP") {
-      this.set({ phase: "closed", retryText: null });
+      this.set({ phase: "closed", canAdd: false, caption: null });
+      this.io.ear.close();
+      this.io.openCode?.();
       return false;
     }
     const doc = res.ok ? (res.tell?.design?.spec ?? res.doc ?? null) : null;
     const id = res.ok ? (res.tell?.design?.id ?? res.id) : null;
     if (!res.ok || !doc || !id) {
       const notice = res.ok ? res.reply.notice : null;
-      const msg = notice || this.problem(res.ok ? null : res.code);
       // Their words stay on the shutter and in retryText: never go back silently
-      this.set({ phase: "closed", caption: { text: msg, by: "app" }, retryText: heard.text });
-      await this.io.say(msg, this.state.lang, undefined);
+      this.fail(res.ok ? { code: "HEARD_LITTLE" } : res, heard.text, notice);
       return false;
     }
     const reply: TellReply = {
@@ -489,7 +717,7 @@ export class ShopTalk {
       ...(heard.missed ? { unused: [...(res.tell?.unused ?? []), this.words.missed] } : {}),
     };
     this.pending = addStep(startPending(id, doc, await loadDocDataFromStore(id, doc)), reply, this.now());
-    this.set({ phase: "open", app: { id, doc }, lang: doc.lang, data: this.pending.data, saved: false, caption: null });
+    this.set({ phase: "open", app: { id, doc }, lang: doc.lang, data: this.pending.data, saved: false, caption: null, canAdd: false });
     this.io.sound("shutter");
     this.io.onAppId(id, doc);
     this.ticket = res.voice;
@@ -515,6 +743,7 @@ export class ShopTalk {
       if (this.gone(run)) return;
       const heard = await this.hearOut(run, { askMore: false, paint: false, startWaitMs: ANSWER_WAIT_MS });
       if (this.gone(run)) return;
+      if (heard?.error === "UNSUPPORTED_LANG") return this.fail({ code: heard.error }, null);
       if (!heard?.text) {
         this.set({ caption: { text: heard?.error ? this.problem(heard.error) : this.words.notSaved, by: "app" }, listening: false });
         if (!heard?.error) await this.io.prompt("notSaved", this.state.lang);
@@ -607,7 +836,8 @@ export class ShopTalk {
     }
     if (this.gone(run)) return "over";
     if (!res.ok) {
-      await this.speak(this.problem(res.code), this.problem(res.code));
+      if (special(res.code)) this.fail(res, null);
+      else await this.speak(this.problem(res.code), this.problem(res.code));
       return "over";
     }
     if (res.command) {
@@ -679,22 +909,20 @@ export class ShopTalk {
   }
 
   /** The same button, later: adding, correcting, asking, undoing and changing. */
-  private async inShop(run: number): Promise<void> {
+  private async inShop(run: number, written?: string): Promise<void> {
     if (this.payer && this.state.app) {
       const name = this.payer;
       this.payer = null;
       return this.showCode(run, this.state.app, name);
     }
-    const heard = await this.hearOut(run, { askMore: false, paint: false, startWaitMs: START_WAIT_MS });
+    const heard = written ? { text: written, missed: false } : await this.hearOut(run, { askMore: false, paint: false, startWaitMs: START_WAIT_MS });
     if (this.gone(run)) return;
-    if (!heard?.text) {
-      this.set({ caption: { text: this.problem(heard?.error ?? null), by: "app" } });
-      if (!heard?.error) await this.io.prompt("noSound", this.state.lang);
-      return;
-    }
+    if (!heard?.text) return this.heardNothing(heard && "error" in heard ? heard.error : null);
+    // Who types answers by tapping
+    const confirm = async (voice?: string) => (written ? this.askByTap() : this.confirm(run, voice));
     if (this.pending) {
       const next = await this.answer(run, heard.text, stillAsks(this.pending));
-      if (next !== "over" && !this.gone(run)) await this.confirm(run, next.voice);
+      if (next !== "over" && !this.gone(run)) await confirm(next.voice);
       return;
     }
     const { app } = this.state;
@@ -708,8 +936,8 @@ export class ShopTalk {
     const res = await this.tell(app.id, app.doc, data, heard.text);
     if (this.gone(run)) return;
     if (!res.ok) {
-      await this.speak(this.problem(res.code), this.problem(res.code));
-      return;
+      if (special(res.code)) return this.fail(res, null);
+      return this.speak(this.problem(res.code), this.problem(res.code));
     }
     let reply: TellReply = res;
     if (heard.missed) reply = { ...reply, unused: [...(reply.unused ?? []), this.words.missed] };
@@ -745,7 +973,7 @@ export class ShopTalk {
       this.saved(snapshot, result.doc, result.data);
       return this.speak(back.text, back.spoken, res.voice);
     }
-    await this.confirm(run, res.voice);
+    await confirm(res.voice);
   }
 
   /** A reminder, a code to pay with, or the day in a few sentences. All worked out on the phone. */
@@ -950,6 +1178,21 @@ export class ShopTalk {
     await this.io.say(prepareTextForBulbul(text, this.state.lang, this.now()), this.state.lang, undefined);
   }
 }
+
+const join = (before: string, more: string): string => [before, more].filter(Boolean).join(" ");
+/** What `text` has after `start`. The careful reading may have changed some letters, but not how much was said. */
+function after(text: string, start: string): string {
+  if (!start) return text;
+  if (text.startsWith(start)) return text.slice(start.length).trim();
+  return text.split(/\s+/).slice(start.split(/\s+/).length).join(" ");
+}
+/** New words, and not only "yes", "that's all" or a cough: the app being made has to start over for them */
+function addsSomething(text: string, lang: string): boolean {
+  if ((text.match(/\p{L}|\p{N}/gu)?.length ?? 0) < 2 || isShortYesNo(text)) return false;
+  return readSpokenAnswer(text, lang, "more").kind === "more" && !/^(?:h?u+m+|u+h+|h+m+|ह?म्+म?|उम्+म?|अं)[.…]*$/iu.test(text.trim());
+}
+/** These have a card of their own */
+const special = (code: string): boolean => code === "UNSUPPORTED_LANG" || code === "IMPOSSIBLE_REQUEST" || troubleOf(code) !== null;
 
 /** What is written down, without the ids that are new each time */
 const shape = (data: DocData) => Object.fromEntries(Object.entries(data).map(([k, v]) => [k, [v.records.map((r) => [r.values, r.done, r.direction]), v.meta]]));
