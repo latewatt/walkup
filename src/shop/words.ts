@@ -43,7 +43,22 @@ export interface ShopWords {
   upiNote: string;
   sayWhenPaid: string;
   gotMoney: string;
+  tryAgain: string;
 }
+
+const TRY_AGAIN: Record<string, string> = {
+  en: "Try again",
+  hi: "फिर कोशिश करें",
+  mr: "पुन्हा प्रयत्न करा",
+  bn: "আবার চেষ্টা করুন",
+  gu: "ફરી પ્રયત્ન કરો",
+  pa: "ਫਿਰ ਕੋਸ਼ਿਸ਼ ਕਰੋ",
+  ta: "மீண்டும் முயற்சி",
+  te: "మళ్ళీ ప్రయత్నించండి",
+  kn: "ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ",
+  ml: "വീണ്ടും ശ്രമിക്കുക",
+  od: "ପୁଣି ଚେଷ୍ଟା କରନ୍ତୁ",
+};
 
 /** At the limit nothing can be read, typed or spoken, so it doesn't send them to the keyboard */
 const LIMIT: Record<string, string> = {
@@ -73,6 +88,7 @@ function makeWords(
     | "noMic"
     | "stop"
     | "madeUpVoice"
+    | "tryAgain"
   >,
 ): ShopWords {
   const s = STRINGS[lang];
@@ -87,6 +103,7 @@ function makeWords(
     noMic: s.noMic,
     stop: s.stopTimer,
     madeUpVoice: s.generatedVoice,
+    tryAgain: TRY_AGAIN[lang] ?? TRY_AGAIN.en!,
   };
 }
 

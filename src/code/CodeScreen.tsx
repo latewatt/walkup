@@ -8,6 +8,7 @@ import { Said } from "../shop/said";
 import { Shutter } from "../shop/Shutter";
 import { upiLink } from "../shop/upi";
 import { buzz, say, stopVoice } from "../shop/voice";
+import { useWakeLock, waitUntilVisible } from "../shop/wakeLock";
 import { getShopWords } from "../shop/words";
 import { isUndoSpeech, pickAction } from "./build";
 import { localStore, mountApp, runQuery } from "./frame";
@@ -88,6 +89,7 @@ export function CodeScreen({ made, onNew, onChanged, rollUp, parts }: Props) {
   const [upiFor, setUpiFor] = useState<{ amount: number; label: string } | null>(null);
   const [share, setShare] = useState<{ name: string; text: string; clip: Blob | null } | null>(null);
   const [changing, setChanging] = useState<PaintedLine[] | null>(null);
+  const [retryChange, setRetryChange] = useState<string | null>(null);
   const [up, setUp] = useState(!rollUp);
   const [broken, setBroken] = useState(false);
   const [mountSeq, setMountSeq] = useState(0);
@@ -119,82 +121,102 @@ export function CodeScreen({ made, onNew, onChanged, rollUp, parts }: Props) {
     [made.name],
   );
 
+  useWakeLock(listening || changing !== null || busy);
+
+  // When the page is hidden, close the mic and stop voice, but never cancel an in-flight change or build
+  useEffect(() => {
+    const onVis = () => {
+      if (document.visibilityState === "hidden") {
+        stop.current = true;
+        ear.current?.close();
+        setListening(false);
+        stopVoice();
+      }
+    };
+    document.addEventListener("visibilitychange", onVis);
+    return () => document.removeEventListener("visibilitychange", onVis);
+  }, []);
+
   // The app runs in its own sandbox and only ever talks to us through `host`
   useEffect(() => {
     const el = box.current;
     if (!el) return;
     el.replaceChildren();
     let cancelled = false;
-    const mounted = mountApp(el, {
-      html: made.html,
-      lang: made.lang,
-      store: localStore(made.id),
-      handlers: {
-        say: (t) => {
-          const clean = String(t).slice(0, 300);
-          if (runSaid.current) runSaid.current.push(clean);
-          void speak(clean);
+    let mounted: MountedApp | null = null;
+    void waitUntilVisible().then(() => {
+      if (cancelled) return;
+      mounted = mountApp(el, {
+        html: made.html,
+        lang: made.lang,
+        store: localStore(made.id),
+        handlers: {
+          say: (t) => {
+            const clean = String(t).slice(0, 300);
+            if (runSaid.current) runSaid.current.push(clean);
+            void speak(clean);
+          },
+          qr: (amount, label) => {
+            if (suppressQrRef.current) return;
+            showQr(Math.round(Number(amount)), label ?? "");
+          },
+          remind: (name, text) => setShare({ name: String(name).slice(0, 60), text: String(text).slice(0, 600), clip: null }),
         },
-        qr: (amount, label) => {
-          if (suppressQrRef.current) return;
-          showQr(Math.round(Number(amount)), label ?? "");
-        },
-        remind: (name, text) => setShare({ name: String(name).slice(0, 60), text: String(text).slice(0, 600), clip: null }),
-      },
-    });
-    app.current = mounted;
-    mounted.ready
-      .then(async (actions) => {
-        if (cancelled || !made.seedText || seededRef.current) return;
-        seededRef.current = true;
-        suppressQrRef.current = true;
-        setBusy(true);
-        try {
-          const screen = (await mounted.snapshot().catch(() => null))?.text ?? "";
-          const savedData = await localStore(made.id).load().catch(() => null);
-          if (cancelled) return;
-          const picked = await pickAction({
-            text: made.seedText,
-            lang: made.lang,
-            title: made.name,
-            actions,
-            screen,
-            data: savedData,
-            seed: true,
-          });
-          if (cancelled || !picked.ok || picked.reply?.do !== "run") return;
-          const beforeJson = JSON.stringify(savedData);
-          runSaid.current = [];
+      });
+      app.current = mounted;
+      mounted.ready
+        .then(async (actions) => {
+          if (cancelled || !made.seedText || seededRef.current || !mounted) return;
+          seededRef.current = true;
+          suppressQrRef.current = true;
+          setBusy(true);
           try {
-            for (const step of picked.reply.steps) {
-              if (cancelled) return;
-              const r = await mounted.run(step.name, step.params);
-              if (!r.ok) break;
+            const screen = (await mounted.snapshot().catch(() => null))?.text ?? "";
+            const savedData = await localStore(made.id).load().catch(() => null);
+            if (cancelled) return;
+            const picked = await pickAction({
+              text: made.seedText,
+              lang: made.lang,
+              title: made.name,
+              actions,
+              screen,
+              data: savedData,
+              seed: true,
+            });
+            if (cancelled || !picked.ok || picked.reply?.do !== "run") return;
+            const beforeJson = JSON.stringify(savedData);
+            runSaid.current = [];
+            try {
+              for (const step of picked.reply.steps) {
+                if (cancelled || !mounted) return;
+                const r = await mounted.run(step.name, step.params);
+                if (!r.ok) break;
+              }
+            } finally {
+              const spoken = runSaid.current ?? [];
+              runSaid.current = null;
+              const afterData = await localStore(made.id).load().catch(() => null);
+              if (!cancelled && JSON.stringify(afterData) !== beforeJson) {
+                const summary = spoken.join(" ").trim() || picked.reply.summary || words.saved;
+                undoStack.current.push({ data: savedData, summary });
+                if (undoStack.current.length > 20) undoStack.current.shift();
+                lastSaved.current = summary;
+                if (spoken.length === 0) await speak(summary);
+              }
             }
           } finally {
-            const spoken = runSaid.current ?? [];
-            runSaid.current = null;
-            const afterData = await localStore(made.id).load().catch(() => null);
-            if (!cancelled && JSON.stringify(afterData) !== beforeJson) {
-              const summary = spoken.join(" ").trim() || picked.reply.summary || words.saved;
-              undoStack.current.push({ data: savedData, summary });
-              if (undoStack.current.length > 20) undoStack.current.shift();
-              lastSaved.current = summary;
-              if (spoken.length === 0) await speak(summary);
-            }
+            suppressQrRef.current = false;
+            if (!cancelled) setBusy(false);
           }
-        } finally {
-          suppressQrRef.current = false;
-          if (!cancelled) setBusy(false);
-        }
-      })
-      .catch(() => {
-        if (!cancelled) setBroken(true);
-      });
+        })
+        .catch(() => {
+          if (!cancelled) setBroken(true);
+        });
+    });
     return () => {
       cancelled = true;
-      mounted.destroy();
-      if (app.current === mounted) app.current = null;
+      mounted?.destroy();
+      if (mounted && app.current === mounted) app.current = null;
     };
   }, [made.id, made.html, made.lang, made.name, made.seedText, mountSeq, speak, showQr, words.saved]);
 
@@ -215,6 +237,7 @@ export function CodeScreen({ made, onNew, onChanged, rollUp, parts }: Props) {
 
   const change = useCallback(
     async (text: string) => {
+      setRetryChange(null);
       const current = app.current;
       const before = current ? (await current.snapshot().catch(() => null))?.totals ?? {} : {};
       let data: unknown = null;
@@ -228,7 +251,8 @@ export function CodeScreen({ made, onNew, onChanged, rollUp, parts }: Props) {
       const res = await makeCodeApp({ text, lang: made.lang, onParts: (lines) => setChanging(lines), change: { html: made.html, data, before } });
       setChanging(null);
       if (!res.ok) {
-        await speak(res.code === "VISITOR_CAP" || res.code === "GLOBAL_CAP" ? words.limit : words.busy);
+        setRetryChange(text);
+        await speak(res.code === "VISITOR_CAP" || res.code === "GLOBAL_CAP" ? words.limit : res.code === "NETWORK_ERROR" ? words.offline : words.busy);
         return;
       }
       carryData(made.id, res.made.id);
@@ -276,6 +300,7 @@ export function CodeScreen({ made, onNew, onChanged, rollUp, parts }: Props) {
     stop.current = false;
     setBusy(true);
     setShare(null);
+    setRetryChange(null);
     try {
       // After one question, their answer is read together with what they said first
       let before = "";
@@ -427,6 +452,22 @@ export function CodeScreen({ made, onNew, onChanged, rollUp, parts }: Props) {
           </div>
         )}
         {share && <SendButton share={share} lang={made.lang} />}
+        {!busy && changing === null && retryChange && (
+          <button
+            type="button"
+            class="sh-retry"
+            onClick={() => {
+              unlockAudioSession();
+              buzz(10);
+              const text = retryChange;
+              setBusy(true);
+              void change(text).finally(() => setBusy(false));
+            }}
+            data-testid="code-retry"
+          >
+            {words.tryAgain}
+          </button>
+        )}
         <button type="button" class="sh-mic" onClick={tap} aria-label={listening ? words.stop : words.talk} aria-pressed={listening} data-testid="shop-mic">
           <span ref={ring} class="sh-ring" />
           {busy && !listening && <span class="sh-spin" />}

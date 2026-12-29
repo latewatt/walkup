@@ -46,6 +46,7 @@ export function LaptopFrame({ children }: { children: ComponentChildren }) {
       <div class="desk-inner">
         <section class="desk-left" aria-label="About Walkup">
           <div class="desk-copy">
+            <div class="desk-brand">Walkup</div>
             <h1 class="desk-title" lang="hi">
               बोलो।
               <br />

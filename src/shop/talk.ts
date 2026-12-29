@@ -57,6 +57,8 @@ export interface ShopState {
   qr: { name: string; amount: number; link: string; id: string } | null;
   /** Their own UPI ID is needed once, to show a code for this person */
   upiFor: string | null;
+  /** What they said when making an app failed, kept so one tap tries again */
+  retryText: string | null;
 }
 
 export interface ShopIo {
@@ -108,13 +110,14 @@ export class ShopTalk {
   private finishNow = false;
   private made: { text: string; job: Promise<MakeResult> } | null = null;
   private sayTo: string | null = null;
+  private lastHeardText: string | null = null;
 
   constructor(
     private io: ShopIo,
     lang: string,
     private readonly onState: (s: ShopState) => void,
   ) {
-    this.state = { phase: "closed", lang, lines: [], caption: null, listening: false, busy: false, app: null, data: {}, saved: true, focus: null, answer: null, byTap: false, share: null, qr: null, upiFor: null };
+    this.state = { phase: "closed", lang, lines: [], caption: null, listening: false, busy: false, app: null, data: {}, saved: true, focus: null, answer: null, byTap: false, share: null, qr: null, upiFor: null, retryText: null };
   }
 
   private set(patch: Partial<ShopState>): void {
@@ -162,7 +165,7 @@ export class ShopTalk {
     void this.converse();
   }
 
-  /** Leaves the conversation: another page, or the phone was put away. Nothing unsaved is saved. */
+  /** Leaves the conversation: another page, or unmount. Nothing unsaved is saved. */
   leave(): void {
     this.run += 1;
     this.io.stopVoice();
@@ -171,9 +174,28 @@ export class ShopTalk {
     this.set({ listening: false, busy: false, ...(halfway ? { phase: "closed" as const, lines: [], caption: null } : {}) });
   }
 
+  /**
+   * Page was hidden (screen locked or tab switched): always close the mic and stop voice,
+   * but NEVER cancel an app being made or changed.
+   */
+  hide(): void {
+    this.io.stopVoice();
+    this.io.ear.close();
+    if (this.state.phase === "making" || (this.state.busy && !this.state.listening)) {
+      this.set({ listening: false });
+      return;
+    }
+    if (this.state.phase === "hearing" && (this.made !== null || (this.said?.text().trim().length ?? 0) > 0)) {
+      this.finishNow = true;
+      this.set({ listening: false });
+      return;
+    }
+    this.leave();
+  }
+
   async openApp(id: string, doc: AppDoc): Promise<void> {
     this.pending = null;
-    this.set({ app: { id, doc }, lang: doc.lang, data: await loadDocDataFromStore(id, doc), phase: "open", saved: true, answer: null, focus: null, caption: null, byTap: false, share: null, qr: null, upiFor: null });
+    this.set({ app: { id, doc }, lang: doc.lang, data: await loadDocDataFromStore(id, doc), phase: "open", saved: true, answer: null, focus: null, caption: null, byTap: false, share: null, qr: null, upiFor: null, retryText: null });
   }
 
   /** Gives what is waiting to the check list, where it is kept or changed by hand. */
@@ -206,7 +228,8 @@ export class ShopTalk {
     const run = this.run;
     const fresh = this.state.phase === "closed";
     this.finishNow = false;
-    this.set({ busy: true, answer: null, byTap: false, caption: null, share: null, qr: null, upiFor: null, ...(fresh ? { lines: [] } : {}) });
+    this.lastHeardText = null;
+    this.set({ busy: true, answer: null, byTap: false, caption: null, share: null, qr: null, upiFor: null, retryText: null, ...(fresh ? { lines: [] } : {}) });
     const opened = await this.io.ear.open(this.earCallbacks());
     if (run !== this.run) return;
     if (!opened.ok) {
@@ -218,7 +241,11 @@ export class ShopTalk {
       if (fresh) await this.newShop(run);
       else await this.inShop(run);
     } catch {
-      if (run === this.run) this.set({ caption: { text: this.words.busy, by: "app" }, phase: this.state.app ? "open" : "closed" });
+      if (run === this.run) {
+        const failedText = !this.state.app ? (this.lastHeardText ?? this.made?.text ?? null) : null;
+        this.set({ caption: { text: this.words.busy, by: "app" }, phase: this.state.app ? "open" : "closed", ...(failedText ? { retryText: failedText } : {}) });
+        if (failedText) void this.io.say(this.words.busy, this.state.lang, undefined).catch(() => undefined);
+      }
     } finally {
       if (run === this.run) {
         this.io.ear.close();
@@ -395,14 +422,23 @@ export class ShopTalk {
   async typed(text: string): Promise<void> {
     this.run += 1;
     this.made = null;
-    this.set({ busy: true });
+    this.lastHeardText = text;
+    this.set({ busy: true, retryText: null });
     try {
       if (await this.openShop(this.run, { text, missed: false })) this.askByTap();
     } catch {
-      this.set({ phase: "closed", caption: { text: this.words.busy, by: "app" } });
+      this.set({ phase: "closed", caption: { text: this.words.busy, by: "app" }, retryText: text });
+      void this.io.say(this.words.busy, this.state.lang, undefined).catch(() => undefined);
     } finally {
       this.set({ busy: false });
     }
+  }
+
+  /** One tap tries again with what they already said when making an app failed. */
+  async retryMake(): Promise<void> {
+    const text = this.state.retryText;
+    if (!text || this.state.busy) return;
+    await this.typed(text);
   }
 
   private askByTap(): void {
@@ -427,17 +463,24 @@ export class ShopTalk {
   private ticket: string | undefined;
 
   private async openShop(run: number, heard: { text: string; missed: boolean }): Promise<boolean> {
-    this.set({ phase: "making", caption: { text: this.words.working, by: "app" } });
+    this.lastHeardText = heard.text;
+    this.set({ phase: "making", caption: { text: this.words.working, by: "app" }, retryText: null });
     const res = await this.makeEarly(heard.text, this.said?.lang ?? null);
     if (this.gone(run)) return false;
     this.made = null;
+    // A sandboxed code app succeeded and ShopScreen has already opened it
+    if (!res.ok && res.code === "CODE_APP") {
+      this.set({ phase: "closed", retryText: null });
+      return false;
+    }
     const doc = res.ok ? (res.tell?.design?.spec ?? res.doc ?? null) : null;
     const id = res.ok ? (res.tell?.design?.id ?? res.id) : null;
     if (!res.ok || !doc || !id) {
       const notice = res.ok ? res.reply.notice : null;
-      // Their words stay on the shutter: nothing they said is thrown away without telling them
-      this.set({ phase: "closed", caption: { text: notice || this.problem(res.ok ? null : res.code), by: "app" } });
-      if (notice) await this.io.say(notice, this.state.lang, undefined);
+      const msg = notice || this.problem(res.ok ? null : res.code);
+      // Their words stay on the shutter and in retryText: never go back silently
+      this.set({ phase: "closed", caption: { text: msg, by: "app" }, retryText: heard.text });
+      await this.io.say(msg, this.state.lang, undefined);
       return false;
     }
     const reply: TellReply = {

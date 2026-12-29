@@ -27,6 +27,7 @@ import { useOldEngine } from "../code/build";
 import { makeCodeApp, type MadeCode } from "../code/make";
 import { findCodeApp, keepCodeApp } from "../code/store";
 import { loadRecentApps, recordRecentApp, type RecentApp } from "./recent";
+import { useWakeLock } from "./wakeLock";
 import "./shop.css";
 
 export interface ShopScreenProps {
@@ -155,6 +156,8 @@ export function ShopScreen({ appId, publicOrigin, onNavigate }: ShopScreenProps)
     loadPrompts(s.lang);
   }, [s.lang]);
 
+  useWakeLock(s.listening || s.phase === "hearing" || s.phase === "making" || (s.busy && s.phase !== "open"));
+
   const open = s.phase === "open";
   useEffect(() => {
     if (!open) {
@@ -200,9 +203,10 @@ export function ShopScreen({ appId, publicOrigin, onNavigate }: ShopScreenProps)
   }, [appId, talk]);
 
   useEffect(() => {
-    // Another app on the phone may need the microphone, and nobody is talking to a hidden page
+    // Another app on the phone may need the microphone, and nobody is talking to a hidden page.
+    // While an app is being made, hide() closes the mic and stops voice but never cancels the build.
     const hide = () => {
-      if (document.visibilityState === "hidden") talk.leave();
+      if (document.visibilityState === "hidden") talk.hide();
       else void talk.reload();
     };
     document.addEventListener("visibilitychange", hide);
@@ -345,7 +349,7 @@ export function ShopScreen({ appId, publicOrigin, onNavigate }: ShopScreenProps)
           lines={s.phase === "making" && codeParts.length > 0 ? codeParts : s.lines}
           talking={s.phase !== "closed"}
           up={open}
-          recents={appId === null && !s.busy && typing === null ? recents : undefined}
+          recents={appId === null && !s.busy && typing === null && !s.retryText ? recents : undefined}
           onOpenRecent={(id) => onNavigate(`/a/${encodeURIComponent(id)}`)}
         />
       )}
@@ -357,6 +361,20 @@ export function ShopScreen({ appId, publicOrigin, onNavigate }: ShopScreenProps)
           </div>
         )}
         {s.share && <SendButton share={s.share} lang={s.lang} />}
+        {s.phase === "closed" && !s.busy && s.retryText && (
+          <button
+            type="button"
+            class="sh-retry"
+            onClick={() => {
+              unlockAudioSession();
+              buzz(10);
+              void talk.retryMake();
+            }}
+            data-testid="shop-retry"
+          >
+            {words.tryAgain}
+          </button>
+        )}
         <button type="button" class="sh-mic" onClick={tap} aria-label={s.listening ? words.stop : words.talk} aria-pressed={s.listening} data-testid="shop-mic">
           <span ref={ring} class="sh-ring" />
           {s.phase === "making" && <span class="sh-spin" />}

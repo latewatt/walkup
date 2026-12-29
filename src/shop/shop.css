@@ -218,6 +218,9 @@
 .sh-send:active { transform: scale(0.98); }
 .sh-send svg { flex: none; }
 
+.sh-retry { pointer-events: auto; min-height: 58px; padding: 8px 24px; background: var(--green); color: var(--white); border: 3px solid var(--ink); box-shadow: 0 4px 0 var(--ink); font-size: 22px; font-weight: 800; line-height: 1.15; animation: sh-rise 0.3s var(--out); transition: transform 0.14s var(--out); }
+.sh-retry:active { transform: translateY(2px); box-shadow: 0 2px 0 var(--ink); }
+
 .sh-qr { position: absolute; inset: 0; z-index: 7; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 16px 20px calc(18px + env(safe-area-inset-bottom)); background: var(--yellow); color: var(--ink); text-align: center; animation: sh-rise 0.3s var(--out); }
 .sh-qr p { margin: 0; font-size: 34px; line-height: 1.25; font-weight: 700; overflow-wrap: anywhere; }
 .sh-qr p.sh-long { font-size: 26px; }

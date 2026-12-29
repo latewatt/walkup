@@ -1,4 +1,5 @@
 import type { PaintedLine } from "../lib/api";
+import { waitUntilVisible } from "../shop/wakeLock";
 import { partsSoFar, saveCodeApp, streamBuild, type BuildResult } from "./build";
 import { checkApp } from "./check";
 import type { ActionInfo } from "./types";
@@ -62,10 +63,35 @@ export async function makeCodeApp(o: MakeCodeOptions): Promise<MakeCodeResult> {
     return last;
   };
 
+  const runCheckWhileVisible = async (html: string) => {
+    await waitUntilVisible(o.signal);
+    if (o.signal?.aborted) return { ok: false as const, errors: ["aborted"], actions: [] as ActionInfo[] };
+    let hidDuringCheck = false;
+    const onVis = () => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") hidDuringCheck = true;
+    };
+    if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVis);
+    let found: Awaited<ReturnType<typeof check>>;
+    try {
+      found = await check(html, { lang: o.lang, data: o.change?.data, before: o.change?.before });
+    } finally {
+      if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVis);
+    }
+    // Background throttling can stall or time out checkApp's hidden iframe: retry once when visible again
+    const isHiddenNow = typeof document !== "undefined" && document.visibilityState === "hidden";
+    if (!found.ok && (hidDuringCheck || isHiddenNow) && !o.signal?.aborted) {
+      await waitUntilVisible(o.signal);
+      if (o.signal?.aborted) return { ok: false as const, errors: ["aborted"], actions: [] as ActionInfo[] };
+      found = await check(html, { lang: o.lang, data: o.change?.data, before: o.change?.before });
+    }
+    return found;
+  };
+
   const tryOne = async (res: BuildResult): Promise<{ res: BuildResult; problems: string[]; actions: ActionInfo[] }> => {
     if (!res.ok) return { res, problems: [], actions: [] };
     if (res.problems.length > 0) return { res, problems: res.problems, actions: [] };
-    const found = await check(res.html, { lang: o.lang, data: o.change?.data, before: o.change?.before });
+    const found = await runCheckWhileVisible(res.html);
+    if (o.signal?.aborted) return { res: { ok: false, code: "ABORTED" }, problems: [], actions: [] };
     return { res, problems: found.ok ? [] : found.errors, actions: found.actions };
   };
 
