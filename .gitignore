@@ -8,6 +8,7 @@ notes/
 .cache/
 eval/audio/
 eval/audio-cache/
+eval/code-voice/
 eval/replies/
 eval/screens2/
 *.log
