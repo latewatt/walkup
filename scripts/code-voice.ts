@@ -16,6 +16,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { basename, join, resolve } from "node:path";
+import { langName } from "../server/code-prompt.js";
 import { createSarvamClient, loadWalkupEnv, type SarvamClient } from "../server/sarvam.js";
 import { BULBUL_LANGS, speakerForLang } from "../server/sign.js";
 
@@ -51,6 +52,23 @@ interface TotalsComparison {
   diffs: string[];
 }
 
+interface FollowupRecord {
+  question: string;
+  answer: string;
+  triggeredBy: "question_caption" | "listening" | "both";
+  tappedMic: boolean;
+  ttsCostInr: number;
+  ttsCached: boolean;
+  chatCostInr: number;
+}
+
+interface QrTapRecord {
+  buttonText: string;
+  cardText: string;
+  amount: number | null;
+  label: string | null;
+}
+
 interface StepReport {
   step: StepName;
   ok: boolean;
@@ -61,9 +79,11 @@ interface StepReport {
   ttsCached: boolean;
   appId: string | null;
   captions: string[];
+  followup?: FollowupRecord;
   qrAmount: number | null;
   qrRawText: string | null;
   qrLabel: string | null;
+  qrTap?: QrTapRecord;
   upiPrompted: boolean;
   whatsappText: string | null;
   visibleText: string;
@@ -88,6 +108,7 @@ interface PersonReport {
   totalSeconds: number;
   madeSeconds: number;
   ttsCostInr: number;
+  chatCostInr: number;
   expected: {
     askRight: string;
     qrAmount: number | null;
@@ -241,7 +262,17 @@ window.__name = window.__name || function (f) { return f; };
   window.__hostSays = [];
   window.__hostQrs = [];
   window.__hostReminds = [];
+  window.__hostActions = [];
   window.__shares = [];
+
+  window.__flushCaption = function () {
+    var el = document.querySelector(".sh-say--app");
+    var t = (el && el.innerText ? el.innerText.trim() : "");
+    if (t !== lastCaption) {
+      lastCaption = t;
+      if (t) window.__said.push(t);
+    }
+  };
 
   window.__resetStepCapture = function () {
     var el = document.querySelector(".sh-say--app");
@@ -255,12 +286,7 @@ window.__name = window.__name || function (f) { return f; };
   };
 
   setInterval(function () {
-    var el = document.querySelector(".sh-say--app");
-    var t = (el && el.innerText ? el.innerText.trim() : "");
-    if (t !== lastCaption) {
-      lastCaption = t;
-      if (t) window.__said.push(t);
-    }
+    window.__flushCaption();
     var parts = document.querySelectorAll(".sh-line b");
     for (var i = 0; i < parts.length; i++) {
       var p = (parts[i].innerText || "").trim();
@@ -274,7 +300,14 @@ window.__name = window.__name || function (f) { return f; };
     // Ignore messages from hidden checkApp checker iframes; only record the live .code-box app
     var liveIframe = document.querySelector(".code-box iframe");
     if (!liveIframe || ev.source !== liveIframe.contentWindow) return;
-    if (d.type === "walkup:say" && typeof d.text === "string" && d.text.trim()) {
+    if (d.type === "walkup:actions" && Array.isArray(d.actions)) {
+      window.__hostActions = d.actions.map(function (a) {
+        return {
+          name: a && typeof a.name === "string" ? a.name : "",
+          when: a && typeof a.when === "string" ? a.when : ""
+        };
+      });
+    } else if (d.type === "walkup:say" && typeof d.text === "string" && d.text.trim()) {
       window.__hostSays.push(d.text.trim());
     } else if (d.type === "walkup:qr") {
       window.__hostQrs.push({ amount: Number(d.amount), label: d.label == null ? null : String(d.label) });
@@ -531,6 +564,7 @@ interface DomSnapshot {
   hostSays: string[];
   hostQrs: Array<{ amount: number; label: string | null }>;
   hostReminds: Array<{ name: string; text: string }>;
+  hostActions: Array<{ name: string; when: string }>;
   shares: string[];
   bodyText: string;
   url: string;
@@ -543,13 +577,16 @@ async function readMainDom(page: PpPage): Promise<DomSnapshot> {
     const qr = document.querySelector('[data-testid="shop-qr"]');
     const shutter = document.querySelector(".sh-shutter");
     const w = window as unknown as {
+      __flushCaption?: () => void;
       __said?: string[];
       __shutterParts?: string[];
       __hostSays?: string[];
       __hostQrs?: Array<{ amount: number; label: string | null }>;
       __hostReminds?: Array<{ name: string; text: string }>;
+      __hostActions?: Array<{ name: string; when: string }>;
       __shares?: string[];
     };
+    w.__flushCaption?.();
     let lastAppStorage: string | null = null;
     try {
       lastAppStorage = localStorage.getItem("walkup:last");
@@ -577,6 +614,7 @@ async function readMainDom(page: PpPage): Promise<DomSnapshot> {
       hostSays: [...(w.__hostSays ?? [])],
       hostQrs: [...(w.__hostQrs ?? [])],
       hostReminds: [...(w.__hostReminds ?? [])],
+      hostActions: [...(w.__hostActions ?? [])],
       shares: [...(w.__shares ?? [])],
       bodyText: (document.body?.innerText ?? "").trim(),
       url: location.href,
@@ -764,6 +802,338 @@ function mergeCaptions(dom: DomSnapshot): string[] {
   return out;
 }
 
+// ==================== FOLLOW-UP QUESTION & QR TAP HELPERS ====================
+
+const FOLLOWUP_LISTEN_WINDOW_MS = 3_000;
+
+const PAYER_STOPWORDS = new Set([
+  "on", "when", "for", "the", "a", "an", "to", "of", "in", "by", "or", "and", "with",
+  "from", "this", "that", "their", "his", "her", "its", "who", "what", "how", "much",
+  "still", "owes", "owe", "paid", "pay", "due", "total", "month", "next", "meeting",
+  "record", "order", "tab", "job", "upi", "qr", "code", "show", "mother", "father",
+  "collect", "collecting", "collects", "settles", "separately", "each", "one", "other",
+  "members", "once", "named", "would", "person", "payment", "split", "room", "blouses",
+  "rest", "comes", "monthly", "savings", "installment", "interest", "if", "they", "add",
+  "up", "qrs", "she", "he", "ji", "akka", "babu", "bhai", "garu", "sir", "madam",
+]);
+
+function isQuestionCaption(text: string): boolean {
+  const trimmed = text.trim();
+  if (!trimmed) return false;
+  return /[?؟？][.'"”’»)\]\s]*$/u.test(trimmed);
+}
+
+function stepMeaning(
+  person: CodeRequest,
+  step: "add1" | "add2" | "ask" | "change",
+): string {
+  switch (step) {
+    case "add1":
+      return person.add1Means?.trim() || person.right;
+    case "add2":
+      return person.add2Means?.trim() || person.right;
+    case "ask":
+      return person.askRight;
+    case "change":
+      return person.changeRight;
+  }
+}
+
+async function generateFollowupAnswer(opts: {
+  client: SarvamClient;
+  person: CodeRequest;
+  step: "add1" | "add2" | "ask" | "change";
+  spokenText: string;
+  question: string;
+}): Promise<{ answer: string; costInr: number }> {
+  const meant = stepMeaning(opts.person, opts.step);
+  const langLabel = `${langName(opts.person.lang)} (${opts.person.lang})`;
+  const prompt = [
+    `You are this person: ${opts.person.trade}.`,
+    `You just said: ${opts.spokenText}.`,
+    `What you meant: ${meant}.`,
+    `The app asked: ${opts.question}.`,
+    `Answer in ${langLabel}, in one short spoken sentence, only with facts from what you meant.`,
+  ].join(" ");
+
+  const res = await opts.client.chat({
+    messages: [{ role: "user", content: prompt }],
+    maxTokens: 120,
+    temperature: 0.1,
+    reasoningEffort: "none",
+    responseFormat: null,
+    timeoutMs: 12_000,
+  });
+
+  const cleaned = res.content
+    .replace(/\r?\n+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/^["'«“”]+|["'»“”]+$/g, "")
+    .trim()
+    .slice(0, 160);
+  return { answer: cleaned, costInr: res.costInr };
+}
+
+function unicodeWords(text: string | null | undefined): string[] {
+  if (!text) return [];
+  return text.match(/[\p{L}\p{M}\p{N}]+/gu) ?? [];
+}
+
+function extractExpectedPayerTokens(person: CodeRequest): string[] {
+  const tokens = new Set<string>();
+
+  // 1. Capitalized proper nouns & 4+ digit identifiers from the payer clause of qrWhen (or askRight)
+  const sourceHead = (person.qrWhen?.split(":")[0] ?? "").trim() || person.askRight.split(".")[0] || "";
+  for (const m of sourceHead.matchAll(/([A-Za-z]{3,})(?:['’]s)?/g)) {
+    const raw = m[1]!;
+    const lower = raw.toLowerCase();
+    if (!PAYER_STOPWORDS.has(lower) && raw[0] === raw[0]!.toUpperCase()) {
+      tokens.add(lower);
+    }
+  }
+  for (const m of sourceHead.matchAll(/\b\d{4,}\b/g)) {
+    tokens.add(m[0]!);
+  }
+
+  // 2. Native-script payer tokens appearing across ask & add1/add2 (or add1 & add2), excluding say vocabulary
+  const saySet = new Set(unicodeWords(person.say).map((w) => w.toLowerCase()));
+  const add1Words = new Set(unicodeWords(person.add1).map((w) => w.toLowerCase()));
+  const add2Words = new Set(unicodeWords(person.add2).map((w) => w.toLowerCase()));
+  const addUnion = new Set([...add1Words, ...add2Words]);
+
+  for (const w of unicodeWords(person.ask)) {
+    const lower = w.toLowerCase();
+    if (lower.length >= 3 && !/^\d+$/.test(lower) && addUnion.has(lower) && !saySet.has(lower) && !PAYER_STOPWORDS.has(lower)) {
+      tokens.add(lower);
+    }
+  }
+  for (const w of add1Words) {
+    if (w.length >= 3 && !/^\d+$/.test(w) && add2Words.has(w) && !saySet.has(w) && !PAYER_STOPWORDS.has(w)) {
+      tokens.add(w);
+    }
+  }
+
+  return [...tokens];
+}
+
+async function tryTapExpectedPayerQr(opts: {
+  page: PpPage;
+  person: CodeRequest;
+  outDir: string;
+}): Promise<{
+  buttonText: string;
+  cardText: string;
+  qrAmount: number | null;
+  qrRawText: string | null;
+  qrLabel: string | null;
+  upiPrompted: boolean;
+  qrScreenshot?: string;
+} | null> {
+  const { page, person, outDir } = opts;
+  const frame = await getLiveCodeFrame(page);
+  if (!frame) return null;
+
+  const preDom = await readMainDom(page);
+  const prevHostQrCount = preDom.hostQrs.length;
+  const qrActionNames = preDom.hostActions
+    .filter((a) => /\b(?:qr|upi)\b/i.test(a.when) || /\b(?:qr|upi)\b/i.test(a.name))
+    .map((a) => a.name.trim())
+    .filter(Boolean);
+  const payerTokens = extractExpectedPayerTokens(person);
+
+  const clickRes = await frame.evaluate(
+    (
+      actionNames: string[],
+      tokens: string[],
+      expectedAmount: number | null,
+    ): { clicked: boolean; buttonText: string; cardText: string } => {
+      const qrRe = /\bqr\b|क्यूआर|क्युआर|கியூஆர்|క్యూఆర్|ಕ್ಯೂಆರ್|ക്യുആർ|কিউআর|ક્યુઆર|ਕਿਊਆਰ|କ୍ୟୁଆર/i;
+      const upiRe = /\bupi\b/i;
+      const upiIdRe = /\bupi\s*id\b/i;
+
+      const isVisible = (el: HTMLElement): boolean => {
+        if ((el as HTMLButtonElement).disabled) return false;
+        const st = window.getComputedStyle(el);
+        if (st.display === "none" || st.visibility === "hidden" || Number(st.opacity || "1") <= 0) {
+          return false;
+        }
+        const rect = el.getBoundingClientRect();
+        return rect.width > 0 && rect.height > 0;
+      };
+
+      const buttons = Array.from(
+        document.querySelectorAll('button, [role="button"]'),
+      ) as HTMLElement[];
+
+      const qrMatches: Array<{ el: HTMLElement; text: string; explicitQr: boolean }> = [];
+      for (const el of buttons) {
+        if (!isVisible(el)) continue;
+        const text = (el.innerText || el.textContent || "").trim();
+        if (!text) continue;
+        const lower = text.toLowerCase();
+        const explicitQr = qrRe.test(text) || (upiRe.test(text) && !upiIdRe.test(text));
+        const actionQr = actionNames.some((n) => {
+          const ln = n.toLowerCase();
+          return lower === ln || lower.includes(ln);
+        });
+        const onclickQr =
+          typeof (el as HTMLButtonElement).onclick === "function" &&
+          /\bhost\.qr\s*\(/i.test(String((el as HTMLButtonElement).onclick));
+        if (explicitQr || actionQr || onclickQr) {
+          qrMatches.push({ el, text, explicitQr });
+        }
+      }
+
+      if (qrMatches.length === 0) {
+        return { clicked: false, buttonText: "", cardText: "" };
+      }
+
+      const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const matchesToken = (haystack: string, tok: string): boolean => {
+        if (/^[a-z]+$/.test(tok)) {
+          return new RegExp(`(?:^|[^a-z])${escapeRe(tok)}(?:$|[^a-z])`, "i").test(haystack);
+        }
+        return haystack.includes(tok);
+      };
+
+      const amountStrings: string[] = [];
+      if (expectedAmount !== null) {
+        amountStrings.push(String(expectedAmount));
+        try {
+          const formatted = expectedAmount.toLocaleString("en-IN");
+          if (!amountStrings.includes(formatted)) amountStrings.push(formatted);
+        } catch {
+          // Ignore locale error
+        }
+      }
+
+      const nonButtonTextLen = (el: HTMLElement): number => {
+        let len = 0;
+        const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+        let node = walker.nextNode();
+        while (node) {
+          const parent = node.parentElement;
+          if (parent && !parent.closest('button, [role="button"]')) {
+            len += (node.textContent || "").trim().length;
+          }
+          node = walker.nextNode();
+        }
+        return len;
+      };
+
+      const candidates = qrMatches.map((m) => {
+        // Walk up to the enclosing row/card for this button without merging sibling cards
+        let best: HTMLElement = m.el;
+        let cur: HTMLElement | null = m.el.parentElement;
+        while (cur && cur !== document.body && cur !== document.documentElement) {
+          const containedQrCount = qrMatches.filter((other) => cur!.contains(other.el)).length;
+          if (containedQrCount > 1) {
+            break;
+          }
+          best = cur;
+          if (
+            cur.matches(".card, .row, .item, .stu, .rec, li, tr, article") &&
+            nonButtonTextLen(cur) > 0
+          ) {
+            break;
+          }
+          cur = cur.parentElement;
+        }
+        const cardText = (best.innerText || best.textContent || "").trim();
+        const haystack = `${cardText} ${m.text}`.toLowerCase();
+        const payerMatched =
+          tokens.length > 0 ? tokens.some((tok) => matchesToken(haystack, tok)) : false;
+        const amountMatched =
+          amountStrings.length > 0 && amountStrings.some((a) => haystack.includes(a.toLowerCase()));
+        return {
+          el: m.el,
+          buttonText: m.text,
+          cardText,
+          explicitQr: m.explicitQr,
+          payerMatched,
+          amountMatched,
+        };
+      });
+
+      const eligible =
+        tokens.length > 0
+          ? candidates.filter((c) => c.payerMatched)
+          : candidates.filter((c) => c.amountMatched);
+      if (eligible.length === 0) {
+        return { clicked: false, buttonText: "", cardText: "" };
+      }
+
+      eligible.sort((a, b) => {
+        if (a.amountMatched !== b.amountMatched) return a.amountMatched ? -1 : 1;
+        if (a.explicitQr !== b.explicitQr) return a.explicitQr ? -1 : 1;
+        return a.cardText.length - b.cardText.length;
+      });
+
+      const winner = eligible[0]!;
+      winner.el.scrollIntoView({ block: "center" });
+      winner.el.click();
+      return {
+        clicked: true,
+        buttonText: winner.buttonText,
+        cardText: winner.cardText.replace(/\s+/g, " ").slice(0, 200),
+      };
+    },
+    qrActionNames,
+    payerTokens,
+    person.qrAmount,
+  );
+
+  if (!clickRes.clicked) return null;
+
+  await pollUntil(
+    async () => {
+      const d = await readMainDom(page);
+      return d.hasUpiForm || d.qrVisible || d.hostQrs.length > prevHostQrCount;
+    },
+    2_500,
+    80,
+  );
+
+  let upiPrompted = false;
+  if ((await readMainDom(page)).hasUpiForm) {
+    upiPrompted = await fillUpiFormIfOpen(page);
+  }
+
+  let dom = await readMainDom(page);
+  let qrAmount: number | null = null;
+  let qrRawText: string | null = null;
+  let qrLabel: string | null = null;
+  let qrScreenshot: string | undefined;
+
+  if (dom.qrVisible) {
+    qrRawText = dom.qrAmountText;
+    qrAmount = parseAmountText(dom.qrAmountText);
+    qrLabel = dom.qrLabel;
+    const qrPngName = `${person.id}-ask-qr.png`;
+    await page.screenshot({ path: join(outDir, qrPngName), fullPage: false });
+    qrScreenshot = qrPngName;
+    await closeQrIfOpen(page);
+    dom = await readMainDom(page);
+  } else if (dom.hostQrs.length > prevHostQrCount) {
+    const lastQr = dom.hostQrs[dom.hostQrs.length - 1]!;
+    if (Number.isFinite(lastQr.amount) && lastQr.amount > 0 && lastQr.amount <= 100_000) {
+      qrAmount = lastQr.amount;
+      qrLabel = lastQr.label;
+    }
+  }
+
+  return {
+    buttonText: clickRes.buttonText,
+    cardText: clickRes.cardText,
+    qrAmount,
+    qrRawText,
+    qrLabel,
+    upiPrompted,
+    qrScreenshot,
+  };
+}
+
 // ==================== STEP EXECUTION ====================
 
 async function settleOldEngineConfirm(
@@ -812,6 +1182,7 @@ async function runPerson(
     baseUrl: string;
     outDir: string;
     browser: PpBrowser;
+    client: SarvamClient;
     clips: BulbulClipCache;
   },
 ): Promise<PersonReport> {
@@ -821,6 +1192,7 @@ async function runPerson(
   const pageErrors: string[] = [];
   const apiErrors: string[] = [];
   let personTtsInr = 0;
+  let personChatInr = 0;
 
   const ctx = await opts.browser.createBrowserContext();
   const page = await ctx.newPage();
@@ -1047,9 +1419,10 @@ async function runPerson(
       const stepErrors: string[] = [];
       let timedOut = false;
       const t0 = Date.now();
-      const deadline = t0 + timeoutMs;
+      let deadline = t0 + timeoutMs;
       let clipCost = 0;
       let clipCached = false;
+      let followup: FollowupRecord | undefined;
 
       // Capture pre-step state for change detection & change-step totals comparison
       const preDom = await readMainDom(page);
@@ -1057,6 +1430,38 @@ async function runPerson(
       const preVisibleText = preIframe ? preIframe.visibleText : preDom.bodyText;
       const preTotals = preIframe ? preIframe.totals : {};
       const preAppId = resolveAppId(preDom);
+
+      const waitCodeTurnSettle = async (
+        detectAutoListen: boolean,
+        turnDeadline: number,
+      ): Promise<{ settled: boolean; appReopenedMic: boolean }> => {
+        // Brief grace period for spinner / shutter state to commit
+        await sleep(250);
+        let stableIdleCount = 0;
+        let appReopenedMic = false;
+        const settled = await pollUntil(
+          async () => {
+            const d = await readMainDom(page);
+            if (step === "change" && d.codeAppId && preAppId && d.codeAppId !== preAppId) {
+              return true;
+            }
+            if (detectAutoListen && d.listening) {
+              appReopenedMic = true;
+              return true;
+            }
+            const idle = !d.listening && !d.hasSpinner && d.shutterUp;
+            if (idle) {
+              stableIdleCount += 1;
+              return stableIdleCount >= 4; // ~400ms consecutive idle
+            }
+            stableIdleCount = 0;
+            return false;
+          },
+          Math.max(1_000, turnDeadline - Date.now()),
+          100,
+        );
+        return { settled, appReopenedMic };
+      };
 
       try {
         const clip = await opts.clips.ensureClip({
@@ -1094,37 +1499,137 @@ async function runPerson(
             const mic = await page.$('[data-testid="shop-mic"]');
             if (mic) await mic.click().catch(() => undefined);
           } else if (engine === "code") {
-            // Brief grace period for spinner / shutter state to commit
-            await sleep(250);
-            let stableIdleCount = 0;
-            const settled = await pollUntil(
-              async () => {
-                const d = await readMainDom(page);
-                if (step === "change" && d.codeAppId && preAppId && d.codeAppId !== preAppId) {
-                  return true;
-                }
-                const idle = !d.listening && !d.hasSpinner && d.shutterUp;
-                if (idle) {
-                  stableIdleCount += 1;
-                  return stableIdleCount >= 4; // ~400ms consecutive idle
-                }
-                stableIdleCount = 0;
-                return false;
-              },
-              Math.max(1_000, deadline - Date.now()),
-              100,
-            );
+            let { settled, appReopenedMic } = await waitCodeTurnSettle(true, deadline);
             if (!settled) {
               timedOut = true;
               stepErrors.push(`Step timed out after ${timeoutMs / 1000}s`);
             } else {
-              const postDom = await readMainDom(page);
-              if (step === "change" && postDom.codeAppId && postDom.codeAppId !== preAppId) {
+              let postDom = await readMainDom(page);
+              const rebuiltNow =
+                step === "change" && Boolean(postDom.codeAppId && preAppId && postDom.codeAppId !== preAppId);
+              if (rebuiltNow) {
                 await waitForIframeReady(page, 8_000);
                 await sleep(600);
-              } else {
+              } else if (!appReopenedMic) {
                 // Allow host.say / host.qr / host.remind & iframe draw to settle
                 await sleep(450);
+              }
+
+              postDom = await readMainDom(page);
+              let currentCaptions = mergeCaptions(postDom);
+              let lastCaption = currentCaptions.at(-1) ?? "";
+              let questionCaption = isQuestionCaption(lastCaption);
+
+              // Check if the app starts listening again on its own within 3 s after speaking
+              if (!appReopenedMic && !rebuiltNow && !postDom.qrVisible && !postDom.hasUpiForm) {
+                const listenWaitMs = questionCaption ? 500 : FOLLOWUP_LISTEN_WINDOW_MS;
+                const listenedOnOwn = await pollUntil(
+                  async () => (await readMainDom(page)).listening,
+                  Math.min(listenWaitMs, Math.max(0, deadline - Date.now())),
+                  100,
+                );
+                if (listenedOnOwn) {
+                  appReopenedMic = true;
+                  postDom = await readMainDom(page);
+                  currentCaptions = mergeCaptions(postDom);
+                  lastCaption = currentCaptions.at(-1) ?? "";
+                  questionCaption = isQuestionCaption(lastCaption);
+                }
+              }
+
+              // Answer at most ONCE if the app asked a question or started listening again on its own
+              if (questionCaption || appReopenedMic) {
+                const questionText = lastCaption || "(app started listening again)";
+                const triggeredBy: FollowupRecord["triggeredBy"] =
+                  questionCaption && appReopenedMic
+                    ? "both"
+                    : appReopenedMic
+                      ? "listening"
+                      : "question_caption";
+                deadline = Math.max(deadline, Date.now() + 30_000);
+
+                try {
+                  const gen = await generateFollowupAnswer({
+                    client: opts.client,
+                    person,
+                    step,
+                    spokenText,
+                    question: questionText,
+                  });
+                  personChatInr += gen.costInr;
+
+                  if (gen.answer) {
+                    const ansClip = await opts.clips.ensureClip({
+                      key: `${person.id}-${step}-ans`,
+                      text: gen.answer,
+                      lang: person.lang,
+                    });
+                    clipCost += ansClip.costInr;
+                    personTtsInr += ansClip.costInr;
+
+                    const domBeforeAns = await readMainDom(page);
+                    let tappedMic = false;
+                    let readyToSpeak = domBeforeAns.listening;
+                    if (!readyToSpeak) {
+                      tappedMic = true;
+                      readyToSpeak = await tapMicAndWaitListening(
+                        page,
+                        Math.min(12_000, Math.max(2_000, deadline - Date.now())),
+                      );
+                    }
+
+                    followup = {
+                      question: questionText,
+                      answer: gen.answer,
+                      triggeredBy,
+                      tappedMic,
+                      ttsCostInr: ansClip.costInr,
+                      ttsCached: ansClip.cached,
+                      chatCostInr: gen.costInr,
+                    };
+
+                    if (!readyToSpeak) {
+                      stepErrors.push("Mic did not enter listening state for follow-up answer");
+                    } else {
+                      await sleep(300);
+                      await playWavIntoMic(page, ansClip.wavPath);
+                      const ansStopped = await pollUntil(
+                        async () => !(await readMainDom(page)).listening,
+                        Math.min(25_000, Math.max(2_000, deadline - Date.now())),
+                        100,
+                      );
+                      if (!ansStopped) {
+                        timedOut = true;
+                        stepErrors.push("Timed out waiting for follow-up listening to end");
+                        const mic = await page.$('[data-testid="shop-mic"]');
+                        if (mic) await mic.click().catch(() => undefined);
+                      } else {
+                        const secondSettle = await waitCodeTurnSettle(false, deadline);
+                        if (!secondSettle.settled) {
+                          timedOut = true;
+                          stepErrors.push("Timed out waiting for follow-up response to settle");
+                        } else {
+                          const afterAnsDom = await readMainDom(page);
+                          if (
+                            step === "change" &&
+                            afterAnsDom.codeAppId &&
+                            preAppId &&
+                            afterAnsDom.codeAppId !== preAppId
+                          ) {
+                            await waitForIframeReady(page, 8_000);
+                            await sleep(600);
+                          } else {
+                            await sleep(450);
+                          }
+                        }
+                      }
+                    }
+                  }
+                } catch (err) {
+                  stepErrors.push(
+                    `Follow-up answer failed: ${err instanceof Error ? err.message : String(err)}`,
+                  );
+                }
               }
             }
           } else {
@@ -1181,6 +1686,7 @@ async function runPerson(
         ttsCached: clipCached,
         appId: postAppId,
         captions,
+        ...(followup ? { followup } : {}),
         qrAmount: cap.qrAmount,
         qrRawText: cap.qrRawText,
         qrLabel: cap.qrLabel,
@@ -1204,6 +1710,42 @@ async function runPerson(
     steps.add1 = await runVoiceTurn("add1", person.add1, STEP_TIMEOUT_MS);
     steps.add2 = await runVoiceTurn("add2", person.add2, STEP_TIMEOUT_MS);
     steps.ask = await runVoiceTurn("ask", person.ask, STEP_TIMEOUT_MS);
+
+    // If a QR is expected and none appeared yet, try clicking the payer's visible QR button once
+    const anyQrSoFar =
+      steps.say.qrAmount !== null ||
+      steps.add1.qrAmount !== null ||
+      steps.add2.qrAmount !== null ||
+      steps.ask.qrAmount !== null;
+    if (engine === "code" && person.qrAmount !== null && !anyQrSoFar) {
+      try {
+        const tapped = await tryTapExpectedPayerQr({
+          page,
+          person,
+          outDir: opts.outDir,
+        });
+        if (tapped) {
+          steps.ask.qrTap = {
+            buttonText: tapped.buttonText,
+            cardText: tapped.cardText,
+            amount: tapped.qrAmount,
+            label: tapped.qrLabel,
+          };
+          if (tapped.qrAmount !== null) {
+            steps.ask.qrAmount = tapped.qrAmount;
+            steps.ask.qrRawText = tapped.qrRawText;
+            steps.ask.qrLabel = tapped.qrLabel;
+          }
+          if (tapped.upiPrompted) steps.ask.upiPrompted = true;
+          if (tapped.qrScreenshot) steps.ask.qrScreenshot = tapped.qrScreenshot;
+        }
+      } catch (err) {
+        steps.ask.errors.push(
+          `QR button tap failed: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    }
+
     steps.change = await runVoiceTurn("change", person.change, CHANGE_TIMEOUT_MS);
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
@@ -1243,6 +1785,7 @@ async function runPerson(
     totalSeconds: roundSec(Date.now() - runT0),
     madeSeconds,
     ttsCostInr: Number(personTtsInr.toFixed(6)),
+    chatCostInr: Number(personChatInr.toFixed(6)),
     expected: {
       askRight: person.askRight,
       qrAmount: person.qrAmount,
@@ -1281,8 +1824,13 @@ function stepCell(s: StepReport, includeExpected?: { label: string; text: string
   if (s.captions.length > 0) {
     parts.push(`said: "${truncate(s.captions.join(" / "), 120)}"`);
   }
+  if (s.followup) {
+    parts.push(
+      `Q: "${truncate(s.followup.question, 60)}" -> A: "${truncate(s.followup.answer, 60)}"`,
+    );
+  }
   if (s.qrAmount !== null) {
-    parts.push(`QR: ₹${s.qrAmount}`);
+    parts.push(s.qrTap ? `QR(tap): ₹${s.qrAmount}` : `QR: ₹${s.qrAmount}`);
   }
   if (s.whatsappText) {
     parts.push(`WA: "${truncate(s.whatsappText, 80)}"`);
@@ -1312,7 +1860,12 @@ function stepCell(s: StepReport, includeExpected?: { label: string; text: string
 function qrCell(r: PersonReport): string {
   const shown =
     r.mechanical.qrShown.length > 0
-      ? r.mechanical.qrShown.map((q) => `${q.step}: ₹${q.amount}`).join(", ")
+      ? r.mechanical.qrShown
+          .map((q) => {
+            const viaTap = q.step === "ask" && Boolean(r.steps.ask.qrTap);
+            return `${q.step}${viaTap ? "(tap)" : ""}: ₹${q.amount}`;
+          })
+          .join(", ")
       : "none";
   if (r.expected.qrAmount === null) {
     return escapeCell(`shown: ${shown} · expected: none`);
@@ -1327,6 +1880,7 @@ function renderSummaryMarkdown(opts: {
   roundPath: string;
   results: PersonReport[];
   totalTtsInr: number;
+  totalChatInr: number;
 }): string {
   const codeCount = opts.results.filter((r) => r.engine === "code").length;
   const oldCount = opts.results.filter((r) => r.engine === "old").length;
@@ -1339,7 +1893,7 @@ function renderSummaryMarkdown(opts: {
     `- Base URL: \`${opts.baseUrl}\``,
     `- Input: \`${basename(opts.roundPath)}\``,
     `- People run: ${opts.results.length} (code: ${codeCount}, old: ${oldCount}, failed: ${failCount})`,
-    `- Client TTS spend (Bulbul): ₹${opts.totalTtsInr.toFixed(4)} (server logs its own STT/LLM/TTS spend)`,
+    `- Client Sarvam spend: TTS ₹${opts.totalTtsInr.toFixed(4)} + Follow-up Chat ₹${opts.totalChatInr.toFixed(4)} = ₹${(opts.totalTtsInr + opts.totalChatInr).toFixed(4)} (server logs its own STT/LLM/TTS spend)`,
     "",
     "## Results",
     "",
@@ -1365,7 +1919,7 @@ function renderSummaryMarkdown(opts: {
   for (const r of opts.results) {
     lines.push(`### ${r.id} (${r.lang}) — ${r.trade}`);
     lines.push(
-      `- Engine: \`${r.engine}\` · Made in ${r.madeSeconds}s · Total ${r.totalSeconds}s · Client TTS: ₹${r.ttsCostInr.toFixed(4)}`,
+      `- Engine: \`${r.engine}\` · Made in ${r.madeSeconds}s · Total ${r.totalSeconds}s · Client TTS: ₹${r.ttsCostInr.toFixed(4)} · Follow-up Chat: ₹${r.chatCostInr.toFixed(4)}`,
     );
     if (r.pageErrors.length > 0) lines.push(`- Page errors: ${r.pageErrors.join(" | ")}`);
     if (r.apiErrors.length > 0) lines.push(`- API errors: ${r.apiErrors.join(" | ")}`);
@@ -1377,6 +1931,16 @@ function renderSummaryMarkdown(opts: {
       lines.push(
         `- **${name}** [${s.ok ? "ok" : s.timedOut ? "TIMEOUT" : "FAILED"}, ${s.seconds}s, appId=${s.appId ?? "none"}]: captions=${JSON.stringify(capStr)} · totals=\`${formatTotalsInline(s.totals)}\` · qr=${s.qrAmount ?? "none"} · wa=${s.whatsappText ? JSON.stringify(truncate(s.whatsappText, 120)) : "none"} · shots=\`${shots}\``,
       );
+      if (s.followup) {
+        lines.push(
+          `  - followup (${s.followup.triggeredBy}, micTap=${String(s.followup.tappedMic)}): Q=${JSON.stringify(s.followup.question)} -> A=${JSON.stringify(s.followup.answer)}`,
+        );
+      }
+      if (s.qrTap) {
+        lines.push(
+          `  - qrTap: button=${JSON.stringify(s.qrTap.buttonText)} · card=${JSON.stringify(truncate(s.qrTap.cardText, 120))} · amount=${s.qrTap.amount ?? "none"}`,
+        );
+      }
       lines.push(`  - visible: ${visSnippet}`);
       if (s.totalsComparison) {
         lines.push(
@@ -1416,10 +1980,12 @@ async function main(): Promise<void> {
   mkdirSync(cacheDir, { recursive: true });
 
   let cumulativeTtsInr = 0;
+  let cumulativeChatInr = 0;
   const client = createSarvamClient({
     maxSpendInr: opts.budgetInr,
     onSpend: (ev) => {
-      cumulativeTtsInr += ev.costInr;
+      if (ev.endpoint === "chat") cumulativeChatInr += ev.costInr;
+      else cumulativeTtsInr += ev.costInr;
     },
   });
   const clips = new BulbulClipCache(cacheDir, client);
@@ -1455,6 +2021,7 @@ async function main(): Promise<void> {
             baseUrl: opts.baseUrl,
             outDir,
             browser,
+            client,
             clips,
           });
           resultsById.set(person.id, report);
@@ -1463,7 +2030,7 @@ async function main(): Promise<void> {
             .map((k) => `${k}:${report.steps[k].ok ? "ok" : report.steps[k].timedOut ? "timeout" : "fail"}`)
             .join(" ");
           console.log(
-            `[${completed}/${selected.length}] ${report.id} (${report.lang}) engine=${report.engine} made=${report.madeSeconds}s | ${stepSummary} | tts=₹${report.ttsCostInr.toFixed(4)} (run total=₹${cumulativeTtsInr.toFixed(4)})`,
+            `[${completed}/${selected.length}] ${report.id} (${report.lang}) engine=${report.engine} made=${report.madeSeconds}s | ${stepSummary} | tts=₹${report.ttsCostInr.toFixed(4)} chat=₹${report.chatCostInr.toFixed(4)} (run total=₹${(cumulativeTtsInr + cumulativeChatInr).toFixed(4)})`,
           );
         }
       }),
@@ -1482,12 +2049,13 @@ async function main(): Promise<void> {
     roundPath: opts.roundPath,
     results: ordered,
     totalTtsInr: cumulativeTtsInr,
+    totalChatInr: cumulativeChatInr,
   });
   const summaryPath = join(outDir, "summary.md");
   writeFileSync(summaryPath, summaryMd);
 
   console.log(
-    `\nDone. Client TTS total: ₹${cumulativeTtsInr.toFixed(4)}. Summary: ${summaryPath}`,
+    `\nDone. Client Sarvam total: TTS ₹${cumulativeTtsInr.toFixed(4)} + Chat ₹${cumulativeChatInr.toFixed(4)} = ₹${(cumulativeTtsInr + cumulativeChatInr).toFixed(4)}. Summary: ${summaryPath}`,
   );
 }
 
