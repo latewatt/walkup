@@ -29,7 +29,7 @@ import { plainList, plainMoney } from "./plain-list.js";
 import { withoutRecords } from "./redact.js";
 import { GROUP_RE, isPayWord, isTopic, leftOut, NOT_PAID_RE as UNPAID_RE, PAID_RE, sideSaid, squareWithWords, WAGE_RE, saysADay, withoutUnsaidProduct, withRoomForWords, leftUnsaid, aboutSomebody, cleanRows, hourSaid, smallLeft } from "./settle.js";
 import { earnsAndSpends, fitToWords, splitPartPayment } from "./fit.js";
-import { countThings, daySaid, leftAsked, moneyOnItsSide, onlyMeantRenames, sizeIsNoRow, stillAhead, stockSide, targetSaid, weekdaySaid } from "./count.js";
+import { countedOnce, countThings, daySaid, leftAsked, moneyOnItsSide, onlyMeantRenames, sizeIsNoRow, stillAhead, stockSide, targetSaid, weekdaySaid } from "./count.js";
 import { kindOf, type AskedPart } from "./kind.js";
 import { inferLangFromTranscript, isGenuineCannotRequest, textToReply, wholeSpokenNumbers } from "./understand.js";
 import { asHeard, extractJsonObject, pickTimerPreset, resolveNameWithSafety, textToUseAction, validateUseAction, wasTextSaid } from "./use.js";
@@ -2211,6 +2211,7 @@ export async function tellFirst(opts: Parameters<typeof designFirst>[0], simple:
   const res = await designFirst(opts, simple).catch(() => null);
   if (res?.newDoc) {
     res.rows = sizeIsNoRow(aboutSomebody(res.rows, res.newDoc), opts.text);
+    res.newDoc = countedOnce(res.rows, res.newDoc, null) ?? res.newDoc;
     splitPartPayment(res.rows, res.newDoc, opts.text);
     moneyOnItsSide(res.rows, res.newDoc, opts.text);
     stockSide(res.rows, res.newDoc, opts.text);
@@ -2321,6 +2322,12 @@ export async function tellOn(opts: Parameters<typeof tell>[0]): Promise<TellResu
     res.command = { ...command, action, ...(command.asks ? { asks: command.asks.map((a) => ({ ...a, lookup: leftAsked(a.lookup, specOf(a.part), opts.text) })) } : {}) };
   }
   res.rows = sizeIsNoRow(cleanRows(res.rows, doc), opts.text);
+  const once = countedOnce(res.rows, doc, opts.doc);
+  if (once && JSON.stringify(once) === JSON.stringify(opts.doc)) {
+    doc = once;
+    delete res.newDoc;
+    res.did = [];
+  } else if (once) doc = res.newDoc = once;
   hourSaid(res.rows, doc, opts.text);
   withDebt(res.rows, doc, opts.names, opts.hasRecords);
   splitPartPayment(res.rows, doc, opts.text);

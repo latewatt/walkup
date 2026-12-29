@@ -345,6 +345,29 @@ export function sizeIsNoRow(rows: readonly TellRow[], text: string): TellRow[] {
   });
 }
 
+/**
+ * "18 jasmine garlands" once came back as a button that adds 18, pressed 18 times: 324. Telling how many
+ * never changes what one press adds, and the number they said counts once. Null when nothing was wrong.
+ */
+export function countedOnce(rows: TellRow[], doc: AppDoc, old: AppDoc | null): AppDoc | null {
+  let changed = false;
+  const fix = (id: string, spec: AppSpec): AppSpec => {
+    if (!spec.counter) return spec;
+    const items = spec.counter.items.map((item) => {
+      const own = rows.filter((r) => r.mode === "add" && r.part === id && r.item === item.id);
+      const was = old && partsOf(old).find((p) => p.id === id)?.spec.counter?.items.find((i) => i.id === item.id)?.step;
+      const step = was ?? (own.some((r) => (r.times ?? 1) > 1 && r.times === item.step) ? 1 : item.step);
+      if (own.length === 0 || step === item.step) return item;
+      for (const r of own) if ((r.times ?? 1) === 1) r.times = Math.max(1, Math.round(item.step / step));
+      changed = true;
+      return { ...item, step };
+    });
+    return { ...spec, counter: { ...spec.counter, items } };
+  };
+  const next: AppDoc = isPartsApp(doc) ? { ...doc, parts: doc.parts.map((p) => ({ ...p, spec: fix(p.id, p.spec) })) } : fix("main", doc);
+  return changed ? next : null;
+}
+
 const HAVE_TO_RE = /\b(?:have to|has to|need to|needs to|must|will|going to|is due|to be)\b|(?:ायच[ंाेी]|णार)(?![\p{L}\p{M}])|(?:ணும்|வேண்டும்|வேணும்)(?![\p{L}\p{M}])|(?:ాలి|ాల్సి)(?![\p{L}\p{M}])|ಬೇಕು(?![\p{L}\p{M}])|(?:ണം|ണ്ടതുണ്ട്)(?![\p{L}\p{M}])/iu;
 
 /** "Have to go there tomorrow", "renew it on Friday" came back as yesterday and as last Friday. What still has to be done lies ahead. */

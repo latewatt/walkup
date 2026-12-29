@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { withFillableAmount, withSomeTotal } from "../server/fit.js";
-import { daySaid, leftAsked, nearDaySaid, sizeIsNoRow, stillAhead, withStock } from "../server/count.js";
+import { countedOnce, daySaid, leftAsked, nearDaySaid, sizeIsNoRow, stillAhead, withStock } from "../server/count.js";
 import { answerLookup } from "../src/logic/lookup.js";
 import { withoutOldRow, startPending, addStep, pendingReply } from "../src/shop/pending.js";
 import { readSpokenAnswer } from "../src/shop/answer.js";
@@ -173,4 +173,18 @@ it("a name and a day that are both written down are not left over", () => {
   const rows: TellRow[] = [{ part: "p1", mode: "add", values: { who: "હેતલબેન", day: "2027-01-04" } }];
   expect(leftUnsaid("હેતલબેનનું સોમવારે filing છે અને", rows, "")).toBeNull();
   expect(leftUnsaid("હેતલબેન નવું ઘર શોધે છે", rows, "")).not.toBeNull();
+});
+
+it("18 garlands are 18, and never 18 presses of a button that adds 18", () => {
+  const stall = (step: number) => spec({ kind: "counter", counter: { items: [{ id: "marigold", label: "Marigold", step: 1, price: null }, { id: "jasmine", label: "Jasmine", step, price: null }], reset: "never" } });
+  const row = (times: number): TellRow[] => [{ part: "main", mode: "add", values: {}, item: "jasmine", times }];
+  for (const times of [18, 1]) {
+    const rows = row(times);
+    expect(countedOnce(rows, stall(18), stall(1))).toEqual(stall(1));
+    expect(rows[0]!.times).toBe(18);
+  }
+  expect(countedOnce(row(18), stall(18), null)).toEqual(stall(1));
+  // A pack of 12 stays a pack of 12, and asking for a new step is still a change
+  expect(countedOnce(row(2), stall(12), stall(12))).toBeNull();
+  expect(countedOnce([], stall(12), stall(1))).toBeNull();
 });
