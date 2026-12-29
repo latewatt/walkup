@@ -110,6 +110,10 @@ function neverFilled(spec: AppSpec, state: AppState, ans: LookupAnswer, lookup: 
   const total = spec.totals.find((t) => t.op === "sum" && t.label === ans.label);
   const filled = (id: string) => state.records.some((r) => typeof r.values[id] === "number");
   const boxes = total ? [...total.plus, ...total.minus].flatMap((id) => spec.fields.find((f) => f.id === id) ?? []) : [];
+  // Hours out of "came at" and "left at" are no hours when nobody ever gave both
+  const parts = (formula: string) => spec.fields.filter((f) => f.formula === undefined && new RegExp(`\\b${f.id}\\b`).test(formula));
+  const worked = (formula: string) => parts(formula).length === 0 || state.records.some((r) => parts(formula).every((f) => r.values[f.id] !== undefined && r.values[f.id] !== null && r.values[f.id] !== ""));
+  if (boxes.length > 0 && boxes.every((f) => f.formula !== undefined && !worked(f.formula) && parts(f.formula).every((x) => x.type === "time"))) return missing(spec, state);
   if (boxes.length === 0 || boxes.some((f) => f.formula !== undefined || filled(f.id))) return null;
   const other = spec.fields.filter((f) => (f.type === "number" || f.type === "money") && f.formula === undefined && filled(f.id));
   if (other.length !== 1) return missing(spec, state);

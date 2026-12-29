@@ -39,7 +39,7 @@ Other checks on the voice version:
 | Test | Result |
 |---|---|
 | Written requests with people and money, 4 languages | 27 of 28 before the last fixes. After them, 22 of 22; the other 6 were not run again |
-| Saved app designs from testing, opened in the new look | 980 of 980 |
+| Saved app designs from testing, opened in the new look | 1,078 of 1,078 |
 
 **Speed.** In 8 spoken tests in Hindi, Tamil, Kannada and English, with noise and long pauses, the app opened 6 to 10 seconds after the last word. About 4 of those are deliberate: it waits and asks "anything else?". Say "that's all" and it opens in 1 to 3 seconds. Timed on a computer, not on a phone.
 
@@ -79,7 +79,8 @@ The model never writes code. It fills in a form.
 
 - Changing an app by voice is the weakest part. It often adds an empty box, or says it didn't understand, instead of doing what you meant.
 - It sometimes mishears a number, like 90 for 95. It says every amount back before saving, so listen before you say yes.
-- A day you mention, like "on Tuesday", is lost if the app has no place for dates.
+- "Yesterday" and "tomorrow" get a date box when the app had none. A weekday, like "on Tuesday", is still lost there. In Hindi, Bengali, Gujarati, Punjabi and Odia one word means both, so the day is left out when the sentence doesn't settle which.
+- Attendance told in bulk, like "she came 5 days", often isn't written down as 5. It says it didn't understand.
 - A right-looking app can still be wrong. Requests with two jobs in one, or money that differs per person, are the weakest. Check the first few totals yourself.
 - It works on one phone. It can't share records or look things up on the internet, and it never sends a message by itself.
 - The QR code only asks for money. Walkup can't see whether it arrived, so you tell it.

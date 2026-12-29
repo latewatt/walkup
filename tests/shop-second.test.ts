@@ -207,3 +207,11 @@ it("named both when asked which one: the one just told about is somebody else", 
   expect(pick("Sunil")).toBe("Sunil");
   expect(pick("not Sunil, Sunita")).toBeUndefined();
 });
+
+it("time worked is not 0 when nobody said when it began", () => {
+  const t = (id: string) => ({ id, label: id, type: "time", required: false });
+  const calls = spec({ fields: [t("time_in"), t("time_out"), { id: "hours", label: "Hours", type: "number", required: false, formula: "time_out - time_in" }], totals: [{ id: "all", label: "Time worked", op: "sum", plus: ["hours"], minus: [], period: "all" }] });
+  const ask = (values: object) => answerLookup(calls, { records: [{ id: "a", created: now.getTime(), values }], settings: {} } as never, { what: "total" }, now);
+  expect(ask({ time_out: "01:30" })).toMatchObject({ found: false });
+  expect(ask({ time_in: "01:00", time_out: "01:30" })).toMatchObject({ found: true });
+});
