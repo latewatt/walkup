@@ -20,7 +20,20 @@ Languages: Hindi, English, Tamil, Telugu, Kannada, Malayalam, Bengali, Marathi, 
 
 ## Test results
 
-**30 unseen requests, by voice, run once: 21 of 30 got the right first app. 1 of 30 got every step right.**
+**Code-engine branch — 10 unseen requests, by voice, run once: 7 of 10 got the right first app, 11 of 18 records clean (0 of 10 questions changed data, 0 wrong QRs).**
+
+Measured on 29 December 2026 against the `code` branch (GLM 5.3 Flash for HTML apps, action picking, post-build seeding, and read-only query functions). First 10 people (`q-01` to `q-10`, across 7 languages) from a fresh unseen voice set, run once by voice and graded strictly by hand. One request (`q-04`, auto-sending WhatsApp reminders) has no records (`add1`/`add2` are `null`), leaving 18 record steps across 20 slots; `q-07`'s change step was skipped when the test TTS cap stopped at ₹5.
+
+| Step | Right | Partly | Wrong | Notes |
+|---|---|---|---|---|
+| The first app | 7 | 1 | 2 | `q-03` labelled half-litre packets as litres with an invented ₹40 rate; `q-04` built a local split without a "can't send WhatsApp" notice; `q-09` built today's attendance instead of tomorrow's skip list |
+| Records (`add1` + `add2`) | 11 / 18 | 5 | 2 | 2 slots N/A (`q-04`). Partly: `q-03` ×2 (counts right, wrong unit/invented ₹80 & ₹40), `q-08` ×2 (dates right, dropped 30/60-day intervals), `q-09` add1 (saved under "today", dropped stop). Wrong: `q-02` add2 (lost qty 2), `q-09` add2 (refused tomorrow/Friday) |
+| A question | 6 | 1 | 3 | **0 of 10 changed data** (every question ran read-only). **0 wrong QRs** (3 shown: ₹150, ₹185, ₹65 — all exact) |
+| Changing the app | 5 / 9 | 2 | 2 | `q-07` change not run; `q-03` kept old ₹40 rate; `q-10` treated change as payment |
+
+Because this missed the ship bar (8/10 first app and 14/20 records), the live site was left on the previous release.
+
+**Earlier JSON-engine version — 30 unseen requests, by voice, run once: 21 of 30 got the right first app. 1 of 30 got every step right.**
 
 Measured on 29 December 2026, on the real page. Another AI model invented 30 people with ordinary, rambling, half-explained requests in 11 languages. We had not looked at them before the run. They are simulated and are not users. Generated voices spoke every line, and most had street noise added. Each person asked for an app, told it two things, asked it a question and asked for a change. Another model judged each step, strictly: one early mistake usually sinks the steps after it. Reading all 30 ourselves, we count 2 with every step right, but we report the judge's numbers.
 
