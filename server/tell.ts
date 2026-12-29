@@ -29,6 +29,7 @@ import { plainList, plainMoney } from "./plain-list.js";
 import { withoutRecords } from "./redact.js";
 import { GROUP_RE, isPayWord, isTopic, leftOut, NOT_PAID_RE as UNPAID_RE, PAID_RE, sideSaid, squareWithWords, WAGE_RE, saysADay, withoutUnsaidProduct, withRoomForWords, leftUnsaid, aboutSomebody, cleanRows, hourSaid, smallLeft } from "./settle.js";
 import { earnsAndSpends, fitToWords, splitPartPayment } from "./fit.js";
+import { countThings, moneyOnItsSide, onlyMeantRenames, stockSide, targetSaid } from "./count.js";
 import { kindOf, type AskedPart } from "./kind.js";
 import { inferLangFromTranscript, isGenuineCannotRequest, textToReply, wholeSpokenNumbers } from "./understand.js";
 import { asHeard, extractJsonObject, pickTimerPreset, resolveNameWithSafety, textToUseAction, validateUseAction, wasTextSaid } from "./use.js";
@@ -2117,8 +2118,9 @@ export async function tell(opts: {
       plan.records = true;
     }
   }
-  const renames: TellRename[] = plan.renames.filter(
-    (r) => r.from !== r.to && opts.names.includes(r.from),
+  const renames: TellRename[] = onlyMeantRenames(
+    plan.renames.filter((r) => r.from !== r.to && opts.names.includes(r.from)),
+    opts.text,
   );
   const built =
     opts.doc && !plan.parts && !plan.people
@@ -2210,6 +2212,9 @@ export async function tellFirst(opts: Parameters<typeof designFirst>[0], simple:
   if (res?.newDoc) {
     res.rows = aboutSomebody(res.rows, res.newDoc);
     splitPartPayment(res.rows, res.newDoc, opts.text);
+    moneyOnItsSide(res.rows, res.newDoc, opts.text);
+    stockSide(res.rows, res.newDoc, opts.text);
+    res.newDoc = countThings(res.rows, res.newDoc, opts.text, []) ?? res.newDoc;
   }
   const { plan } = opts;
   const need = plan?.parts?.[0];
@@ -2301,13 +2306,19 @@ async function designFirst(
  * what was told and not asked for as a change is written down, and an app without a place for it gets one.
  */
 export async function tellOn(opts: Parameters<typeof tell>[0]): Promise<TellResult> {
+  const target = targetSaid(opts.doc, opts.text);
+  if (target) return { newDoc: target, rows: [], renames: [], did: [], costInr: 0, calls: 0 };
   const res = await tellBest(opts);
-  const doc = res.newDoc ?? opts.doc;
+  let doc = res.newDoc ?? opts.doc;
   if (!doc) return res;
   res.rows = cleanRows(res.rows, doc);
   hourSaid(res.rows, doc, opts.text);
   withDebt(res.rows, doc, opts.names, opts.hasRecords);
   splitPartPayment(res.rows, doc, opts.text);
+  moneyOnItsSide(res.rows, doc, opts.text);
+  stockSide(res.rows, doc, opts.text);
+  const counted = countThings(res.rows, doc, opts.text, opts.hasRecords);
+  if (counted) doc = res.newDoc = counted;
   // Two things known about somebody is enough to write down. Anything more they can add.
   if (res.ask && res.rows.length > 0 && res.rows.every((r) => !r.unsure?.length && Object.keys(r.values).length + (r.item ? 2 : 0) >= 2)) delete res.ask;
   // "2 parcels" with only "parcel" written down, and no box for how many

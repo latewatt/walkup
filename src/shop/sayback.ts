@@ -7,6 +7,7 @@ import {
 } from "../parts.js";
 import type { AppSpec } from "../spec.js";
 import type { TellReply, TellRow } from "../tell-types.js";
+import { HOW_MANY_ID } from "../how-many.js";
 import {
   calculateBill,
   calendarDayDiff,
@@ -132,6 +133,16 @@ const NEW_WORD: Record<UiLang, string> = {
   en: "New", hi: "नया जोड़ा", mr: "नवीन जोडले", bn: "নতুন যোগ হল", gu: "નવું ઉમેર્યું", pa: "ਨਵਾਂ ਜੋੜਿਆ", ta: "புதுசா சேர்த்தது", te: "కొత్తగా చేర్చినవి", kn: "ಹೊಸದಾಗಿ ಸೇರಿಸಿದ್ದು", ml: "പുതിയതായി ചേർത്തത്", od: "ନୂଆ ଯୋଡ଼ାଗଲା",
 };
 
+/** "45 rose plants", not "rose plants, how many 45" */
+function inOneBreath(row: TellRow, parts: ReturnType<typeof partsOf>): TellRow {
+  const { [HOW_MANY_ID]: n, ...values } = row.values;
+  const spec = parts.find((p) => p.id === row.part || parts.length === 1)?.spec;
+  const box = spec?.fields.find((f) => f.type === "text" && f.id !== "note") ?? spec?.fields.find((f) => f.type === "text");
+  if (typeof n !== "number" || !box) return row;
+  const what = values[box.id];
+  return n === 1 && what ? { ...row, values } : { ...row, values: { ...values, [box.id]: typeof what === "string" ? `${n} ${what}` : String(n) } };
+}
+
 /** The boxes, totals and parts that weren't there before a change */
 function newIn(before: AppDoc, after: AppDoc): string[] {
   const old = new Map(partsOf(before).map((p) => [p.id, p.spec]));
@@ -143,7 +154,9 @@ function newIn(before: AppDoc, after: AppDoc): string[] {
     const boxes = spec.fields.filter((f) => !was.fields.some((o) => o.id === f.id)).map((f) => f.label);
     const totals = spec.totals.filter((t) => !was.totals.some((o) => o.id === t.id || o.label === t.label)).map((t) => t.label);
     const timers = (spec.timer?.presets ?? []).filter((t) => !was.timer?.presets.some((o) => o.seconds === t.seconds)).map((t) => t.label);
-    return [...boxes, ...(boxes.length === 0 ? totals : []), ...timers];
+    // "Keep a target of 30"
+    const set = spec.settings.flatMap((s) => (typeof s.value === "number" && was.settings.some((o) => o.id === s.id && o.value !== s.value) ? [`${s.label} ${s.type === "money" ? formatMoney(s.value) : s.value}`] : []));
+    return [...boxes, ...(boxes.length === 0 ? totals : []), ...timers, ...set];
   });
   return [...new Set(labels.map((l) => l.trim()).filter(Boolean))];
 }
@@ -2042,7 +2055,9 @@ function summarizePlainListPart(
 
     const bits: string[] = [];
     for (const f of spec.fields) {
-      const val = liveVals[f.id];
+      const said = typeof liveVals[HOW_MANY_ID] === "number" && row.values[HOW_MANY_ID] === undefined;
+      if (said && f.id === HOW_MANY_ID) continue;
+      const val = said && f.type === "text" ? row.values[f.id] : liveVals[f.id];
       if (!hasFieldVal(val) || f.type === "date" || f.type === "time") continue;
       if (f.type === "money" && typeof val === "number") {
         bits.push(`${formatMoney(val)} ${f.label}`);
@@ -2193,7 +2208,7 @@ export function buildSayBack(
   const rowsByPart = new Map<string, TellRow[]>();
   const peopleRows: TellRow[] = [];
 
-  for (const row of reply.rows) {
+  for (const row of reply.rows.map((r) => inOneBreath(r, parts))) {
     if (row.part === PEOPLE_PART) {
       peopleRows.push(row);
       continue;

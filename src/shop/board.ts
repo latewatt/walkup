@@ -1,6 +1,7 @@
 import { localDateKey } from "../logic/format";
 import { isPartsApp, PEOPLE_PART, partsOf, type AppDoc, type AppPart } from "../parts";
 import type { AppSpec } from "../spec";
+import { HOW_MANY_ID } from "../how-many";
 import {
   calendarDayDiff,
   computeCounterSummary,
@@ -2081,7 +2082,15 @@ export function buildShopBoard(
   return {
     kind: "strips",
     hero: built.hero,
-    strips: built.strips.map(withoutEcho),
+    strips: built.strips.map(withoutEcho).map((s) => {
+      // Fourteen clothes under a name, also when the strip only says they are ready
+      if (s.amount) return s;
+      const own = parts.filter((p) => !s.partId || p.id === s.partId).flatMap((p) =>
+        (data[p.id]?.records ?? []).filter((r) => (s.recordId && !s.personName ? r.id === s.recordId : s.personName !== undefined && recordMatchesPerson(p.spec, r, s.personName))),
+      );
+      const n = own.reduce((sum, r) => sum + (Number(r.values[HOW_MANY_ID]) || 0), 0);
+      return n > 0 ? { ...s, amount: formatIndianNumber(n, { maxDecimals: 2 }) } : s;
+    }),
   };
 }
 

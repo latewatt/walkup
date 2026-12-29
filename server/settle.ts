@@ -145,6 +145,7 @@ export function cleanRows(rows: readonly TellRow[], doc: AppDoc): TellRow[] {
   });
 }
 
+const EITHER_RE = /\s(?:or|या|किंवा|அல்லது|లేదా|ಅಥವಾ|അല്ലെങ്കിൽ|অথবা|અથવા|ਜਾਂ|କିମ୍ବା)\s/iu;
 /** "One client says tomorrow, somebody else says Friday" in the first story tells how it goes, not about anybody */
 export function aboutSomebody(rows: readonly TellRow[], doc: AppDoc): TellRow[] {
   const specs = new Map(partsOf(doc).map((p) => [p.id, p.spec]));
@@ -152,6 +153,9 @@ export function aboutSomebody(rows: readonly TellRow[], doc: AppDoc): TellRow[] 
     const spec = specs.get(r.part);
     if ((spec?.kind !== "list" && spec?.kind !== "jobs") || r.mode !== "add") return true;
     const boxes = spec.fields.filter((f) => f.type === "person" || f.type === "text");
+    // "People take cables or chargers" is how it goes. What somebody took is one of the two.
+    const given = Object.entries(r.values).filter(([, v]) => v !== false);
+    if (given.length > 0 && given.every(([, v]) => typeof v === "string") && given.some(([, v]) => EITHER_RE.test(String(v)))) return false;
     // "Some client says send it by Friday"
     if (spec.fields.some((f) => f.type === "person" && CALLED_RE.test(String(r.values[f.id] ?? "").trim())) && !Object.values(r.values).some((v) => typeof v === "number")) return false;
     if (boxes.length === 0 || boxes.some((f) => r.values[f.id] && !CALLED_RE.test(String(r.values[f.id]).trim()))) return true;

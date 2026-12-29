@@ -3,6 +3,7 @@ import type { AppDoc } from "../src/parts.js";
 import { partsOf } from "../src/parts.js";
 import type { TellRow } from "../src/tell-types.js";
 import { extractNumbersFromTranscript } from "./numbers.js";
+import { keepsEveryBill, withStock } from "./count.js";
 import { plainMoney } from "./plain-list.js";
 import { ADVANCE_RE, NOT_PAID_RE, PAID_RE, sideSaid, WAGE_RE, withoutUnsaidProduct, withRoomForWords } from "./settle.js";
 
@@ -68,7 +69,7 @@ export function withRunningMoney(spec: AppSpec, text: string): AppSpec {
 
 /** Everything the first design is held against before it is used */
 export const fitToWords = (spec: AppSpec, text: string): AppSpec =>
-  withRoomForWords(withADay(withRunningMoney(withWhatIsLeft(withoutUnsaidProduct(spec, text), text), text), text));
+  withRoomForWords(withADay(withRunningMoney(withWhatIsLeft(withStock(keepsEveryBill(withoutUnsaidProduct(spec, text), text), text), text), text), text));
 
 /**
  * "Arun's fee is 800, he gave 500 today" in an app that only knows paid and not paid: 500 is paid

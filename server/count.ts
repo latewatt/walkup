@@ -1,0 +1,232 @@
+import { HOW_MANY_ID } from "../src/how-many.js";
+import { parseSpec, type AppSpec } from "../src/spec.js";
+import { isPartsApp, partsOf, type AppDoc } from "../src/parts.js";
+import type { TellRename, TellRow } from "../src/tell-types.js";
+import { levenshtein, loosePhoneticKey } from "../src/logic/names.js";
+import { normalizeIndicDigits, extractNumbersFromTranscript } from "./numbers.js";
+
+/** Wrong numbers that code can see coming: things counted as rows, money in the wrong box, a target written down as work done. */
+
+const at = (labels: Record<string, string>, lang: string) => labels[lang.slice(0, 2)] ?? labels.en!;
+const HOW_MANY = { en: "How many", hi: "कितने", mr: "किती", bn: "কটা", gu: "કેટલા", pa: "ਕਿੰਨੇ", ta: "எத்தனை", te: "ఎన్ని", kn: "ಎಷ್ಟು", ml: "എത്ര", od: "କେତେ" };
+const TOTAL = { en: "Total", hi: "कुल", mr: "एकूण", bn: "মোট", gu: "કુલ", pa: "ਕੁੱਲ", ta: "மொத்தம்", te: "మొత్తం", kn: "ಒಟ್ಟು", ml: "ആകെ", od: "ମୋଟ" };
+
+/** "2 BHK", "5 star", "20 litre", "3 days": this number belongs to the thing and doesn't say how many there are */
+const NO_COUNT_RE =
+  /^(?:(?:bhk|star|phase|ply|number|no|litres?|liters?|ltr|l|ml|kg|kgs|kilo|g|gm|gram|inch|feet|ft|cm|mm|m|km|watt|w|volt|v|amp|gb|mb|minutes?|mins?|hours?|hrs?|days?|weeks?|months?|years?|times?|am|pm|baje|o'?clock|rupees?|rs|percent)(?![\p{L}])|लीटर|लिटर|किलो|ग्राम|मिनट|घंट|घंटे|तास|दिन|दिवस|हफ्त|महीन|महिन|साल|बार|वेळ|बजे|वाज|रुप|इंच|फुट|नंबर|तारीख|লিটার|কেজি|মিনিট|ঘণ্ট|দিন|মাস|বার|টাকা|লিटर|લિટર|કિલો|મિનિટ|કલાક|દિવસ|મહિન|વાર|રૂપિ|ਲੀਟਰ|ਕਿਲੋ|ਮਿੰਟ|ਘੰਟ|ਦਿਨ|ਮਹੀਨ|ਵਾਰ|ਰੁਪ|லிட்டர்|கிலோ|நிமிட|மணி|நாள்|மாத|தடவை|ரூபா|లీటర|కిలో|నిమిష|గంట|రోజు|నెల|సార్|రూపా|ಲೀಟರ|ಕಿಲೋ|ಕೆಜಿ|ನಿಮಿಷ|ಗಂಟೆ|ದಿನ|ತಿಂಗಳ|ಸಲ|ಬಾರಿ|ರೂಪಾ|ലിറ്റർ|കിലോ|മിനിറ്റ|മണി|ദിവസ|മാസ|തവണ|രൂപ|ଲିଟର|କିଲୋ|ମିନିଟ|ଘଣ୍ଟ|ଦିନ|ମାସ|ଥର|ଟଙ୍କା)/iu;
+const COMES_BACK_RE = /return|वापस|लौट|परत|திரும்ப|తిరిగి|ವಾಪ|ফেরত|પાછ|પરત|ਵਾਪਸ|ਮੋੜ|തിരി|ଫେର/iu;
+
+const words = (s: string) => normalizeIndicDigits(s).toLocaleLowerCase().split(/[^\p{L}\p{M}\p{N}]+/u).filter(Boolean);
+/** "chapter" and "chapters", "ಬಟ್ಟೆ" and "ಬಟ್ಟೆಗಳು" */
+const sameThing = (a: string, b: string) => {
+  const [short, long] = [[...a], [...b]].sort((x, y) => x.length - y.length) as [string[], string[]];
+  return short.length >= 3 && long.slice(0, short.length).join("") === short.join("");
+};
+
+/** Does this app count the very thing they named? Then forty five plants are forty five, not one. */
+function countsIt(spec: AppSpec, thing: readonly string[]): boolean {
+  const done = spec.jobs?.doneLabel ?? spec.fields.find((f) => f.type === "yesno")?.label ?? "";
+  // Lent things come back one by one
+  if (COMES_BACK_RE.test(done)) return true;
+  const counted = spec.totals.filter((t) => t.op === "count").map((t) => t.label);
+  if (counted.length === 0 && (spec.kind === "jobs" || spec.fields.some((f) => f.type === "yesno"))) return false;
+  return words((counted.length > 0 ? counted : [spec.name]).join(" ")).some((w) => thing.some((x) => sameThing(w, x)));
+}
+
+function withHowMany(spec: AppSpec): AppSpec | null {
+  const label = at(HOW_MANY, spec.lang);
+  const sums = spec.totals.map((t) => (t.op === "count" ? { ...t, op: "sum" as const, plus: [HOW_MANY_ID], minus: [] } : t));
+  const res = parseSpec({
+    ...spec,
+    fields: [...spec.fields, { id: HOW_MANY_ID, label, type: "number", required: false }],
+    totals: sums.length > 0 ? sums : [{ id: "how_many_total", label: at(TOTAL, spec.lang), op: "sum", plus: [HOW_MANY_ID], minus: [], period: "all" }],
+  });
+  return res.ok ? res.value : null;
+}
+
+/** How many of them, and which box names them: "45 rose plants" in the box, or "7 laptop chargers" in what they said */
+function howMany(row: TellRow, spec: AppSpec, text: string): { n: number; box: string; rest: string; thing: string[] } | null {
+  const said = normalizeIndicDigits(text).toLocaleLowerCase();
+  for (const f of spec.fields) {
+    const v = row.values[f.id];
+    if (f.type !== "text" || typeof v !== "string") continue;
+    const plain = normalizeIndicDigits(v).trim();
+    // "45 rose plants", and "Lakshmi's 14 clothes" just as well
+    const own = /^((?:.*\s)?)(\d{1,4})(?![\d:.,/-])\s*(\p{L}.*|)$/su.exec(plain);
+    const rest = own ? `${own[1]}${own[3]}`.trim() : plain;
+    const first = words(own ? own[3]! : plain)[0];
+    const before = first ? [...said.matchAll(/(?<![\d:.,/₹-])(?<!₹\s)(\d{1,4})(?![\d:.,/%])\s*(\p{L}[^.,।!?\n]*)/gu)].filter((m) => (own ? m[1] === own[2] : sameThing(words(m[2]!)[0] ?? "", first))) : [];
+    const n = own ? Number(own[2]) : before.length === 1 ? Number(before[0]![1]) : 0;
+    const thing = [...words(own ? own[3]! : plain), ...before.flatMap((m) => words(m[2]!).slice(0, 3))];
+    if (n < 2 || (own && !extractNumbersFromTranscript(text).has(n)) || thing.length === 0 || [first, words(before[0]?.[2] ?? "")[0]].some((w) => w && NO_COUNT_RE.test(w))) continue;
+    return { n, box: f.id, rest, thing };
+  }
+  return null;
+}
+
+/**
+ * "45 rose plants" went into the box for the name, and the app counts rows: one. The number gets a box
+ * of its own. Only while nothing is written down yet, because older rows would have no number.
+ */
+export function countThings(rows: TellRow[], doc: AppDoc, text: string, hasRecords: readonly string[]): AppDoc | null {
+  // Twelve cables said once are not in two rows, the second of them with a day
+  const less = (a: TellRow, b: TellRow) => a !== b && a.part === b.part && a.mode === "add" && b.mode === "add" && Object.entries(a.values).every(([k, v]) => b.values[k] === v) && (Object.keys(a.values).length < Object.keys(b.values).length || rows.indexOf(a) > rows.indexOf(b));
+  const oneOf = (id: string, spec: AppSpec) => {
+    for (const r of rows.filter((x) => x.part === id)) {
+      const many = howMany(r, spec, text);
+      if (!many || normalizeIndicDigits(text).split(new RegExp(`(?<!\\d)${many.n}(?!\\d)`)).length !== 2) continue;
+      if (rows.some((o) => less(r, o))) rows.splice(rows.indexOf(r), 1);
+    }
+  };
+  let changed = false;
+  const fit = (id: string, spec: AppSpec): AppSpec => {
+    const own = rows.filter((r) => r.part === id && r.mode === "add");
+    // The box is there already: one thing named without a number is one
+    if (spec.fields.some((f) => f.id === HOW_MANY_ID)) {
+      for (const r of own) if (typeof r.values[HOW_MANY_ID] !== "number" && Object.keys(r.values).length > 0) r.values[HOW_MANY_ID] = howMany(r, spec, text)?.n ?? 1;
+      return spec;
+    }
+    if (!["list", "jobs"].includes(spec.kind) || hasRecords.includes(id) || spec.fields.length > 7) return spec;
+    if (spec.fields.some((f) => f.type === "number" || f.type === "money") || spec.totals.some((t) => t.op !== "count")) return spec;
+    const found = own.map((r) => ({ r, many: howMany(r, spec, text) }));
+    if (!found.some((x) => x.many && countsIt(spec, x.many.thing))) return spec;
+    const next = withHowMany(spec);
+    if (!next) return spec;
+    oneOf(id, spec);
+    for (const { r, many } of found) {
+      r.values[HOW_MANY_ID] = many?.n ?? 1;
+      if (many && many.rest) r.values[many.box] = many.rest;
+      else if (many) delete r.values[many.box];
+    }
+    changed = true;
+    return next;
+  };
+  const next: AppDoc = isPartsApp(doc) ? { ...doc, parts: doc.parts.map((p) => ({ ...p, spec: fit(p.id, p.spec) })) } : fit("main", doc);
+  return changed ? next : null;
+}
+
+const CAME_IN_RE = /\b(?:advance|deposit|received|earned|income|came in|collected)\b|advance घे|अ[ॅड]*डव्हान्स घे|ॲडव्हान्स घे|मिळाल|मिले|मिला|कमाय|कमाई|பெற்ற|கிடைச்ச|வாங்கின advance|వచ్చాయి|వచ్చింది|తీసుకున్న advance|ಬಂತು|ಸಿಕ್ಕಿ|കിട്ടി|পেয়েছি|পেলাম|মিলল|મળ્ય|ਮਿਲੇ|ਮਿਲਿਆ|ମିଳିଲା/iu;
+const WENT_OUT_RE = /\b(?:spent|spend|paid|gave|given|bought|cost|expense|for the shop)\b|खर्च|दिल[ेीा]|दिए|दिया|दी(?![\p{L}\p{M}])|आणल|खरीद|खरेदी|भरवा|செலவ|கொடுத்|வாங்கிட்டு|ఖర్చ|ఇచ్చ|కొన్న|ಖರ್ಚ|ಕೊಟ್ಟ|ಖರೀದಿ|ചെലവ|കൊടുത്ത|വാങ്ങി|খরচ|দিলাম|দিয়েছি|কিনল|ખર્ચ|આપ્ય|ખરીદ|ਖਰਚ|ਦਿੱਤ|ਖਰੀਦ|ଖର୍ଚ|ଦେଲି|କିଣ/iu;
+const IN_BOX_RE = /\b(?:received|earned|earnings?|income|advance|came_in)\b|मिळाल|मिले|कमाई|जमा|उत्पन्न|பெற்ற|வரவு|வருமான|వచ్చిన|ఆదాయ|ಬಂದ|ಆದಾಯ|കിട്ടിയ|വരവ്|വരുമാന|পাওয়া|আয়|મળેલ|આવક|ਮਿਲੇ|ਕਮਾਈ|ਆਮਦਨ|ମିଳିଥିବା|ଆୟ/iu;
+const OUT_BOX_RE = /\b(?:expenses?|spent|spending|costs?|paid_out)\b|खर्च|ख़र्च|செலவ|ఖర్చ|ಖರ್ಚ|ചെലവ|খরচ|ખર્ચ|ਖਰਚ|ଖର୍ଚ/iu;
+
+/** "Took 5,000 advance" is money that came in. In the box for expenses, what is left would be wrong by twice as much. */
+export function moneyOnItsSide(rows: TellRow[], doc: AppDoc, text: string): void {
+  if (!CAME_IN_RE.test(text) || WENT_OUT_RE.test(text)) return;
+  const fix = (id: string, spec: AppSpec) => {
+    const money = spec.fields.filter((f) => f.type === "money" && f.formula === undefined);
+    const side = (re: RegExp) => money.filter((f) => re.test(f.label) || re.test(f.id));
+    const [came, went] = [side(IN_BOX_RE), side(OUT_BOX_RE)];
+    if (spec.kind !== "list" || came.length !== 1 || went.length !== 1 || came[0] === went[0]) return;
+    for (const r of rows) {
+      const v = r.values[went[0]!.id];
+      if (r.part !== id || r.mode !== "add" || typeof v !== "number" || r.values[came[0]!.id] !== undefined) continue;
+      r.values[came[0]!.id] = v;
+      delete r.values[went[0]!.id];
+      if (r.unsure) r.unsure = r.unsure.map((u) => (u === went[0]!.id ? came[0]!.id : u));
+    }
+  };
+  if (isPartsApp(doc)) for (const p of doc.parts) fix(p.id, p.spec);
+  else fix("main", doc);
+}
+
+const TARGET_RE = /\b(?:target|goal)\b|लक्ष्य|टारगेट|टार्गेट|ध्येय|இலக்கு|டார்கெட்|లక్ష్య|టార్గెట్|ಗುರಿ|ಟಾರ್ಗೆಟ್|ലക്ഷ്യ|ടാർഗെറ്റ്|লক্ষ্য|টার্গেট|લક્ષ્ય|ટાર્ગેટ|ਟੀਚਾ|ਟਾਰਗੇਟ|ଲକ୍ଷ୍ୟ|ଟାର୍ଗେଟ/iu;
+const SET_RE = /\b(?:set|keep|make|put|want|need|add)\b|रख|लगा|सेट|बना|कर दो|ठेव|चाहिए|हव|வை|வேணும்|வேண்டும்|போடு|పెట్ట|కావాలి|ಇಡ|ಇಟ್ಟ|ಹಾಕ|ಬೇಕು|വയ്|വെക്ക|വേണം|রাখ|সেট|દાવ|રાખ|જોઈએ|ਰੱਖ|ਲਾ ਦ|ਚਾਹੀਦ|ରଖ|ଦରକାର/iu;
+
+/** "Keep a target of 30 minutes a day" in an app that has a target: that is the target, not 30 minutes done */
+export function targetSaid(doc: AppDoc | null, text: string): AppDoc | null {
+  if (!doc || isPartsApp(doc) || !doc.goal || !TARGET_RE.test(text) || !SET_RE.test(text) || /[?？]\s*$/.test(text)) return null;
+  // "रख दो" is no two when the target itself is in digits
+  const digits = [...normalizeIndicDigits(text).replace(/(\d),(?=\d)/g, "$1").matchAll(/\d+(?:\.\d+)?/g)].map(([d]) => Number(d));
+  const said = [...new Set(digits.length > 0 ? digits : extractNumbersFromTranscript(text))].filter((n) => n > 0);
+  const setting = doc.settings.find((s) => s.id === doc.goal!.target);
+  if (said.length !== 1 || !setting || (setting.type !== "number" && setting.type !== "money")) return null;
+  const next = parseSpec({ ...doc, settings: doc.settings.map((s) => (s === setting ? { ...s, value: said[0] } : s)) });
+  return next.ok ? next.value : null;
+}
+
+const WRONG_NAME_RE = /\b(?:not|no|wrong|sorry|rename|change|name is|correct|actually|spell\w*)\b|नहीं|नही|नाही|ग़लत|गलत|चूक|चुक|बदल|नाम|नाव|இல்ல|தப்பு|மாத்|பெயர்|பேரு|కాదు|తప్పు|మార్చ|పేరు|ಅಲ್ಲ|ತಪ್ಪು|ಬದಲ|ಹೆಸರು|അല്ല|തെറ്റ|മാറ്റ|പേര്|না(?![\p{L}\p{M}])|নয়|ভুল|বদল|নাম|નહીં|નહિ|ખોટ|બદલ|નામ|ਨਹੀਂ|ਗਲਤ|ਬਦਲ|ਨਾਂ|ਨਾਮ|ନୁହେଁ|ଭୁଲ|ବଦଳ|ନାମ|ନାଁ/iu;
+const ONE_MORE_RE = /\b(?:also|too|add|as well|include)\b|भी(?![\p{L}\p{M}])|जोड़|जोड|पण(?![\p{L}\p{M}])|சேர்|యాడ్|చేర్చ|కూడా|ಸೇರಿಸ|ಕೂಡ|ചേർ|കൂടി|(?:টা|ও)(?=\s)[^.]*(?:ঢুক|যোগ)|যোগ|ઉમેર|પણ|ਵੀ|ਜੋੜ|ଯୋଡ/iu;
+
+/** "Add Jaspreet to the line too" is one more person. It must never turn Gurpreet's rows into Jaspreet's. */
+export function onlyMeantRenames(renames: readonly TellRename[], text: string): TellRename[] {
+  const said = new Set(words(text).map((w) => loosePhoneticKey(w)).filter(Boolean));
+  const heard = (name: string) => words(name).some((w) => said.has(loosePhoneticKey(w)));
+  return renames.filter((r) => {
+    if (loosePhoneticKey(r.from) === loosePhoneticKey(r.to) || heard(r.from)) return true;
+    if (ONE_MORE_RE.test(text)) return false;
+    // Nothing but the name, or a spelling next to it, puts right what they were just asked about
+    return WRONG_NAME_RE.test(text) || words(text).length <= 2 || levenshtein(loosePhoneticKey(r.from), loosePhoneticKey(r.to)) <= 1;
+  });
+}
+
+const FORGET_RE = /\b(?:forget|lose track|track|keep|log)\b|भूल|याद|हिसाब|विसर|लक्षात|மற|கணக்கு|మర్చి|లెక్క|గుర్తు|ಮರೆ|ಲೆಕ್ಕ|മറ|കണക്ക|ভুল|মনে|হিসাব|હિસાબ|ભૂલ|ਭੁੱਲ|ਹਿਸਾਬ|ଭୁଲ|ହିସାବ/iu;
+
+/** "We split the cab and the petrol, and I forget the total": every bill has to stay and add up. One sum forgets the last one. */
+export function keepsEveryBill(spec: AppSpec, text: string): AppSpec {
+  const typed = spec.fields.filter((f) => f.formula === undefined && (f.type === "money" || f.type === "number"));
+  if (spec.kind !== "formula" || !FORGET_RE.test(text) || typed.length !== 1 || typed[0]!.type !== "money" || spec.fields.length > 7) return spec;
+  const money = spec.fields.filter((f) => f.type === "money").slice(0, 4);
+  const next = parseSpec({
+    ...spec,
+    kind: "list",
+    totals: money.map((f) => ({ id: `sum_${f.id}`.slice(0, 30), label: f === typed[0] ? at(TOTAL, spec.lang) : f.label, op: "sum", plus: [f.id], minus: [], period: "all" })),
+  });
+  return next.ok ? next.value : spec;
+}
+
+
+const LEFT_RE = /\b(?:left|remain\w*|stock)\b|बच[ेाी]|बाकी|बाक़ी|शिल्लक|उरल|स्टॉक|மிச்ச|மீதி|பாக்கி|மீந்|ஸ்டாக்|మిగిలి|మిగల|స్టాక్|ಉಳಿದ|ಉಳಿದಿ|ಸ್ಟಾಕ್|ബാക്കി|മിച്ച|സ്റ്റോക്ക്|বাকি|স্টক|বেঁচে|બાકી|બચ્|સ્ટોક|ਬਚ|ਬਾਕੀ|ਸਟਾਕ|ବାକି|ବଳି|ଷ୍ଟକ/iu;
+const DAILY_RE = /\b(?:daily|every day|a day|per day|target|goal)\b|रोज़|रोज|हर दिन|दररोज|தினமும்|ஒரு நாளை|రోజుకు|రోజూ|ದಿನಕ್ಕೆ|ದಿನಾ|ദിവസവും|ദിവസം|রোজ|দিনে|રોજ|દિવસમાં|ਰੋਜ਼|ਦਿਨ ਵਿੱਚ|ଦିନକୁ|ପ୍ରତିଦିନ/iu;
+const TAKEN_RE = /taken|used|sold|out\b|निकल|इस्तेमाल|बिक|वापर|गेले|எடுத்|பயன்|యూజ్|తీసి|వాడి|ತೆಗೆ|ಬಳಸ|എടുത്ത|ഉപയോഗ|ব্যবহার|নিয়ে|વાપર|કાઢ|ਵਰਤ|ਕੱਢ|ବ୍ୟବହାର|ନେଇ/iu;
+const STOCK: Record<string, readonly [string, string, string]> = {
+  en: ["Put in", "Taken out", "Left"], hi: ["आए", "निकले", "बचे"], mr: ["आले", "गेले", "उरले"], bn: ["এল", "গেল", "বাকি আছে"], gu: ["આવ્યા", "ગયા", "બાકી"], pa: ["ਆਏ", "ਗਏ", "ਬਚੇ"],
+  ta: ["வந்தது", "எடுத்தது", "மிச்சம்"], te: ["వచ్చినవి", "తీసినవి", "మిగిలినవి"], kn: ["ಬಂದಿದ್ದು", "ತೆಗೆದಿದ್ದು", "ಉಳಿದಿದ್ದು"], ml: ["വന്നത്", "എടുത്തത്", "ബാക്കി"], od: ["ଆସିଲା", "ଗଲା", "ବଳିଲା"],
+};
+
+/**
+ * "How many cans are left in the van". A counter only goes up, and two cans used would be two more. One box
+ * for the number is no better. What came and what went get a box each, and the app does the sum.
+ */
+export function withStock(spec: AppSpec, text: string): AppSpec {
+  if (!LEFT_RE.test(text) || DAILY_RE.test(text)) return spec;
+  const items = spec.counter?.items ?? [];
+  // One thing that comes and goes, or that same thing counted twice, coming and going
+  const counted = spec.kind === "counter" && items.every((i) => i.price === null) && (items.length === 1 || (items.length === 2 && items.filter((i) => TAKEN_RE.test(`${i.id} ${i.label}`)).length === 1));
+  const numbers = spec.fields.filter((f) => f.type === "number");
+  const listed =
+    spec.kind === "list" && spec.settings.length === 0 && !spec.goal && !spec.group && (numbers.length === 1 || (numbers.length === 2 && numbers.filter((f) => TAKEN_RE.test(`${f.id} ${f.label}`)).length === 1)) &&
+    spec.fields.every((f) => (f.type === "number" && f.formula === undefined) || f.type === "text" || f.type === "date") && spec.totals.every((t) => t.op === "sum" && t.minus.length === 0);
+  if (!counted && !listed) return spec;
+  const [came, went, left] = STOCK[spec.lang.slice(0, 2)] ?? STOCK.en!;
+  const { goal: _goal, counter: _counter, ...rest } = spec;
+  const box = (id: string, label: string) => ({ id, label, type: "number", required: false });
+  const next = parseSpec({
+    ...rest,
+    kind: "list",
+    settings: [],
+    fields: [...spec.fields.filter((f) => f.type !== "number"), box("put_in", came), box("taken_out", went)],
+    totals: [{ id: "left", label: left, op: "sum", plus: ["put_in"], minus: ["taken_out"], period: "all" }],
+  });
+  return next.ok ? next.value : spec;
+}
+
+const USED_RE = /\b(?:used?|sold|took|taken|gave|given|finished|broke|broken|threw|lost)\b|इस्तेमाल|लगाए|लगा दि|लग ग|निकाल|बेच|बिक|दिए|दिया|टूट|वापर|विकल|दिले|எடுத்|பயன்|வித்|கொடுத்|குடுத்|உடைஞ்|వాడ|అమ్మ|ఇచ్చ|తీస|తీశ|ಬಳಸ|ಮಾರ|ಕೊಟ್ಟ|ತೆಗೆದ|ಉಪಯೋಗ|എടുത്ത|ഉപയോഗ|വിറ്റ|കൊടുത്ത|ব্যবহার|বিক্রি|দিয়ে|দিলাম|লাগল|વાપર|વેચ|આપ્ય|ਵਰਤ|ਵੇਚ|ਦਿੱਤ|ਲਾਏ|ବ୍ୟବହାର|ବିକ୍ରି|ଦେଲି|\buse (?:பண்ண|చేస|ಮಾಡ|ചെയ്ത|केल|कि[एय]|কর|કર|ਕੀਤ|କଲି)/iu;
+const BROUGHT_RE = /\b(?:brought|bought|loaded|put in|came|arrived|received|got|refilled|added|restocked)\b|लाय|लाए|लाई|आए|आया|भर(?:े|ा|वा)|रखे|खरीद|आणल|ठेवल|வாங்கி|வந்த|ஏத்தி|ஏற்றி|வச்ச|வைத்த|నింప|తెచ్చ|కొన్న|వచ్చ|పెట్ట|ತಂದ|ಬಂತು|ಬಂದ|ಇಟ್ಟ|ಖರೀದಿ|കൊണ്ടുവന്ന|വാങ്ങി|വന്നു|വെച്ച|এনেছি|আনলাম|এসেছে|কিনল|লোড|લાવ્ય|આવ્ય|ખરીદ|ભર્ય|ਲਿਆਂਦ|ਆਏ|ਖਰੀਦ|ଆଣିଲି|ଆସିଲା|କିଣିଲି/iu;
+
+/** "Used two" is two fewer. The reader puts it with what came in now and then. */
+export function stockSide(rows: TellRow[], doc: AppDoc, text: string): void {
+  const stock = partsOf(doc).filter((p) => ["put_in", "taken_out"].every((id) => p.spec.fields.some((f) => f.id === id)));
+  // Two cans used don't change the four that came, unless they say the four was wrong
+  for (const r of rows) if (r.mode === "update" && stock.some((p) => p.id === r.part) && !WRONG_NAME_RE.test(text)) r.mode = "add";
+  const used = USED_RE.test(text);
+  if (used === BROUGHT_RE.test(text)) return;
+  for (const p of stock) {
+    const [right, wrong] = used ? ["taken_out", "put_in"] : ["put_in", "taken_out"];
+    for (const r of rows) {
+      if (r.part !== p.id || r.mode !== "add" || r.values[wrong!] === undefined) continue;
+      if (r.values[right!] === undefined) r.values[right!] = r.values[wrong!]!;
+      delete r.values[wrong!];
+    }
+  }
+}
