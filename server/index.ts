@@ -336,6 +336,8 @@ export function createServerApp(options: ServerOptions = {}): Hono {
       token: kvToken,
       fetchImpl: options.fetchImpl,
       bounds: options.storageBounds,
+      // A preview keeps its apps and counters apart from the live site
+      prefix: env.KV_PREFIX?.trim() || undefined,
     });
   } else if (hosted) {
     // Never fall back silently to files on a host with no lasting disk

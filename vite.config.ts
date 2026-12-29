@@ -10,7 +10,8 @@ export default defineConfig({
     rollupOptions: {
       input: {
         main: resolve(__dirname, "index.html"),
-        codeDev: resolve(__dirname, "src/code/dev.html"),
+        // The checker's test page is built only for scripts/code-smoke.mts: CODE_DEV=1 npx vite build
+        ...(process.env.CODE_DEV ? { codeDev: resolve(__dirname, "src/code/dev.html") } : {}),
       },
     },
   },
