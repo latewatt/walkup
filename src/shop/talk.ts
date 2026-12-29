@@ -961,13 +961,16 @@ const stillAsks = (p: Pending): boolean => {
   return Boolean(all.ask) || all.rows.some((r) => r.unsure?.length || r.uncertain);
 };
 
+const BOTH_RE = /(?<![\p{L}\p{M}])(?:and|both|और|दोनों|आणि|दोन्ही|এবং|আর|দুজন\p{M}*|અને|બંને|ਅਤੇ|ਤੇ|ਦੋਵੇਂ|மற்றும்|ரெண்டு|இரண்டு|మరియు|ఇద్దరు|ಮತ್ತು|ಇಬ್ಬರು|രണ്ടു|പിന്നെ|ଏବଂ|ଓ|ଦୁହେଁ)(?![\p{L}\p{M}])/iu;
+
 /** "Rahul or Rohit?" answered with one of the two names. `more` when they said something else as well. */
 export function pickSpokenName(p: Pending, answer: string, now: Date): { pending: Pending; more: boolean } | null {
   for (const s of p.steps) {
     for (const r of s.rows) {
       for (const [field, u] of Object.entries(r.uncertain ?? {})) {
         const heard = mentions(answer, [u.spoken]);
-        if (heard === mentions(answer, [u.candidate])) return null;
+        // "Sunil and Sunita": both, so the one just named is somebody else. "Not Sunil, Sunita" is for the model.
+        if (heard === mentions(answer, [u.candidate]) && !(heard && BOTH_RE.test(answer))) return null;
         const name = heard ? u.spoken : u.candidate;
         const steps = p.steps.map((x) => (x !== s ? x : { ...x, rows: x.rows.map((y) => (y !== r ? y : { ...y, values: { ...y.values, [field]: name } })) }));
         return { pending: settleQuestion(replay(p, steps, now)), more: wordsOf(answer).length > wordsOf(name).length + 3 };

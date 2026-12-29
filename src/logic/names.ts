@@ -430,7 +430,8 @@ function matchWholeName(
     const bestDist = Math.min(strictDist, looseDist);
 
     // Allow distance 1 for names of length >= 4, distance 2 for names of length >= 7
-    const maxAllowed = maxLen >= 7 ? 2 : maxLen >= 4 ? 1 : 0;
+    // Gurpreet and Harpreet are two people: two sounds off only counts when the name starts the same
+    const maxAllowed = maxLen >= 7 && spokenLoose[0] === kLoose[0] ? 2 : maxLen >= 4 ? 1 : 0;
     if (bestDist <= maxAllowed) {
       scored.push({
         name: trimmed,

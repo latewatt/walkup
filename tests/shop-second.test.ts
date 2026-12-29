@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import { withFillableAmount, withSomeTotal } from "../server/fit.js";
 import { countedOnce, daySaid, leftAsked, nearDaySaid, sizeIsNoRow, stillAhead, withStock } from "../server/count.js";
 import { answerLookup } from "../src/logic/lookup.js";
+import { matchKnownName } from "../src/logic/names.js";
+import { pickSpokenName } from "../src/shop/talk.js";
 import { withoutOldRow, startPending, addStep, pendingReply } from "../src/shop/pending.js";
 import { readSpokenAnswer } from "../src/shop/answer.js";
 import { leftUnsaid } from "../server/settle.js";
@@ -187,4 +189,21 @@ it("18 garlands are 18, and never 18 presses of a button that adds 18", () => {
   // A pack of 12 stays a pack of 12, and asking for a new step is still a change
   expect(countedOnce(row(2), stall(12), stall(12))).toBeNull();
   expect(countedOnce([], stall(12), stall(1))).toBeNull();
+});
+
+it("two people whose names only end alike are two people", () => {
+  expect(matchKnownName("Harpreet", ["Gurpreet"]).status).toBe("none");
+  expect(matchKnownName("ਹਰਪ੍ਰੀਤ", ["Gurpreet"]).status).toBe("none");
+  expect(matchKnownName("राकेश", ["रमेश"]).status).toBe("uncertain");
+  expect(matchKnownName("Venkatesan", ["Venkatesh"]).status).toBe("uncertain");
+});
+
+it("named both when asked which one: the one just told about is somebody else", () => {
+  const who = spec({ fields: [{ id: "who", label: "Who", type: "person", required: false }] });
+  const p = addStep(startPending("x", who, {}), reply([{ part: "main", mode: "add", values: { who: "Sunil" }, uncertain: { who: { candidate: "Sunil", spoken: "Sunita" } } }]), now);
+  const pick = (said: string) => pickSpokenName(p, said, now)?.pending.steps[0]!.rows[0]!.values.who;
+  expect(pick("Sunil and Sunita both")).toBe("Sunita");
+  expect(pick("सुनील और सुनीता")).toBe("Sunita");
+  expect(pick("Sunil")).toBe("Sunil");
+  expect(pick("not Sunil, Sunita")).toBeUndefined();
 });
