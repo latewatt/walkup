@@ -9,7 +9,8 @@ export interface HostHandlers {
   remind(name: string, text: string): void;
   onError?(message: string): void;
 }
-export type RunResult = { ok: true } | { ok: false; error: string };
+export class CheckTimeoutError extends Error {}
+export type RunResult = { ok: true } | { ok: false; error: string; timedOut?: true };
 export interface MountedApp {
   /** Resolves with the actions once host.actions was first called; rejects after 4 s without it */
   ready: Promise<ActionInfo[]>;
@@ -20,4 +21,4 @@ export interface MountedApp {
   iframe: HTMLIFrameElement;
   destroy(): void;
 }
-export interface CheckResult { ok: boolean; errors: string[]; actions: ActionInfo[] }
+export interface CheckResult { timedOut?: true; ok: boolean; errors: string[]; actions: ActionInfo[] }

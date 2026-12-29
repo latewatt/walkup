@@ -1,3 +1,4 @@
+import { CheckTimeoutError } from "./types.js";
 import { buildFontFaceCss, checkBadText, fontFilesForLang, type LayoutInfo } from "./rules.js";
 import { prepareHtml } from "./shim.js";
 import type {
@@ -116,6 +117,17 @@ interface PendingReq<T> {
   timer: ReturnType<typeof setTimeout>;
 }
 
+// Chrome throttles sandbox timers off screen. Keep the frame in view but inert.
+function hideInViewport(iframe: HTMLIFrameElement, width: string, height: string): void {
+  Object.assign(iframe.style, {
+    position: "fixed", left: "0px", top: "0px", width, height,
+    border: "0", overflow: "hidden", opacity: "0", pointerEvents: "none", zIndex: "-1",
+  });
+  iframe.tabIndex = -1;
+  iframe.setAttribute("aria-hidden", "true");
+  try { iframe.inert = true; } catch {}
+}
+
 export function mountApp(
   parent: HTMLElement,
   o: {
@@ -130,13 +142,7 @@ export function mountApp(
   iframe.setAttribute("sandbox", "allow-scripts");
   iframe.title = o.hidden ? "Walkup app checker" : "Walkup app";
   if (o.hidden) {
-    iframe.style.position = "fixed";
-    iframe.style.left = "-10000px";
-    iframe.style.top = "0";
-    iframe.style.width = "360px";
-    iframe.style.height = "740px";
-    iframe.style.border = "0";
-    iframe.setAttribute("aria-hidden", "true");
+    hideInViewport(iframe, "360px", "740px");
   } else {
     iframe.style.width = "100%";
     iframe.style.height = "100%";
@@ -165,7 +171,7 @@ export function mountApp(
   let fallbackLoadTimer: ReturnType<typeof setTimeout> | null = setTimeout(() => {
     if (!readySettled) {
       readySettled = true;
-      rejectReady(new Error("App did not call host.actions within 4 seconds."));
+      rejectReady(new CheckTimeoutError("App did not call host.actions within 4 seconds."));
     }
   }, READY_TIMEOUT_MS + FONT_FETCH_TIMEOUT_MS + 1000);
 
@@ -178,7 +184,7 @@ export function mountApp(
     readyTimer = setTimeout(() => {
       if (!readySettled) {
         readySettled = true;
-        rejectReady(new Error("App did not call host.actions within 4 seconds."));
+        rejectReady(new CheckTimeoutError("App did not call host.actions within 4 seconds."));
       }
     }, READY_TIMEOUT_MS);
   }
@@ -346,7 +352,7 @@ export function mountApp(
     return new Promise<LayoutInfo>((resolve, reject) => {
       const timer = setTimeout(() => {
         pendingInspect.delete(id);
-        reject(new Error("Layout inspection timed out."));
+        reject(new CheckTimeoutError("Layout inspection timed out."));
       }, REQUEST_TIMEOUT_MS);
       pendingInspect.set(id, { resolve, reject, timer });
       postToFrame({ type: "walkup:inspect", id });
@@ -364,7 +370,7 @@ export function mountApp(
       return new Promise<RunResult>((resolve, reject) => {
         const timer = setTimeout(() => {
           pendingRun.delete(id);
-          resolve({ ok: false, error: `Action "${name}" timed out.` });
+          resolve({ ok: false, timedOut: true, error: `Action "${name}" timed out.` });
         }, REQUEST_TIMEOUT_MS);
         pendingRun.set(id, { resolve, reject, timer });
         postToFrame({ type: "walkup:run", id, name, params });
@@ -376,7 +382,7 @@ export function mountApp(
       return new Promise<Snapshot>((resolve, reject) => {
         const timer = setTimeout(() => {
           pendingSnap.delete(id);
-          reject(new Error("Snapshot timed out."));
+          reject(new CheckTimeoutError("Snapshot timed out."));
         }, REQUEST_TIMEOUT_MS);
         pendingSnap.set(id, { resolve, reject, timer });
         postToFrame({ type: "walkup:snapshot", id });
@@ -470,13 +476,7 @@ export function runQuery(
   const iframe = document.createElement("iframe");
   iframe.setAttribute("sandbox", "allow-scripts");
   iframe.title = "Walkup query";
-  iframe.style.position = "fixed";
-  iframe.style.left = "-10000px";
-  iframe.style.top = "0";
-  iframe.style.width = "1px";
-  iframe.style.height = "1px";
-  iframe.style.border = "0";
-  iframe.setAttribute("aria-hidden", "true");
+  hideInViewport(iframe, "10px", "10px");
 
   const dataCopy = cloneJson(o.data) ?? {};
 

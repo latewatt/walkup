@@ -23,7 +23,7 @@ Then ask “How much is still due?” in the rent app.
 
 | Product | What it makes possible |
 | --- | --- |
-| Saaras | Transcribes 11 Indian languages, including speech that switches languages mid-sentence. |
+| Saaras | Transcribes 10 Indian languages and English, including speech that switches languages mid-sentence. |
 | GLM 5.3 Flash on Sarvam Token Factory | Streams a custom HTML app for Walkup to check, picks actions from speech and writes read-only functions for questions. |
 | Sarvam 105B | Produces validated JSON for fixed amounts per person and when an HTML build fails. |
 | Sarvam's latest TTS model | Reads back entries and answers, and makes voice reminders you can share on WhatsApp. |
@@ -32,7 +32,7 @@ Then ask “How much is still due?” in the rent app.
 
 1. Speak or type a request.
 2. Walkup routes fixed amounts like monthly rent to the JSON renderer. Other requests start an HTML build.
-3. The phone tests actions, totals, layout and reopening in a hidden frame. Failed checks get one repair attempt before JSON fallback.
+3. The phone tests actions, totals, layout and reopening in a hidden frame. If time runs out without a detected problem, the app opens. Detected problems get one repair attempt before JSON fallback.
 4. Walkup applies entries from your request. Check the read-back and correct mistakes.
 5. Ask a question, add a record or change the app. HTML questions run on a copy of the data.
 
@@ -47,9 +47,9 @@ Two earlier builds, each tested once with unseen simulated speakers. Counts show
 
 In the smaller run, two record slots didn’t apply and a spending cap cut one change short. No question changed data. All three QR amounts were correct. Units and dates still caused mistakes. Only 1/30 JSON-only cases passed every step.
 
-**Final voice tests (Parts A & B, 29 Dec 2026)** — Tested live by voice in headless Chrome on the local build:
-- **11/11 Part A checks passed:** tenants example (free, zero paid API calls), silence (no app built, asked to repeat), Spanish & French (rejected with the 11-language list spoken aloud in English), impossible request (auto-WhatsApp + live gold prices refused in one sentence with a local alternative offered), joke request (refused with a local alternative offered), 2.5 s mid-sentence pause water-bottle request (waited through the pause and built the full app with all 3 customers), and short messy requests in Hindi, Tamil, Bengali, and English (all 4 built working apps).
-- **Part B checks passed:** 1280×720, 1440×900, 1920×1080, 360×740, and 390×844 verified in both Chrome and WebKit with zero horizontal overflow or console errors; built 1 app by voice inside the laptop phone (`पानी की बोतल`) and 1 at phone size (`चाय समोसा उधार`).
+**Live voice tests (29 Dec 2026)** — Tested live by voice in headless Chrome on the local build:
+- **11/11 voice checks passed:** tenants example (free, zero paid API calls), silence (no app built, asked to repeat), Spanish & French (rejected with the 11-language list spoken aloud in English), impossible request (auto-WhatsApp + live gold prices refused in one sentence with a local alternative offered), joke request (refused with a local alternative offered), 2.5 s mid-sentence pause water-bottle request (waited through the pause and built the full app with all 3 customers), and short messy requests in Hindi, Tamil, Bengali, and English (all 4 built working apps).
+- **Screen checks passed:** 1280×720, 1440×900, 1920×1080, 360×740, and 390×844 verified in both Chrome and WebKit with zero horizontal overflow or console errors; built 1 app by voice inside the laptop phone (`पानी की बोतल`) and 1 at phone size (`चाय समोसा उधार`).
 
 ## What gets sent where
 
@@ -58,6 +58,8 @@ In the smaller run, two record slots didn’t apply and a spending cap cut one c
 | Browser | Records live only in localStorage. Generated HTML runs in a network-blocked sandbox and uses Walkup for storage. |
 | Walkup server | Forwards requests in memory. It never logs or stores recordings, transcripts or records. Short links store the design or HTML. |
 | Sarvam | Receives audio, text and app context as needed. HTML voice actions and questions can include the screen and all saved data. JSON requests can include names and pending corrections. Speech synthesis receives answers and reminder details. |
+
+<!-- REAL_CHROME_SPEED_HERE -->
 
 ## Known limits
 

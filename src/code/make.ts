@@ -44,6 +44,10 @@ export interface MakeCodeOptions {
  * the caller falls back to the app engine that needs no code.
  */
 export async function makeCodeApp(o: MakeCodeOptions): Promise<MakeCodeResult> {
+  const started = performance.now();
+  let writeMs = 0;
+  let checkMs = 0;
+  let timedOut = false;
   const build = o.build ?? streamBuild;
   const check = o.check ?? checkApp;
   const save = o.save ?? saveCodeApp;
@@ -70,7 +74,9 @@ export async function makeCodeApp(o: MakeCodeOptions): Promise<MakeCodeResult> {
     let last: BuildResult = { ok: false, code: "MODEL_FAILED" };
     for (let attempt = 0; attempt < 3; attempt += 1) {
       if (o.signal?.aborted) return { ok: false, code: "ABORTED" };
+      const start = performance.now();
       last = await build(req, paint, o.signal);
+      writeMs += performance.now() - start;
       if (last.ok || NO_RETRY.has(last.code)) return last;
     }
     return last;
@@ -84,18 +90,23 @@ export async function makeCodeApp(o: MakeCodeOptions): Promise<MakeCodeResult> {
       if (typeof document !== "undefined" && document.visibilityState === "hidden") hidDuringCheck = true;
     };
     if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVis);
+    const runCheck = async () => {
+      const start = performance.now();
+      const result = await check(html, { lang: o.lang, data: o.change?.data, before: o.change?.before });
+      checkMs += performance.now() - start;
+      timedOut ||= !!result.timedOut;
+      return result;
+    };
     let found: Awaited<ReturnType<typeof check>>;
     try {
-      found = await check(html, { lang: o.lang, data: o.change?.data, before: o.change?.before });
+      found = await runCheck();
     } finally {
       if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVis);
     }
-    // Background throttling can stall or time out checkApp's hidden iframe: retry once when visible again
-    const isHiddenNow = typeof document !== "undefined" && document.visibilityState === "hidden";
-    if (!found.ok && (hidDuringCheck || isHiddenNow) && !o.signal?.aborted) {
+    if (!found.ok && hidDuringCheck && !o.signal?.aborted) {
       await waitUntilVisible(o.signal);
       if (o.signal?.aborted) return { ok: false as const, errors: ["aborted"], actions: [] as ActionInfo[] };
-      found = await check(html, { lang: o.lang, data: o.change?.data, before: o.change?.before });
+      found = await runCheck();
     }
     return found;
   };
@@ -128,7 +139,18 @@ export async function makeCodeApp(o: MakeCodeOptions): Promise<MakeCodeResult> {
   const { html, sig, name } = first.res;
   if (o.signal?.aborted) return { ok: false, code: "ABORTED" };
   o.onStage?.({ kind: "saving", partsCount: shown.length });
+  const saveStart = performance.now();
   const kept = await save(html, sig, o.lang);
   if (!kept.ok) return { ok: false, code: kept.code };
+  if (typeof window !== "undefined") {
+    const end = performance.now();
+    Object.assign(window, {
+      __walkupLastBuildTiming: {
+        writeMs: Math.round(writeMs), checkMs: Math.round(checkMs),
+        saveMs: Math.round(end - saveStart), totalMs: Math.round(end - started),
+        timedOut, repaired: writing === "fixing",
+      },
+    });
+  }
   return { ok: true, made: { id: kept.id, html, name, lang: o.lang, actions: first.actions, seedText: o.text } };
 }
