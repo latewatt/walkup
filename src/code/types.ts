@@ -21,4 +21,4 @@ export interface MountedApp {
   iframe: HTMLIFrameElement;
   destroy(): void;
 }
-export interface CheckResult { timedOut?: true; ok: boolean; errors: string[]; actions: ActionInfo[] }
+export interface CheckResult { timedOut?: true; ok: boolean; usable?: boolean; errors: string[]; actions: ActionInfo[] }

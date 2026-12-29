@@ -28,7 +28,7 @@ export function Home({ words, lang, recents, quiet, onLangs, onOpenRecent, onIde
   quiet: boolean;
   onLangs: () => void;
   onOpenRecent: (id: string) => void;
-  onIdea: (prompt: string) => void;
+  onIdea: (key: IdeaKey) => void;
 }) {
   const ideas = recents.length > 2 ? [] : ideasFor(lang, 4 - recents.length);
   const name = APP_LANGS.find((l) => l.code === ourLang(lang))?.name ?? "English";
@@ -65,7 +65,7 @@ export function Home({ words, lang, recents, quiet, onLangs, onOpenRecent, onIde
             <h2>{words.tryOne}</h2>
             <div class="sh-panel sh-list">
               {ideas.map((idea) => (
-                <button key={idea.key} type="button" class="sh-row" data-testid={`shop-idea-${idea.key}`} onClick={() => onIdea(idea.prompt)}>
+                <button key={idea.key} type="button" class="sh-row" data-testid={`shop-idea-${idea.key}`} onClick={() => onIdea(idea.key)}>
                   <Badge tone="plain">
                     <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">{IDEA_ICONS[idea.key]}</svg>
                   </Badge>

@@ -12,6 +12,8 @@ export interface MadeCode {
   actions: ActionInfo[];
   /** Opening or change sentence to pass through the picker once after mount. Never stored on disk. */
   seedText?: string;
+  /** True for ready-made home examples that open with sample data and no network calls. */
+  isExample?: boolean;
 }
 
 export type MakeCodeResult = { ok: true; made: MadeCode } | Failure;
@@ -111,13 +113,13 @@ export async function makeCodeApp(o: MakeCodeOptions): Promise<MakeCodeResult> {
     return found;
   };
 
-  const tryOne = async (res: BuildResult): Promise<{ res: BuildResult; problems: string[]; actions: ActionInfo[] }> => {
-    if (!res.ok) return { res, problems: [], actions: [] };
-    if (res.problems.length > 0) return { res, problems: res.problems, actions: [] };
+  const tryOne = async (res: BuildResult): Promise<{ res: BuildResult; problems: string[]; actions: ActionInfo[]; usable: boolean }> => {
+    if (!res.ok) return { res, problems: [], actions: [], usable: false };
+    if (res.problems.length > 0) return { res, problems: res.problems, actions: [], usable: false };
     o.onStage?.({ kind: "checking", partsCount: shown.length });
     const found = await runCheckWhileVisible(res.html);
-    if (o.signal?.aborted) return { res: { ok: false, code: "ABORTED" }, problems: [], actions: [] };
-    return { res, problems: found.ok ? [] : found.errors, actions: found.actions };
+    if (o.signal?.aborted) return { res: { ok: false, code: "ABORTED" }, problems: [], actions: [], usable: false };
+    return { res, problems: found.ok ? [] : found.errors, actions: found.actions, usable: Boolean(found.usable) };
   };
 
   o.onStage?.({ kind: "writing", chars: 0, partsCount: 0 });
@@ -132,8 +134,12 @@ export async function makeCodeApp(o: MakeCodeOptions): Promise<MakeCodeResult> {
     first = await tryOne(await buildWithRetries({ ...body, fix: { html: first.res.html, problems: first.problems } }));
     if (!first.res.ok) return first.res;
     if (first.problems.length > 0) {
-      console.warn("[walkup] app check, try 2:", first.problems);
-      return { ok: false, code: "CHECK_FAILED" };
+      if (first.usable) {
+        console.warn("[walkup] app check, try 2 (usable, opening):", first.problems);
+      } else {
+        console.warn("[walkup] app check, try 2:", first.problems);
+        return { ok: false, code: "CHECK_FAILED" };
+      }
     }
   }
   const { html, sig, name } = first.res;

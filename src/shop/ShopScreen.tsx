@@ -23,6 +23,7 @@ import { getShopWords, startLang } from "./words";
 import type { MakeResult, PaintedLine } from "../lib/api";
 import { CodeScreen } from "../code/CodeScreen";
 import { useOldEngine } from "../code/build";
+import { findIdeaExampleById, getIdeaExample } from "../code/ideaExamples";
 import { makeCodeApp, type MadeCode, type MakeStage } from "../code/make";
 import { ImpossibleCard, LanguagesSheet, MicHelpCard, TroubleCard, TypeForm, WaitLine } from "./LanguagesSheet";
 import { findCodeApp, keepCodeApp } from "../code/store";
@@ -212,6 +213,21 @@ export function ShopScreen({ appId, publicOrigin, onNavigate }: ShopScreenProps)
       return;
     }
     let live = true;
+    const ideaEx = findIdeaExampleById(appId);
+    if (ideaEx) {
+      try {
+        if (localStorage.getItem(`walkup:code:${ideaEx.made.id}`) === null) {
+          localStorage.setItem(`walkup:code:${ideaEx.made.id}`, JSON.stringify(ideaEx.sampleData));
+        }
+      } catch {
+        // Private browsing
+      }
+      document.title = ideaEx.made.name || "Walkup";
+      setCode({ made: ideaEx.made, roll: false });
+      return () => {
+        live = false;
+      };
+    }
     void findCodeApp(appId).then((made) => {
       if (!live) return;
       if (made) {
@@ -307,6 +323,11 @@ export function ShopScreen({ appId, publicOrigin, onNavigate }: ShopScreenProps)
         onNew={() => {
           setCode(null);
           onNavigate("/");
+        }}
+        onRetryBuild={(text) => {
+          setCode(null);
+          onNavigate("/");
+          void talk.makeNew(text);
         }}
         onExample={tryExample}
         onChanged={(next) => {
@@ -416,9 +437,16 @@ export function ShopScreen({ appId, publicOrigin, onNavigate }: ShopScreenProps)
             quiet={card || s.retryText !== null}
             onLangs={() => setLangsOpen(true)}
             onOpenRecent={(id) => onNavigate(`/a/${encodeURIComponent(id)}`)}
-            onIdea={(prompt) => {
+            onIdea={(key) => {
               talk.leave();
-              setTyping(prompt);
+              const ex = getIdeaExample(key);
+              try {
+                localStorage.setItem(`walkup:code:${ex.made.id}`, JSON.stringify(ex.sampleData));
+              } catch {
+                // Private browsing
+              }
+              document.title = ex.made.name || "Walkup";
+              setCode({ made: ex.made, roll: false });
             }}
           />
         )}

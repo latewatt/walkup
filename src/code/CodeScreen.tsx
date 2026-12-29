@@ -14,7 +14,7 @@ import { buzz, playPrompt, say, stopVoice } from "../shop/voice";
 import { useWakeLock, waitUntilVisible } from "../shop/wakeLock";
 import { getShopWords, rememberLang } from "../shop/words";
 import { emitMicLevel } from "../shop/micLevel";
-import { isUndoSpeech, pickAction } from "./build";
+import { gaveFacts, isUndoSpeech, looksEmptyApp, pickAction } from "./build";
 import { localStore, mountApp, runQuery } from "./frame";
 import { makeCodeApp, type MadeCode, type MakeStage } from "./make";
 import type { MountedApp } from "./types";
@@ -77,13 +77,15 @@ interface Props {
   /** The free example, on the first screen */
   onExample: () => void;
   onChanged: (next: MadeCode) => void;
+  /** One tap retries building from the same opening words if nothing was saved. */
+  onRetryBuild?: (text: string) => void;
   /** The first time, the screen it was made on fades away, with the parts that were written on it */
   rollUp?: boolean;
   parts?: PaintedLine[];
 }
 
 /** A model-written app, sandboxed, with our microphone under it. */
-export function CodeScreen({ made, onNew, onExample, onChanged, rollUp, parts }: Props) {
+export function CodeScreen({ made, onNew, onExample, onChanged, onRetryBuild, rollUp, parts }: Props) {
   /** The language around the app. The app itself stays in the one it was written in. */
   const [lang, setLang] = useState(made.lang);
   const words = getShopWords(lang);
@@ -115,6 +117,7 @@ export function CodeScreen({ made, onNew, onExample, onChanged, rollUp, parts }:
   const seededRef = useRef(false);
   const suppressQrRef = useRef(false);
   const [seeding, setSeeding] = useState(Boolean(made.seedText));
+  const [emptySeedText, setEmptySeedText] = useState<string | null>(null);
   const [trouble, setTrouble] = useState<ShopState["trouble"]>(null);
   const [impossible, setImpossible] = useState<ShopState["impossible"]>(null);
   const [micProblem, setMicProblem] = useState<ShopState["micProblem"]>(null);
@@ -237,6 +240,7 @@ export function CodeScreen({ made, onNew, onExample, onChanged, rollUp, parts }:
             const screen = (await mounted.snapshot().catch(() => null))?.text ?? "";
             const savedData = await localStore(made.id).load().catch(() => null);
             if (cancelled) return;
+            const beforeJson = JSON.stringify(savedData);
             const picked = await pickAction({
               text: made.seedText,
               lang: made.lang,
@@ -246,25 +250,34 @@ export function CodeScreen({ made, onNew, onExample, onChanged, rollUp, parts }:
               data: savedData,
               seed: true,
             });
-            if (cancelled || !picked.ok || picked.reply?.do !== "run") return;
-            const beforeJson = JSON.stringify(savedData);
-            runSaid.current = [];
-            try {
-              for (const step of picked.reply.steps) {
-                if (cancelled || !mounted) return;
-                const r = await mounted.run(step.name, step.params);
-                if (!r.ok) break;
+            if (cancelled) return;
+            if (picked.ok && picked.reply?.do === "run") {
+              runSaid.current = [];
+              try {
+                for (const step of picked.reply.steps) {
+                  if (cancelled || !mounted) return;
+                  const r = await mounted.run(step.name, step.params);
+                  if (!r.ok) break;
+                }
+              } finally {
+                const spoken = runSaid.current ?? [];
+                runSaid.current = null;
+                const afterData = await localStore(made.id).load().catch(() => null);
+                if (!cancelled && JSON.stringify(afterData) !== beforeJson) {
+                  const summary = spoken.join(" ").trim() || picked.reply.summary || now.current.words.saved;
+                  undoStack.current.push({ data: savedData, summary });
+                  if (undoStack.current.length > 20) undoStack.current.shift();
+                  lastSaved.current = summary;
+                  if (spoken.length === 0) await speak(summary);
+                }
               }
-            } finally {
-              const spoken = runSaid.current ?? [];
-              runSaid.current = null;
+            }
+            if (!cancelled && mounted && gaveFacts(made.seedText)) {
               const afterData = await localStore(made.id).load().catch(() => null);
-              if (!cancelled && JSON.stringify(afterData) !== beforeJson) {
-                const summary = spoken.join(" ").trim() || picked.reply.summary || now.current.words.saved;
-                undoStack.current.push({ data: savedData, summary });
-                if (undoStack.current.length > 20) undoStack.current.shift();
-                lastSaved.current = summary;
-                if (spoken.length === 0) await speak(summary);
+              const afterSnap = await mounted.snapshot().catch(() => null);
+              if (JSON.stringify(afterData) === beforeJson && looksEmptyApp(afterSnap, afterData)) {
+                setEmptySeedText(made.seedText);
+                void speak(now.current.words.notSaved);
               }
             }
           } finally {
@@ -585,7 +598,28 @@ export function CodeScreen({ made, onNew, onExample, onChanged, rollUp, parts }:
         )}
       </div>
       <div class="sh-talk">
+        {made.isExample && <span class="sh-tag" data-testid="code-example-tag">{words.example}</span>}
         {waiting && <WaitLine key={changing !== null ? "change" : "seed"} words={words} stage={() => (changing !== null ? stage.current : { kind: "seeding" })} />}
+        {!waiting && !notOurs && emptySeedText && (
+          <div class="sh-card" data-testid="code-empty-retry">
+            <p>{words.notSaved}</p>
+            <button
+              type="button"
+              class="sh-big sh-big--soft"
+              onClick={() => {
+                unlockAudioSession();
+                buzz(10);
+                const text = emptySeedText;
+                setEmptySeedText(null);
+                if (onRetryBuild) onRetryBuild(text);
+                else onNew();
+              }}
+              data-testid="code-retry-build"
+            >
+              {words.tryAgain}
+            </button>
+          </div>
+        )}
         {card && impossible && (
           <ImpossibleCard
             words={words}

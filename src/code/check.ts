@@ -26,6 +26,9 @@ export async function checkApp(
   const timeoutMs = o.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const deadline = Date.now() + timeoutMs;
   let timedOut = false;
+  let loaded = false;
+  let crashed = false;
+  let badTotals = false;
   const errors: string[] = [];
   const seenErrors = new Set<string>();
   let actions: ActionInfo[] = [];
@@ -39,6 +42,16 @@ export async function checkApp(
 
   function addErrors(list: string[]): void {
     for (const msg of list) addError(msg);
+  }
+
+  function addRuntimeErrors(list: string[]): void {
+    if (list.length > 0) crashed = true;
+    addErrors(list);
+  }
+
+  function addTotalErrors(list: string[]): void {
+    if (list.length > 0) badTotals = true;
+    addErrors(list);
   }
 
   function withDeadline<T>(promise: Promise<T>): Promise<T> {
@@ -91,14 +104,15 @@ export async function checkApp(
     });
 
     actions = await withDeadline(app.ready);
-    addErrors(app.errors());
+    loaded = true;
+    addRuntimeErrors(app.errors());
     if (actions.length === 0) {
       addError("App registered zero actions with host.actions(...).");
     }
 
     const snap0 = await withDeadline(app.snapshot());
-    addErrors(app.errors());
-    addErrors(checkTotalsFinite(snap0.totals, snap0.main, "on startup"));
+    addRuntimeErrors(app.errors());
+    addTotalErrors(checkTotalsFinite(snap0.totals, snap0.main, "on startup"));
     addErrors(checkBadText(snap0.text, "on startup"));
     if (o.before) {
       addErrors(checkBeforeTotals(o.before, snap0.totals));
@@ -124,7 +138,7 @@ export async function checkApp(
       const qrBefore = qrCalls.length;
 
       const res1 = await withDeadline(app.run(action.name, params));
-      addErrors(app.errors());
+      addRuntimeErrors(app.errors());
       if (!res1.ok) {
         if (res1.timedOut) throw new CheckTimeoutError();
         addError(`Button "${action.name}" failed: ${res1.error}`);
@@ -161,7 +175,7 @@ export async function checkApp(
         );
       }
 
-      addErrors(checkTotalsFinite(snap1.totals, snap1.main, `after "${action.name}"`));
+      addTotalErrors(checkTotalsFinite(snap1.totals, snap1.main, `after "${action.name}"`));
       addErrors(checkBadText(snap1.text, `after "${action.name}"`));
 
       const info1 = await withDeadline(inspectApp(app));
@@ -179,7 +193,7 @@ export async function checkApp(
 
       const qrBefore2 = qrCalls.length;
       const res2 = await withDeadline(app.run(action.name, params));
-      addErrors(app.errors());
+      addRuntimeErrors(app.errors());
       if (!res2.ok) {
         if (res2.timedOut) throw new CheckTimeoutError();
         addError(`Button "${action.name}" failed on second run: ${res2.error}`);
@@ -189,7 +203,7 @@ export async function checkApp(
       const snap2 = await withDeadline(app.snapshot());
       const qrRun2 = qrCalls.slice(qrBefore2);
 
-      addErrors(
+      addTotalErrors(
         checkTotalsFinite(snap2.totals, snap2.main, `after second "${action.name}"`),
       );
       addErrors(checkBadText(snap2.text, `after second "${action.name}"`));
@@ -216,7 +230,7 @@ export async function checkApp(
     const snapFinal = await withDeadline(app.snapshot());
     const infoFinal = await withDeadline(inspectApp(app));
     addErrors(checkLayout(infoFinal));
-    addErrors(app.errors());
+    addRuntimeErrors(app.errors());
 
     app.destroy();
     app = null;
@@ -235,20 +249,25 @@ export async function checkApp(
       });
       await withDeadline(app2.ready);
       const snapRemount = await withDeadline(app2.snapshot());
-      addErrors(app2.errors());
+      addRuntimeErrors(app2.errors());
       addErrors(checkRemountTotals(snapFinal.totals, snapRemount.totals));
     } else {
       timedOut = true;
     }
   } catch (err) {
-    if (app) addErrors(app.errors());
-    if (app2) addErrors(app2.errors());
+    if (app) addRuntimeErrors(app.errors());
+    if (app2) addRuntimeErrors(app2.errors());
     if (err instanceof CheckTimeoutError) timedOut = true;
-    else addError(err instanceof Error ? err.message : String(err));
+    else {
+      crashed = true;
+      addError(err instanceof Error ? err.message : String(err));
+    }
   } finally {
     if (app) app.destroy();
     if (app2) app2.destroy();
   }
 
-  return { ok: errors.length === 0, errors, actions, ...(timedOut ? { timedOut: true } : {}) };
+  const res: CheckResult = { ok: errors.length === 0, errors, actions, ...(timedOut ? { timedOut: true } : {}) };
+  Object.defineProperty(res, "usable", { value: loaded && !crashed && !badTotals, enumerable: false });
+  return res;
 }

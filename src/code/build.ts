@@ -1,5 +1,5 @@
 import { failureFields, type Failure, type PaintedLine } from "../lib/api";
-import type { ActionInfo } from "./types";
+import type { ActionInfo, Snapshot } from "./types";
 
 export type BuildResult =
   | { ok: true; html: string; sig: string; problems: string[]; name: string }
@@ -182,6 +182,54 @@ function readable(s: string): string | null {
   if (!t || t.length > 40 || /[{}$=;<>]|\bfunction\b|=>/.test(t)) return null;
   if (!/\p{L}/u.test(t)) return null;
   return t;
+}
+
+const SETUP_ONLY_NUM_RE =
+  /(?:₹?\s*\d+(?:\.\d+)?\s*(?:per\s+\w+|\/\s*\w+|a\s+(?:day|week|month|bottle|litre|liter|kg|cup|piece|plate)|overs?|glasses?\s+(?:a\s+day|daily)|hours?\s+(?:a\s+day|daily|goal|target)|(?:रुपये|रूपए|रु)\s*(?:प्रति|का|की|हर)|घंटे\s*(?:रोज़|रोज|प्रतिदिन|लक्ष्य)|ओवर))/giu;
+
+const FACT_VERB_RE =
+  /(?:\b(?:paid|owes?|owed|split|spent|bought|delivered|took|gave|received|scored|logged|ate|studied|present|absent|wickets?|runs?|for\s+\d+)\b|दिए|दिया|लिए|लिया|बाकी|उधार|जमा|पढ़ा|खाया|खर्च|बांट|बाँट|रन|विकेट|கொடுத்த|வாங்க|செலவு|बाकीचे|झाले|दिलं)/iu;
+
+/** True when the opening request contains concrete facts, transactions, or scores (not just a blank tracker request). */
+export function gaveFacts(text: string): boolean {
+  const clean = text.trim();
+  if (!clean) return false;
+  const stripped = clean.replace(SETUP_ONLY_NUM_RE, " ");
+  if (/\d/.test(stripped)) return true;
+  return FACT_VERB_RE.test(clean);
+}
+
+const EMPTY_UI_RE = /\b(?:no entries yet|no records yet|nothing recorded|nothing logged|0 entries|no items yet)\b|अभी कुछ नहीं|कोई एंट्री नहीं/i;
+
+function hasStoredRecords(data: unknown, depth = 0): boolean {
+  if (data === null || data === undefined || depth > 4) return false;
+  if (Array.isArray(data)) return data.length > 0;
+  if (typeof data === "object") {
+    for (const [k, v] of Object.entries(data as Record<string, unknown>)) {
+      if (Array.isArray(v) && v.length > 0) {
+        if (/^(?:items|entries|records|log|logs|expenses|payments|deliveries|transactions|readings|scores|bills|splits|history|marks|attendance)$/i.test(k)) {
+          return true;
+        }
+        // Array of objects with numeric amounts/runs/hours/scores counts as real data
+        if (v.some((item) => item && typeof item === "object" && Object.values(item as Record<string, unknown>).some((fv) => typeof fv === "number" && fv > 0))) {
+          return true;
+        }
+      }
+      if (typeof v === "object" && v !== null && hasStoredRecords(v, depth + 1)) return true;
+    }
+  }
+  return false;
+}
+
+/** True when an opened app appears completely empty (zero totals and no recorded entries). */
+export function looksEmptyApp(snap: Snapshot | null, data: unknown): boolean {
+  if (hasStoredRecords(data)) return false;
+  if (snap) {
+    if (typeof snap.main === "number" && snap.main !== 0) return false;
+    if (Object.values(snap.totals).some((v) => typeof v === "number" && v !== 0)) return false;
+    if (EMPTY_UI_RE.test(snap.text)) return true;
+  }
+  return true;
 }
 
 /**

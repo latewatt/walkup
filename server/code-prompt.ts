@@ -258,7 +258,7 @@ Never invent a number or a name they did not say. Reply with the JSON object onl
   const seedLine = o.seed
     ? `\n\nMODE: SEED AFTER BUILD OR CHANGE.
 This sentence was just used to create or update the app. Starting data already has fixed prices, rates, counts and settings (and any earlier saved records after a change).
-- If the sentence ALSO contains concrete transactions, deliveries, sales, orders, credit given, payments, expenses, readings, marks or scores that are NOT already in "Saved data JSON", return {"screen_names":[...],"do":"run","steps":[...],"summary":"..."} for ONLY those unsaved records.
+- If the sentence ALSO contains concrete transactions, deliveries, sales, orders, credit given, payments, expenses, group bill splits (e.g. "split ₹480 biryani between 3 flatmates"), readings, marks or scores that are NOT already in "Saved data JSON", return {"screen_names":[...],"do":"run","steps":[...],"summary":"..."} for ONLY those unsaved records so balances/totals reflect what they said.
 - If the sentence only describes what kind of app or change they want, or every record is already in "Saved data JSON", return {"screen_names":[...],"do":"noop"}.
 - NEVER return "change", "query", "ask", or "undo" in seed mode. NEVER save anything twice.`
     : "";

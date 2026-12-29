@@ -1,4 +1,5 @@
 import { fillStillOwed, commitChangeToStore, loadDocDataFromStore, undoTellFromStore, type DocData, type TellCommitSnapshot } from "../lib/applyTell";
+import { gaveFacts } from "../code/build";
 import type { Failure, MakeResult, PaintedLine, TellResult } from "../lib/api";
 import { collectDocNames } from "../lib/people";
 import { answerLookup } from "../logic/lookup";
@@ -717,7 +718,17 @@ export class ShopTalk {
       design: undefined,
       ...(heard.missed ? { unused: [...(res.tell?.unused ?? []), this.words.missed] } : {}),
     };
-    this.pending = addStep(startPending(id, doc, await loadDocDataFromStore(id, doc)), reply, this.now());
+    const existingData = await loadDocDataFromStore(id, doc);
+    const hasExisting = Object.values(existingData).some((b) => b.records.length > 0);
+    const hasPreset = partsOf(doc).some((p) => {
+      const s = p.spec as { people?: unknown[]; items?: unknown[]; kind?: string };
+      return s.kind === "timer" || (Array.isArray(s.people) && s.people.length > 0) || (Array.isArray(s.items) && s.items.length > 0);
+    });
+    if (!this.io.sample && !hasExisting && reply.rows.length === 0 && !hasPreset && gaveFacts(heard.text)) {
+      this.fail({ code: "HEARD_LITTLE" }, heard.text, this.words.notSaved);
+      return false;
+    }
+    this.pending = addStep(startPending(id, doc, existingData), reply, this.now());
     this.set({ phase: "open", app: { id, doc }, lang: doc.lang, data: this.pending.data, saved: false, caption: null, canAdd: false });
     this.io.sound("shutter");
     this.io.onAppId(id, doc);
