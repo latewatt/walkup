@@ -124,6 +124,19 @@ const CSP_HEADER = [
   "worker-src 'self'",
 ].join("; ");
 
+export const RUNNER_CSP_HEADER = [
+  "default-src 'none'",
+  "script-src 'unsafe-inline'",
+  "style-src 'unsafe-inline'",
+  "img-src data: blob:",
+  "font-src data:",
+  "media-src data: blob:",
+  "connect-src 'none'",
+  "form-action 'none'",
+  "base-uri 'none'",
+  "frame-ancestors 'self'",
+].join("; ");
+
 const STATIC_MIME: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
   ".js": "application/javascript; charset=utf-8",
@@ -461,15 +474,16 @@ export function createServerApp(options: ServerOptions = {}): Hono {
   // Global security headers & no-cache on /api
   app.use("*", async (c, next) => {
     await next();
+    const isRunner = c.req.path === "/run.html";
     c.header("X-Content-Type-Options", "nosniff");
-    c.header("X-Frame-Options", "DENY");
+    c.header("X-Frame-Options", isRunner ? "SAMEORIGIN" : "DENY");
     c.header("Referrer-Policy", "no-referrer");
     c.header(
       "Permissions-Policy",
       "microphone=(self), camera=(self), geolocation=()",
     );
     c.header("Cross-Origin-Opener-Policy", "same-origin");
-    c.header("Content-Security-Policy", CSP_HEADER);
+    c.header("Content-Security-Policy", isRunner ? RUNNER_CSP_HEADER : CSP_HEADER);
     if (c.req.path.startsWith("/api/") || c.req.path === "/api") {
       c.header("Cache-Control", "no-store, no-cache, must-revalidate");
       c.header("Pragma", "no-cache");
@@ -1759,6 +1773,10 @@ export function createServerApp(options: ServerOptions = {}): Hono {
           } else if (reqPath === "/sw.js") {
             headers["Cache-Control"] = "no-cache";
             headers["Service-Worker-Allowed"] = "/";
+          } else if (reqPath === "/run.html") {
+            headers["Cache-Control"] = "public, max-age=3600";
+            headers["X-Frame-Options"] = "SAMEORIGIN";
+            headers["Content-Security-Policy"] = RUNNER_CSP_HEADER;
           } else {
             headers["Cache-Control"] = "public, max-age=3600";
           }

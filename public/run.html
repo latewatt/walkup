@@ -1,0 +1,25 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+</head>
+<body>
+<script>
+(function () {
+  var loaded = false;
+  function onMessage(e) {
+    if (loaded || e.source !== window.parent) return;
+    var d = e.data;
+    if (!d || d.type !== "walkup:load" || typeof d.html !== "string") return;
+    loaded = true;
+    window.removeEventListener("message", onMessage);
+    document.open();
+    document.write(d.html);
+    document.close();
+  }
+  window.addEventListener("message", onMessage);
+})();
+</script>
+</body>
+</html>
