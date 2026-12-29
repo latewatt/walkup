@@ -21,7 +21,7 @@ import type { UseLookup } from "../use-types";
 import { Said, type HearFn } from "./said";
 import { buildSayBack } from "./sayback";
 import type { PromptName } from "./voice";
-import { getShopWords } from "./words";
+import { getShopWords, alreadyPaid } from "./words";
 
 /** How long somebody may think before the app asks "anything else?" */
 export const ASK_MORE_MS = 4000;
@@ -79,6 +79,8 @@ export interface ShopIo {
   sample?: boolean;
 }
 
+/** A tick, a button or an option, and money that was paid */
+const WANTS_TICK_RE = /(?=.*(?:\b(?:tick|button|option|mark|toggle)\b|टिक|बटन|ऑप्शन|বোতাম|টিক|বাটন|બટન|ટિક|ਬਟਨ|ਟਿਕ|பட்டன்|டிக்|బటన్|టిక్|ಬಟನ್|ಟಿಕ್|ബട്ടൺ|ടിക്ക്|ବଟନ|ଟିକ୍))(?=.*(?:\b(?:paid|settle\w*|payment|money|fees?)\b|पैस|पैसे|টাকা|পয়সা|પૈસા|ਪੈਸ|பணம்|காசு|డబ్బు|ಹಣ|ದುಡ್ಡು|പണം|രൂപ|ଟଙ୍କା|ପଇସା))/iu;
 /** Not only today */
 const IN_ALL: Record<string, string> = { en: "In all", hi: "अब तक कुल", mr: "आतापर्यंत एकूण", bn: "এখন পর্যন্ত মোট", gu: "અત્યાર સુધી કુલ", pa: "ਹੁਣ ਤੱਕ ਕੁੱਲ", ta: "இதுவரை மொத்தம்", te: "ఇప్పటివరకు మొత్తం", kn: "ಇಲ್ಲಿಯವರೆಗೆ ಒಟ್ಟು", ml: "ഇതുവരെ ആകെ", od: "ଏପର୍ଯ୍ୟନ୍ତ ମୋଟ" };
 
@@ -682,6 +684,10 @@ export class ShopTalk {
     }
     reply = fillStillOwed(app.doc, data, reply);
     if (!reply.design && reply.rows.length === 0 && reply.renames.length === 0) {
+      // "Give me a button for who has paid", in a running account that takes "Ravi paid" already
+      const running = partsOf(app.doc).some((p) => p.spec.kind === "balance");
+      const owing = running && WANTS_TICK_RE.test(heard.text) ? this.names(app.doc, data).find((n) => (owedBy(app.doc, data, n) ?? 0) > 0) : undefined;
+      if (owing) return this.speakPlain(alreadyPaid(app.doc.lang, owing));
       const text = reply.ask ?? this.words.cannotUse(short(reply.unused?.[0] ?? heard.text));
       return this.speak(text, prepareTextForBulbul(text, this.state.lang, this.now()), res.voice);
     }

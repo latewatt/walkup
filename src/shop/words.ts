@@ -436,3 +436,19 @@ export function startLang(): string {
   }
   return "hi-IN";
 }
+
+/** They ask for a "paid" button where saying it is enough */
+const ALREADY_PAID: Record<string, (name: string) => string> = {
+  en: (n) => `It already does that. Say: ${n} paid.`,
+  hi: (n) => `यह पहले से है। बस बोलिए: ${n} ने पैसे दे दिए।`,
+  kn: (n) => `ಇದು ಈಗಾಗಲೇ ಇದೆ. ಹೇಳಿ: ${n} ಹಣ ಕೊಟ್ಟರು.`,
+  ta: (n) => `இது ஏற்கனவே இருக்கு. சொல்லுங்க: ${n} பணம் கொடுத்தாச்சு.`,
+  te: (n) => `ఇది ఇప్పటికే ఉంది. ఇలా చెప్పండి: ${n} డబ్బు ఇచ్చారు.`,
+  bn: (n) => `এটা আগে থেকেই আছে। শুধু বলুন: ${n} টাকা দিয়েছে।`,
+  mr: (n) => `हे आधीच आहे. फक्त म्हणा: ${n} ने पैसे दिले.`,
+  gu: (n) => `આ પહેલેથી છે. બસ બોલો: ${n} એ પૈસા આપ્યા.`,
+  ml: (n) => `ഇത് ഇപ്പോൾ തന്നെ ഉണ്ട്. പറയൂ: ${n} പണം തന്നു.`,
+  pa: (n) => `ਇਹ ਪਹਿਲਾਂ ਹੀ ਹੈ। ਬੱਸ ਬੋਲੋ: ${n} ਨੇ ਪੈਸੇ ਦੇ ਦਿੱਤੇ।`,
+  od: (n) => `ଏହା ଆଗରୁ ଅଛି। କୁହନ୍ତୁ: ${n} ଟଙ୍କା ଦେଲେ।`,
+};
+export const alreadyPaid = (lang: string, name: string): string => (ALREADY_PAID[lang.slice(0, 2)] ?? ALREADY_PAID.en!)(name);
