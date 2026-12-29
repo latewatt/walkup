@@ -3,7 +3,7 @@
 Say what you need to track in your own language. Walkup makes a working phone app with your first entries already filled in.<br>
 It’s for shopkeepers, landlords, families and tutors in India who don’t use a computer.
 
-![Walkup: live water-bottle app built by voice inside the laptop view](docs/walkup-new.png)
+![Walkup: ten different apps made by talking across ten languages](docs/walkup-new.png)
 
 [Open Walkup](https://saywalkup.vercel.app)
 
@@ -49,7 +49,9 @@ In the smaller run, two record slots didn’t apply and a spending cap cut one c
 
 **Live voice tests (29 Dec 2026)** — Tested live by voice in headless Chrome on the local build:
 - **11/11 voice checks passed:** tenants example (free, zero paid API calls), silence (no app built, asked to repeat), Spanish & French (rejected with the 11-language list spoken aloud in English), impossible request (auto-WhatsApp + live gold prices refused in one sentence with a local alternative offered), joke request (refused with a local alternative offered), 2.5 s mid-sentence pause water-bottle request (waited through the pause and built the full app with all 3 customers), and short messy requests in Hindi, Tamil, Bengali, and English (all 4 built working apps).
-- **Screen checks passed:** 1280×720, 1440×900, 1920×1080, 360×740, and 390×844 verified in both Chrome and WebKit with zero horizontal overflow or console errors; built 1 app by voice inside the laptop phone (`पानी की बोतल`) and 1 at phone size (`चाय समोसा उधार`).
+- **6/6 diverse voice apps passed in real Google Chrome:** water bottles in Hindi (Khata split-totals & customer cards, 1.35 s check), tenants example (Khata old engine, free), grandmother's medicines in Marathi (extra-large calm sage checklist by time of day, no advice, 8.1 s total / 0.42 s check), exam study in Hindi (marigold inline SVG progress ring, 0.84 s check), gully cricket in English (navy stadium facing scoreboard, 1.57 s check), and shop attendance in Tamil (indigo 2-column people grid, 1.16 s check).
+
+![Six different Walkup apps built by voice side by side](docs/walkup-six-apps.png)
 
 ## What gets sent where
 
