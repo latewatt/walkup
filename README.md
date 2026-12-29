@@ -59,11 +59,21 @@ In the smaller run, two record slots didn’t apply and a spending cap cut one c
 | Walkup server | Forwards requests in memory. It never logs or stores recordings, transcripts or records. Short links store the design or HTML. |
 | Sarvam | Receives audio, text and app context as needed. HTML voice actions and questions can include the screen and all saved data. JSON requests can include names and pending corrections. Speech synthesis receives answers and reminder details. |
 
-<!-- REAL_CHROME_SPEED_HERE -->
+## Speed
+
+Measured in real installed Google Chrome (360×740 viewport, without headless or anti-throttling flags) on the water-bottle request spoken aloud three times:
+
+| Run | Writing | Checking on phone | Opening (total) | Notes |
+| --- | ---: | ---: | ---: | --- |
+| 1 | 20.2 s | 1.31 s | 23.3 s | Included 1 automatic repair pass |
+| 2 | 10.7 s | 0.56 s | 13.1 s | First try |
+| 3 | 10.7 s | 0.56 s | 13.1 s | First try |
+
+The hidden checker runs inside the viewport (`opacity: 0`, `pointer-events: none`, `z-index: -1`) so Chrome does not throttle it (~0.56 s per check vs 15 s+ off-screen). Voice questions answer in ~5.4 s (read-only), a voice change rebuilds and checks in ~8.2 s (0.54 s check), and the built-in tenants example opens in ~18 s for free.
 
 ## Known limits
 
-- HTML builds took 20–35 seconds on desktop. Building and voice need internet.
+- HTML builds take ~13 s on the first try (or ~23 s if one repair pass is needed) in real Chrome. Building and voice need internet.
 - Clearing browser data loses records. iPhone Safari may evict them after seven days without use.
 - Walkup can’t auto-send WhatsApp messages, fetch live prices or book services — it says what it can’t do in one sentence and offers the nearest local tracker instead. For medicines, it only records what you say and never gives advice. The Document AI photo reader is off.
 - Live daily limits are ₹30 and 20 apps per device cookie, ₹100 per IP and ₹120 overall. When a limit is reached or Sarvam is unavailable, Walkup says so plainly and offers the free built-in example.
