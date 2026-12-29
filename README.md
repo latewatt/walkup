@@ -20,23 +20,30 @@ Languages: Hindi, English, Tamil, Telugu, Kannada, Malayalam, Bengali, Marathi, 
 
 ## Test results
 
-Measured on 28 December 2026. Test voices were generated, then mixed with street noise. No recordings of real people were used.
+**30 unseen requests, by voice, run once: 21 of 30 got the right first app. 1 of 30 got every step right.**
 
-| Test | Typed | Spoken, with noise |
-|---|---|---|
-| 25 requests in 10 languages (no Odia), checked by using the finished app | 23 of 25 | 22 of 25 (earlier the same day) |
-| 9 requests that used to fail | 9 of 9 | 9 of 9 (earlier the same day) |
-| Changing an app that already has records | 18 of 20 | 5 of 5 of those also done by voice |
-| Changes where records are easy to lose | 11 of 12 | not run |
-| 30 new lines spoken to a finished app: records, questions, corrections | not run | 29 of 30, then 30 of 30 after a fix |
+Measured on 29 December 2026, on the real page. Another AI model invented 30 people with ordinary, rambling, half-explained requests in 11 languages. We had not looked at them before the run. They are simulated and are not users. Generated voices spoke every line, and most had street noise added. Each person asked for an app, told it two things, asked it a question and asked for a change. Another model judged each step, strictly: one early mistake usually sinks the steps after it.
 
-The same request can come out differently each time, so typed runs of the 25 have scored 23 or 24. The saved results file is a run that scored 24. The 23 is newer, after we rebuilt how long requests are handled.
+| Step | Right | Partly | Wrong |
+|---|---|---|---|
+| The first app | 21 | 4 | 5 |
+| First thing told to it | 24 | 2 | 4 |
+| Second thing told to it | 13 | 5 | 12 |
+| A question | 8 | 2 | 20 |
+| Changing the app | 2 | 13 | 15 |
 
-**A harder test did much worse.** We had another AI model invent 30 people with unusual jobs and rambling requests. We ran 12 of them by voice through the real page, from first request to reopening the app. Only 4 of the 12 got a right first app, and 2 got a right answer at the end. We fixed the causes we found, but we have not run the whole set by voice again. These people are simulated. They are not users. The rounds are described in [eval/strangers.md](eval/strangers.md).
+The gap between 21 and 8 is the honest picture: a good app often opens, and then goes wrong in use. The two most common causes were a line it had misheard, and counting "45 rose plants" as one entry. After the run we fixed the counting and four other causes of wrong numbers. We checked those fixes with tests and by typing some of the failed lines again. The 30 were not run again, so the table describes the version before the fixes. Every case is in [eval/strangers.md](eval/strangers.md).
 
-Speed, on one computer: a typed request takes about 0.9 seconds and a spoken one 1.6 to 2.0. After you ask an app a question in English, the answer shows in about 0.3 seconds and is heard in about 0.7. The slowest we measured was 1.1 seconds. We have not timed spoken answers in the other languages.
+Other checks on the voice version:
 
-You can check the typed results in [eval/results2.md](eval/results2.md), the app changes in [eval/change-results.json](eval/change-results.json) and the voice lines in [eval/use/results-fresh.json](eval/use/results-fresh.json).
+| Test | Result |
+|---|---|
+| Written requests with people and money, 4 languages | 27 of 28 before the last fixes. After them, 22 of 22; the other 6 were not run again |
+| Saved app designs from testing, opened in the new look | 980 of 980 |
+
+**Speed.** In 8 spoken tests in Hindi, Tamil, Kannada and English, with noise and long pauses, the app opened 6 to 10 seconds after the last word. About 4 of those are deliberate: it waits and asks "anything else?". Say "that's all" and it opens in 1 to 3 seconds. Timed on a computer, not on a phone.
+
+Results from the earlier version, with typed requests and forms, are in [eval/results2.md](eval/results2.md), [eval/change-results.json](eval/change-results.json) and [eval/use/results-fresh.json](eval/use/results-fresh.json).
 
 ## What each Sarvam product does
 
@@ -70,6 +77,9 @@ The model never writes code. It fills in a form.
 
 ## Limits
 
+- Changing an app by voice is the weakest part. It often adds an empty box, or says it didn't understand, instead of doing what you meant.
+- It sometimes mishears a number, like 90 for 95. It says every amount back before saving, so listen before you say yes.
+- A day you mention, like "on Tuesday", is lost if the app has no place for dates.
 - A right-looking app can still be wrong. Requests with two jobs in one, or money that differs per person, are the weakest. Check the first few totals yourself.
 - It works on one phone. It can't share records or look things up on the internet, and it never sends a message by itself.
 - The QR code only asks for money. Walkup can't see whether it arrived, so you tell it.
@@ -77,7 +87,6 @@ The model never writes code. It fills in a form.
 - The code can also read a photo of a paper page with Sarvam's Document AI. We never got to try it on a real handwritten page, so its button is switched off.
 - Reminders and timers need the screen open.
 - Making or talking to an app needs the internet.
-- Odia, Punjabi and Marathi records are misheard more often than the others in our tests.
 - Recordings can be up to 2 minutes. Each visitor can spend ₹30 a day, and all visitors together ₹100.
 
 ## Setup
