@@ -4,7 +4,27 @@ import { useCallback, useEffect, useState } from "preact/hooks";
 import "./renderer/styles.css";
 import "./moment.css";
 import { fetchPublicOrigin } from "./lib/api";
+import { LaptopFrame } from "./shop/LaptopFrame";
 import { lastApp, ShopScreen } from "./shop/ShopScreen";
+
+const LAPTOP_QUERY = "(min-width: 900px)";
+
+function useIsLaptop(): boolean {
+  const [laptop, setLaptop] = useState(() =>
+    typeof window !== "undefined" && typeof window.matchMedia === "function"
+      ? window.matchMedia(LAPTOP_QUERY).matches
+      : false,
+  );
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const mq = window.matchMedia(LAPTOP_QUERY);
+    const onChange = () => setLaptop(mq.matches);
+    onChange();
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
+  return laptop;
+}
 
 function parseAppRoute(pathname: string): string | null {
   const match = /^\/a\/([^/]+)\/?$/.exec(pathname);
@@ -12,6 +32,7 @@ function parseAppRoute(pathname: string): string | null {
 }
 
 function App() {
+  const isLaptop = useIsLaptop();
   // The screen itself moves the address on when an app is made, so each real move gets a fresh screen
   const [place, setPlace] = useState(() => {
     const last = window.location.pathname === "/" ? lastApp() : null;
@@ -44,7 +65,10 @@ function App() {
     }
   }, []);
 
-  return <ShopScreen key={place.visit} appId={parseAppRoute(place.pathname)} publicOrigin={publicOrigin} onNavigate={navigate} />;
+  const screen = (
+    <ShopScreen key={place.visit} appId={parseAppRoute(place.pathname)} publicOrigin={publicOrigin} onNavigate={navigate} />
+  );
+  return isLaptop ? <LaptopFrame>{screen}</LaptopFrame> : screen;
 }
 
 // Register offline service worker in production builds

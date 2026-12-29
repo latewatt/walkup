@@ -34,9 +34,10 @@ export function Shutter({
     if (!el) return;
     const fit = () => {
       el.style.fontSize = "";
-      const wide = el.firstElementChild!.getBoundingClientRect().width;
+      const child = el.firstElementChild as HTMLElement | null;
+      const wide = child ? child.offsetWidth || child.getBoundingClientRect().width : 0;
       const room = el.clientWidth - 24;
-      if (wide > room) el.style.fontSize = `${Math.floor((parseFloat(getComputedStyle(el).fontSize) * room) / wide)}px`;
+      if (wide > room && room > 0) el.style.fontSize = `${Math.floor((parseFloat(getComputedStyle(el).fontSize) * room) / wide)}px`;
     };
     fit();
     void document.fonts?.load('800 100px Anek', word).then(fit, fit);
