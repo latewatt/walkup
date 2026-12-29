@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { withFillableAmount, withSomeTotal } from "../server/fit.js";
-import { countedOnce, daySaid, keepsEveryBill, moneyOnItsSide, totalOfAll, leftAsked, nearDaySaid, sizeIsNoRow, stillAhead, withStock } from "../server/count.js";
+import { countedOnce, daySaid, keepsEveryBill, moneyOnItsSide, totalOfAll, leftAsked, nearDaySaid, newTarget, noDayMadeUp, sizeIsNoRow, stillAhead, withStock } from "../server/count.js";
 import { answerLookup } from "../src/logic/lookup.js";
 import { matchKnownName } from "../src/logic/names.js";
 import { pickSpokenName } from "../src/shop/talk.js";
@@ -248,4 +248,22 @@ it("cab on Monday and petrol on Wednesday add up", () => {
   const records = [{ id: "a", created: now.getTime(), values: { cab: 760 } }, { id: "b", created: now.getTime(), values: { petrol: 540 } }];
   expect(answerLookup(book, { records, settings: {} } as never, { what: "total" }, now)).toMatchObject({ value: 1300 });
   expect(keepsEveryBill(trip, "work out half of cab plus petrol").kind).toBe("formula");
+});
+
+it("a target where there was none is a target, and no minutes done", () => {
+  const walk = spec({ lang: "hi-IN", fields: [{ id: "minutes", label: "मिनट", type: "number", required: false }], totals: [{ id: "all", label: "कुल मिनट", op: "sum", plus: ["minutes"], minus: [], period: "all" }] });
+  const doc = newTarget(walk, "हर दिन का 30 minute का target रख दो ताकि पता चले आज पूरा हुआ कि नहीं।") as AppSpec;
+  expect(doc.settings[0]).toMatchObject({ label: "लक्ष्य", value: 30 });
+  expect(doc.totals.find((t) => t.id === doc.goal!.of)).toMatchObject({ period: "today", plus: ["minutes"] });
+  expect(newTarget(walk, "आज 25 minute सैर करी।")).toBeNull();
+  expect((newTarget(walk, "Set a target of 500 minutes") as AppSpec).goal).toEqual({ of: "all", target: "target" });
+});
+
+it("a day nobody said is not written down", () => {
+  const desk = spec({ fields: [{ id: "who", label: "Who", type: "person", required: false }, { id: "back", label: "Return by", type: "date", required: false }] });
+  const after = (back: string, said: string, lang = "en-IN") => { const rows: TellRow[] = [{ part: "main", mode: "add", values: { who: "Deepak", back } }]; noDayMadeUp(rows, { ...desk, lang } as AppSpec, said, "2026-12-29", /tomorrow|jan/i.test(said)); return rows[0]!.values.back; };
+  expect(after("2027-01-29", "Handed 7 laptop chargers to Deepak for onboarding.")).toBeUndefined();
+  for (const said of ["Deepak returns it on the 29th", "Deepak returns it next month", "Deepak returns it on Friday", "back by 29 Jan"]) expect(after("2027-01-29", said)).toBe("2027-01-29");
+  expect(after("2026-12-22", "போன வாரம் Mohan 4 session முடிச்சாச்சு", "ta-IN")).toBe("2026-12-22");
+  expect(after("2026-12-29", "Handed 7 chargers to Deepak")).toBe("2026-12-29");
 });

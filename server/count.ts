@@ -149,6 +149,49 @@ export function targetSaid(doc: AppDoc | null, text: string): AppDoc | null {
   return next.ok ? next.value : null;
 }
 
+const TARGET = { en: "Target", hi: "लक्ष्य", mr: "लक्ष्य", bn: "লক্ষ্য", gu: "લક્ષ્ય", pa: "ਟੀਚਾ", ta: "இலக்கு", te: "లక్ష్యం", kn: "ಗುರಿ", ml: "ലക്ഷ്യം", od: "ଲକ୍ଷ୍ୟ" };
+const TODAY = { en: "Today", hi: "आज", mr: "आज", bn: "আজ", gu: "આજે", pa: "ਅੱਜ", ta: "இன்று", te: "ఈరోజు", kn: "ಇಂದು", ml: "ഇന്ന്", od: "ଆଜି" };
+
+/**
+ * "Keep a target of 30 minutes a day" where no target was thought of was written down as 30 more minutes done.
+ * A list that adds up one number gets the target it was asked for. Anything less plain goes to the model.
+ */
+export function newTarget(doc: AppDoc | null, text: string): AppDoc | null {
+  if (!doc || isPartsApp(doc) || doc.goal || doc.kind !== "list" || doc.settings.length > 5) return null;
+  const typed = doc.fields.filter((f) => (f.type === "number" || f.type === "money") && f.formula === undefined);
+  const box = typed[0];
+  if (typed.length !== 1 || !box || doc.settings.some((s) => s.id === "target") || doc.totals.some((t) => t.id === "target_sum")) return null;
+  const period = DAILY_NOT_TARGET_RE.test(text) ? ("today" as const) : ("all" as const);
+  const sum = doc.totals.find((t) => t.op === "sum" && t.period === period && t.where === undefined && t.minus.length === 0 && t.plus.length === 1 && t.plus[0] === box.id);
+  if (!sum && doc.totals.length > 3) return null;
+  const next = parseSpec({
+    ...doc,
+    settings: [...doc.settings, { id: "target", label: at(TARGET, doc.lang), type: box.type, value: null }],
+    totals: sum ? doc.totals : [{ id: "target_sum", label: period === "today" ? at(TODAY, doc.lang) : at(TOTAL, doc.lang), op: "sum", plus: [box.id], minus: [], period }, ...doc.totals],
+    goal: { of: sum?.id ?? "target_sum", target: "target" },
+  });
+  return next.ok ? targetSaid(next.value, text) : null;
+}
+
+const SOME_TIME_RE = /\b(?:weeks?|months?|years?|days?|ago|next|last|tonight|night|evening|morning|end|by|till|until|christmas|diwali|pongal|eid|holi)\b|हफ|सप्ताह|आठवड|महीन|महिन|साल|वर्ष|दिन|दिवस|रात|शाम|सुबह|सकाळ|संध्याकाळ|வார|மாத|வருஷ|நாள்|ராத்திரி|காலை|மாலை|వార|నెల|సంవత్స|రోజు|రాత్రి|ఉదయ|సాయంత్ర|ವಾರ|ತಿಂಗಳ|ವರ್ಷ|ದಿನ|ರಾತ್ರಿ|ಬೆಳ|ಸಂಜೆ|ആഴ്ച|മാസ|വർഷ|ദിവസ|രാത്രി|രാവിലെ|വൈകു|সপ্তাহ|মাস|বছর|দিন|রাত|সকাল|বিকেল|সন্ধ্যা|અઠવાડ|મહિન|વર્ષ|દિવસ|રાત|સવાર|સાંજ|ਹਫ਼|ਹਫ|ਮਹੀਨ|ਸਾਲ|ਦਿਨ|ਰਾਤ|ਸਵੇਰ|ਸ਼ਾਮ|ସପ୍ତାହ|ମାସ|ବର୍ଷ|ଦିନ|ରାତି|ସକାଳ|ସନ୍ଧ୍ୟା/iu;
+
+/** "Handed 7 chargers to Deepak" came with a day to bring them back, a month from now. A day nobody said is not written down. */
+export function noDayMadeUp(rows: TellRow[], doc: AppDoc, text: string, today: string, saysADay: boolean): void {
+  const t = text.normalize("NFC");
+  if (saysADay || namesAWeekday(t) || SOME_TIME_RE.test(t) || nearDaySaid(t, doc.lang, today)) return;
+  const said = extractNumbersFromTranscript(t);
+  for (const p of partsOf(doc)) {
+    for (const f of p.spec.fields.filter((x) => x.type === "date" && x.formula === undefined)) {
+      for (const r of rows) {
+        const v = r.values[f.id];
+        if (r.part !== p.id || typeof v !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(v) || v === today || said.has(Number(v.slice(8)))) continue;
+        delete r.values[f.id];
+        if (r.unsure) r.unsure = r.unsure.filter((u) => u !== f.id);
+      }
+    }
+  }
+}
+
 const WRONG_NAME_RE = /\b(?:not|no|wrong|sorry|rename|change|name is|correct|actually|spell\w*)\b|नहीं|नही|नाही|ग़लत|गलत|चूक|चुक|बदल|नाम|नाव|இல்ல|தப்பு|மாத்|பெயர்|பேரு|కాదు|తప్పు|మార్చ|పేరు|ಅಲ್ಲ|ತಪ್ಪು|ಬದಲ|ಹೆಸರು|അല്ല|തെറ്റ|മാറ്റ|പേര്|না(?![\p{L}\p{M}])|নয়|ভুল|বদল|নাম|નહીં|નહિ|ખોટ|બદલ|નામ|ਨਹੀਂ|ਗਲਤ|ਬਦਲ|ਨਾਂ|ਨਾਮ|ନୁହେଁ|ଭୁଲ|ବଦଳ|ନାମ|ନାଁ/iu;
 const ONE_MORE_RE = /\b(?:also|too|add|as well|include)\b|भी(?![\p{L}\p{M}])|जोड़|जोड|पण(?![\p{L}\p{M}])|சேர்|యాడ్|చేర్చ|కూడా|ಸೇರಿಸ|ಕೂಡ|ചേർ|കൂടി|(?:টা|ও)(?=\s)[^.]*(?:ঢুক|যোগ)|যোগ|ઉમેર|પણ|ਵੀ|ਜੋੜ|ଯୋଡ/iu;
 
@@ -188,6 +231,7 @@ export function keepsEveryBill(spec: AppSpec, text: string): AppSpec {
 
 const LEFT_RE = /\b(?:left|remain\w*|stock)\b|बच[ेाी]|बाकी|बाक़ी|शिल्लक|उरल|स्टॉक|மிச்ச|மீதி|பாக்கி|மீந்|ஸ்டாக்|మిగిలి|మిగల|స్టాక్|ಉಳಿದ|ಉಳಿದಿ|ಸ್ಟಾಕ್|ബാക്കി|മിച്ച|സ്റ്റോക്ക്|বাকি|স্টক|বেঁচে|બાકી|બચ્|સ્ટોક|ਬਚ|ਬਾਕੀ|ਸਟਾਕ|ବାକି|ବଳି|ଷ୍ଟକ/iu;
 const DAILY_RE = /\b(?:daily|every day|a day|per day|target|goal)\b|रोज़|रोज|हर दिन|दररोज|தினமும்|ஒரு நாளை|రోజుకు|రోజూ|ದಿನಕ್ಕೆ|ದಿನಾ|ദിവസവും|ദിവസം|রোজ|দিনে|રોજ|દિવસમાં|ਰੋਜ਼|ਦਿਨ ਵਿੱਚ|ଦିନକୁ|ପ୍ରତିଦିନ/iu;
+const DAILY_NOT_TARGET_RE = /\b(?:daily|every day|a day|per day)\b|रोज़|रोज|हर दिन|हर रोज|दररोज|தினமும்|ஒரு நாளை|రోజుకు|రోజూ|ದಿನಕ್ಕೆ|ದಿನಾ|ദിവസവും|ദിവസം|রোজ|দিনে|રોજ|દિવસમાં|ਰੋਜ਼|ਦਿਨ ਵਿੱਚ|ଦିନକୁ|ପ୍ରତିଦିନ/iu;
 const TAKEN_RE = /taken|used|sold|out\b|निकल|इस्तेमाल|बिक|वापर|गेले|எடுத்|பயன்|యూజ్|తీసి|వాడి|ತೆಗೆ|ಬಳಸ|എടുത്ത|ഉപയോഗ|ব্যবহার|নিয়ে|વાપર|કાઢ|ਵਰਤ|ਕੱਢ|ବ୍ୟବହାର|ନେଇ/iu;
 const STOCK: Record<string, readonly [string, string, string]> = {
   en: ["Put in", "Taken out", "Left"], hi: ["आए", "निकले", "बचे"], mr: ["आले", "गेले", "उरले"], bn: ["এল", "গেল", "বাকি আছে"], gu: ["આવ્યા", "ગયા", "બાકી"], pa: ["ਆਏ", "ਗਏ", "ਬਚੇ"],

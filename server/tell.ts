@@ -29,7 +29,7 @@ import { plainList, plainMoney } from "./plain-list.js";
 import { withoutRecords } from "./redact.js";
 import { GROUP_RE, isPayWord, isTopic, leftOut, NOT_PAID_RE as UNPAID_RE, PAID_RE, sideSaid, squareWithWords, WAGE_RE, saysADay, withoutUnsaidProduct, withRoomForWords, leftUnsaid, aboutSomebody, cleanRows, hourSaid, smallLeft } from "./settle.js";
 import { earnsAndSpends, fitToWords, splitPartPayment } from "./fit.js";
-import { countedOnce, countThings, daySaid, leftAsked, moneyOnItsSide, onlyMeantRenames, sizeIsNoRow, stillAhead, stockSide, targetSaid, totalOfAll, weekdaySaid } from "./count.js";
+import { countedOnce, countThings, daySaid, leftAsked, moneyOnItsSide, newTarget, noDayMadeUp, onlyMeantRenames, sizeIsNoRow, stillAhead, stockSide, targetSaid, totalOfAll, weekdaySaid } from "./count.js";
 import { kindOf, type AskedPart } from "./kind.js";
 import { inferLangFromTranscript, isGenuineCannotRequest, textToReply, wholeSpokenNumbers } from "./understand.js";
 import { asHeard, extractJsonObject, pickTimerPreset, resolveNameWithSafety, textToUseAction, validateUseAction, wasTextSaid } from "./use.js";
@@ -2217,6 +2217,7 @@ export async function tellFirst(opts: Parameters<typeof designFirst>[0], simple:
     stockSide(res.rows, res.newDoc, opts.text);
     weekdaySaid(res.rows, res.newDoc, opts.text, opts.today);
     stillAhead(res.rows, res.newDoc, opts.text, opts.today);
+    noDayMadeUp(res.rows, res.newDoc, opts.text, opts.today, saysADay(opts.text));
     res.newDoc = daySaid(res.rows, res.newDoc, opts.text, opts.today) ?? res.newDoc;
     res.newDoc = countThings(res.rows, res.newDoc, opts.text, []) ?? res.newDoc;
     res.newDoc = totalOfAll(res.newDoc) ?? res.newDoc;
@@ -2311,7 +2312,7 @@ async function designFirst(
  * what was told and not asked for as a change is written down, and an app without a place for it gets one.
  */
 export async function tellOn(opts: Parameters<typeof tell>[0]): Promise<TellResult> {
-  const target = targetSaid(opts.doc, opts.text);
+  const target = targetSaid(opts.doc, opts.text) ?? newTarget(opts.doc, opts.text);
   if (target) return { newDoc: target, rows: [], renames: [], did: [], costInr: 0, calls: 0 };
   const res = await tellBest(opts);
   let doc = res.newDoc ?? opts.doc;
@@ -2336,6 +2337,7 @@ export async function tellOn(opts: Parameters<typeof tell>[0]): Promise<TellResu
   stockSide(res.rows, doc, opts.text);
   weekdaySaid(res.rows, doc, opts.text, opts.today);
   stillAhead(res.rows, doc, opts.text, opts.today);
+  noDayMadeUp(res.rows, doc, opts.text, opts.today, saysADay(opts.text));
   const dayed = daySaid(res.rows, doc, opts.text, opts.today);
   if (dayed) doc = res.newDoc = dayed;
   const counted = countThings(res.rows, doc, opts.text, opts.hasRecords);
