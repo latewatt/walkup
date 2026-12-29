@@ -4,7 +4,7 @@ import {
   type UiLang,
 } from "../renderer/strings.js";
 
-export interface ShopWords {
+export interface ShopWords extends Shell {
   talk: string;
   tellMe: string;
   anythingElse: string;
@@ -292,6 +292,313 @@ const NEWER: Record<UiLang, Newer> = {
   },
 };
 
+/** The things people in all kinds of life keep track of. One tap puts the sentence in the typing sheet, ready to change. */
+export const IDEAS = ["medicine", "rent", "cricket", "milk", "exam", "turns"] as const;
+export type IdeaKey = (typeof IDEAS)[number];
+export interface Idea {
+  title: string;
+  prompt: string;
+}
+
+/** The words of the screens around every app. None of them is about shops or money, except the four states of an amount. */
+interface Shell {
+  headline: string;
+  subline: string;
+  tapSpeak: string;
+  speak: string;
+  sayMore: string;
+  hearing: string;
+  soFar: string;
+  yourApps: string;
+  tryOne: string;
+  moment: string;
+  due: string;
+  upcoming: string;
+  /** The same words `board.ts` starts a person's small line with, so the state is not said twice */
+  paid: string;
+  stillOwes: string;
+}
+
+const SHELL: Record<UiLang, Shell> = {
+  en: {
+    headline: "Say what you need to track",
+    subline: "Your app is built in seconds.",
+    tapSpeak: "Tap and speak",
+    speak: "Speak",
+    sayMore: "Say more",
+    hearing: "Listening",
+    soFar: "Written so far",
+    yourApps: "Your apps",
+    tryOne: "Try one of these",
+    moment: "One moment",
+    due: "Due",
+    upcoming: "Upcoming",
+    paid: "Paid",
+    stillOwes: "Still owes",
+  },
+  hi: {
+    headline: "जो याद रखना है, बस बोल दीजिए",
+    subline: "आपकी ऐप अभी बन जाएगी।",
+    tapSpeak: "दबाइए और बोलिए",
+    speak: "बोलिए",
+    sayMore: "और बोलिए",
+    hearing: "सुन रहा हूँ",
+    soFar: "अब तक लिखा",
+    yourApps: "आपकी ऐप्स",
+    tryOne: "इनमें से कोई आज़माइए",
+    moment: "एक मिनट",
+    due: "बाकी",
+    upcoming: "आगे",
+    paid: "दे दिया",
+    stillOwes: "अभी बाकी",
+  },
+  mr: {
+    headline: "जे लक्षात ठेवायचे आहे, ते फक्त बोला",
+    subline: "तुमचे अ‍ॅप लगेच तयार होईल.",
+    tapSpeak: "दाबा आणि बोला",
+    speak: "बोला",
+    sayMore: "आणखी बोला",
+    hearing: "ऐकत आहे",
+    soFar: "आतापर्यंत लिहिले",
+    yourApps: "तुमची अ‍ॅप्स",
+    tryOne: "यापैकी एक करून पाहा",
+    moment: "एक मिनिट",
+    due: "बाकी",
+    upcoming: "पुढे",
+    paid: "दिले",
+    stillOwes: "अजून बाकी",
+  },
+  bn: {
+    headline: "যা মনে রাখতে হবে, শুধু বলুন",
+    subline: "আপনার অ্যাপ এখনই তৈরি হয়ে যাবে।",
+    tapSpeak: "টিপুন আর বলুন",
+    speak: "বলুন",
+    sayMore: "আরও বলুন",
+    hearing: "শুনছি",
+    soFar: "এখন পর্যন্ত লেখা",
+    yourApps: "আপনার অ্যাপ",
+    tryOne: "এর একটা করে দেখুন",
+    moment: "এক মিনিট",
+    due: "বাকি",
+    upcoming: "সামনে",
+    paid: "দিয়েছে",
+    stillOwes: "এখনো বাকি",
+  },
+  gu: {
+    headline: "જે યાદ રાખવું છે, બસ બોલી દો",
+    subline: "તમારી એપ હમણાં જ બની જશે.",
+    tapSpeak: "દબાવો અને બોલો",
+    speak: "બોલો",
+    sayMore: "હજી બોલો",
+    hearing: "સાંભળું છું",
+    soFar: "અત્યાર સુધી લખ્યું",
+    yourApps: "તમારી એપ્સ",
+    tryOne: "આમાંથી એક અજમાવો",
+    moment: "એક મિનિટ",
+    due: "બાકી",
+    upcoming: "આગળ",
+    paid: "આપી દીધા",
+    stillOwes: "હજી બાકી",
+  },
+  pa: {
+    headline: "ਜੋ ਯਾਦ ਰੱਖਣਾ ਹੈ, ਬੱਸ ਬੋਲ ਦਿਓ",
+    subline: "ਤੁਹਾਡੀ ਐਪ ਹੁਣੇ ਬਣ ਜਾਵੇਗੀ।",
+    tapSpeak: "ਦਬਾਓ ਤੇ ਬੋਲੋ",
+    speak: "ਬੋਲੋ",
+    sayMore: "ਹੋਰ ਬੋਲੋ",
+    hearing: "ਸੁਣ ਰਿਹਾ ਹਾਂ",
+    soFar: "ਹੁਣ ਤੱਕ ਲਿਖਿਆ",
+    yourApps: "ਤੁਹਾਡੀਆਂ ਐਪਾਂ",
+    tryOne: "ਇਨ੍ਹਾਂ ਵਿੱਚੋਂ ਇੱਕ ਅਜ਼ਮਾਓ",
+    moment: "ਇੱਕ ਮਿੰਟ",
+    due: "ਬਾਕੀ",
+    upcoming: "ਅੱਗੇ",
+    paid: "ਦੇ ਦਿੱਤਾ",
+    stillOwes: "ਅਜੇ ਬਾਕੀ",
+  },
+  ta: {
+    headline: "நினைவில் வைக்க வேண்டியதை சொல்லுங்க",
+    subline: "உங்கள் ஆப் உடனே தயாராகிவிடும்.",
+    tapSpeak: "தட்டிப் பேசுங்க",
+    speak: "பேசுங்க",
+    sayMore: "இன்னும் சொல்லுங்க",
+    hearing: "கேட்கிறேன்",
+    soFar: "இதுவரை எழுதியது",
+    yourApps: "உங்கள் ஆப்கள்",
+    tryOne: "இதில் ஒன்றை முயற்சி பண்ணுங்க",
+    moment: "ஒரு நிமிடம்",
+    due: "பாக்கி",
+    upcoming: "அடுத்து",
+    paid: "கொடுத்தாச்சு",
+    stillOwes: "இன்னும் பாக்கி",
+  },
+  te: {
+    headline: "గుర్తుంచుకోవాల్సింది చెప్పండి, చాలు",
+    subline: "మీ యాప్ ఇప్పుడే తయారవుతుంది.",
+    tapSpeak: "నొక్కి మాట్లాడండి",
+    speak: "మాట్లాడండి",
+    sayMore: "ఇంకా చెప్పండి",
+    hearing: "వింటున్నాను",
+    soFar: "ఇప్పటిదాకా రాసింది",
+    yourApps: "మీ యాప్‌లు",
+    tryOne: "వీటిలో ఒకటి ప్రయత్నించండి",
+    moment: "ఒక్క నిమిషం",
+    due: "బాకీ",
+    upcoming: "తర్వాత",
+    paid: "ఇచ్చారు",
+    stillOwes: "ఇంకా బాకీ",
+  },
+  kn: {
+    headline: "ನೆನಪಿಡಬೇಕಾದದ್ದನ್ನು ಹೇಳಿ, ಸಾಕು",
+    subline: "ನಿಮ್ಮ ಆ್ಯಪ್ ಈಗಲೇ ಸಿದ್ಧವಾಗುತ್ತದೆ.",
+    tapSpeak: "ಒತ್ತಿ ಮಾತನಾಡಿ",
+    speak: "ಮಾತನಾಡಿ",
+    sayMore: "ಇನ್ನೂ ಹೇಳಿ",
+    hearing: "ಕೇಳುತ್ತಿದ್ದೇನೆ",
+    soFar: "ಇಲ್ಲಿಯವರೆಗೆ ಬರೆದದ್ದು",
+    yourApps: "ನಿಮ್ಮ ಆ್ಯಪ್‌ಗಳು",
+    tryOne: "ಇದರಲ್ಲಿ ಒಂದನ್ನು ಪ್ರಯತ್ನಿಸಿ",
+    moment: "ಒಂದು ನಿಮಿಷ",
+    due: "ಬಾಕಿ",
+    upcoming: "ಮುಂದೆ",
+    paid: "ಕೊಟ್ಟಿದ್ದಾರೆ",
+    stillOwes: "ಇನ್ನೂ ಬಾಕಿ",
+  },
+  ml: {
+    headline: "ഓർത്തുവെക്കേണ്ടത് പറഞ്ഞാൽ മതി",
+    subline: "നിങ്ങളുടെ ആപ്പ് ഉടൻ തയ്യാറാകും.",
+    tapSpeak: "അമർത്തി സംസാരിക്കൂ",
+    speak: "സംസാരിക്കൂ",
+    sayMore: "ഇനിയും പറയൂ",
+    hearing: "കേൾക്കുന്നു",
+    soFar: "ഇതുവരെ എഴുതിയത്",
+    yourApps: "നിങ്ങളുടെ ആപ്പുകൾ",
+    tryOne: "ഇതിലൊന്ന് പരീക്ഷിക്കൂ",
+    moment: "ഒരു നിമിഷം",
+    due: "ബാക്കി",
+    upcoming: "അടുത്തത്",
+    paid: "തന്നു",
+    stillOwes: "ഇനിയും ബാക്കി",
+  },
+  od: {
+    headline: "ଯାହା ମନେ ରଖିବାର ଅଛି, ଖାଲି କହିଦିଅନ୍ତୁ",
+    subline: "ଆପଣଙ୍କ ଆପ୍ ଏବେ ତିଆରି ହୋଇଯିବ।",
+    tapSpeak: "ଦବାଇ କୁହନ୍ତୁ",
+    speak: "କୁହନ୍ତୁ",
+    sayMore: "ଆହୁରି କୁହନ୍ତୁ",
+    hearing: "ଶୁଣୁଛି",
+    soFar: "ଏପର୍ଯ୍ୟନ୍ତ ଲେଖା",
+    yourApps: "ଆପଣଙ୍କ ଆପ୍",
+    tryOne: "ଏଥିରୁ ଗୋଟିଏ ଚେଷ୍ଟା କରନ୍ତୁ",
+    moment: "ଗୋଟିଏ ମିନିଟ୍",
+    due: "ବାକି",
+    upcoming: "ଆଗକୁ",
+    paid: "ଦେଇଛନ୍ତି",
+    stillOwes: "ଏବେ ବି ବାକି",
+  },
+};
+
+/** Not part of ShopWords, whose every word is one string */
+const IDEAS_IN: Record<UiLang, Record<IdeaKey, Idea>> = {
+  en: {
+    medicine: { title: "Morning & night medicines", prompt: "Make a list of my morning and night medicines. I tick each one when I take it." },
+    cricket: { title: "Sunday cricket score", prompt: "Keep the score of our Sunday cricket match. Two teams, with runs, wickets and overs." },
+    rent: { title: "Tenant rent & complaints", prompt: "I have two tenants, Ravi and Meena. Ravi's rent is 8000 and Meena's is 9500. Keep their rent and complaints." },
+    turns: { title: "Whose turn for chores", prompt: "Asha, Ravi and I take turns washing the dishes. Show whose turn it is today." },
+    exam: { title: "Daily exam study hours", prompt: "Write down how many hours I study each subject every day for my exam. Show the total for the week." },
+    milk: { title: "Daily milk delivery", prompt: "Write down how many litres of milk come every day. One litre is 60 rupees. Show the total for the month." },
+  },
+  hi: {
+    medicine: { title: "सुबह और रात की दवाइयाँ", prompt: "मेरी सुबह और रात की दवाइयों की लिस्ट बनाओ। जो दवा ले ली, उस पर टिक लगाना है।" },
+    cricket: { title: "संडे क्रिकेट का स्कोर", prompt: "हमारे संडे के क्रिकेट मैच का स्कोर रखो। दो टीमें, रन, विकेट और ओवर।" },
+    rent: { title: "किराया और शिकायतें", prompt: "मेरे दो किराएदार हैं, रवि और मीना। रवि का किराया 8000 है और मीना का 9500। किराया और शिकायतें लिखनी हैं।" },
+    turns: { title: "घर के काम में किसकी बारी", prompt: "आशा, रवि और मैं बारी-बारी से बर्तन धोते हैं। दिखाओ कि आज किसकी बारी है।" },
+    exam: { title: "रोज़ की पढ़ाई के घंटे", prompt: "परीक्षा के लिए मैं रोज़ हर विषय कितने घंटे पढ़ूँ, यह लिखना है। हफ़्ते का जोड़ भी दिखाओ।" },
+    milk: { title: "रोज़ का दूध", prompt: "रोज़ कितने लीटर दूध आया, यह लिखना है। एक लीटर 60 रुपये का है। महीने का जोड़ दिखाओ।" },
+  },
+  mr: {
+    medicine: { title: "सकाळ-रात्रीची औषधे", prompt: "माझ्या सकाळच्या आणि रात्रीच्या औषधांची यादी बनवा. जे औषध घेतले त्यावर टिक करायची आहे." },
+    cricket: { title: "रविवारच्या क्रिकेटचा स्कोअर", prompt: "आमच्या रविवारच्या क्रिकेट मॅचचा स्कोअर ठेवा. दोन टीम, धावा, विकेट आणि ओव्हर." },
+    rent: { title: "भाडे आणि तक्रारी", prompt: "माझे दोन भाडेकरू आहेत, रवी आणि मीना. रवीचे भाडे 8000 आहे आणि मीनाचे 9500. भाडे आणि तक्रारी लिहायच्या आहेत." },
+    turns: { title: "घरकामात कोणाची पाळी", prompt: "आशा, रवी आणि मी आलटून पालटून भांडी घासतो. आज कोणाची पाळी आहे ते दाखवा." },
+    exam: { title: "रोजच्या अभ्यासाचे तास", prompt: "परीक्षेसाठी मी रोज प्रत्येक विषयाचा किती तास अभ्यास करतो ते लिहायचे आहे. आठवड्याची बेरीजही दाखवा." },
+    milk: { title: "रोजचे दूध", prompt: "रोज किती लिटर दूध आले ते लिहायचे आहे. एक लिटर 60 रुपयांचे आहे. महिन्याची बेरीज दाखवा." },
+  },
+  bn: {
+    medicine: { title: "সকাল আর রাতের ওষুধ", prompt: "আমার সকাল আর রাতের ওষুধের তালিকা বানাও। যে ওষুধ খেয়েছি তাতে টিক দেব।" },
+    cricket: { title: "রবিবারের ক্রিকেট স্কোর", prompt: "আমাদের রবিবারের ক্রিকেট ম্যাচের স্কোর রাখো। দুটো দল, রান, উইকেট আর ওভার।" },
+    rent: { title: "ভাড়া আর অভিযোগ", prompt: "আমার দুজন ভাড়াটে আছে, রবি আর মীনা। রবির ভাড়া 8000 আর মীনার 9500। ভাড়া আর অভিযোগ লিখে রাখতে হবে।" },
+    turns: { title: "ঘরের কাজে কার পালা", prompt: "আশা, রবি আর আমি পালা করে বাসন মাজি। আজ কার পালা, দেখাও।" },
+    exam: { title: "রোজ পড়ার ঘণ্টা", prompt: "পরীক্ষার জন্য রোজ কোন বিষয় কত ঘণ্টা পড়লাম, তা লিখে রাখব। সপ্তাহের মোটও দেখাও।" },
+    milk: { title: "রোজের দুধ", prompt: "রোজ কত লিটার দুধ এল, তা লিখে রাখব। এক লিটার 60 টাকা। মাসের মোট দেখাও।" },
+  },
+  gu: {
+    medicine: { title: "સવાર અને રાતની દવાઓ", prompt: "મારી સવાર અને રાતની દવાઓની યાદી બનાવો. જે દવા લીધી તેના પર ટિક કરવાની છે." },
+    cricket: { title: "રવિવારની ક્રિકેટનો સ્કોર", prompt: "અમારી રવિવારની ક્રિકેટ મેચનો સ્કોર રાખો. બે ટીમ, રન, વિકેટ અને ઓવર." },
+    rent: { title: "ભાડું અને ફરિયાદો", prompt: "મારા બે ભાડૂત છે, રવિ અને મીના. રવિનું ભાડું 8000 છે અને મીનાનું 9500. ભાડું અને ફરિયાદો લખવાની છે." },
+    turns: { title: "ઘરકામમાં કોનો વારો", prompt: "આશા, રવિ અને હું વારાફરતી વાસણ ધોઈએ છીએ. આજે કોનો વારો છે તે બતાવો." },
+    exam: { title: "રોજના અભ્યાસના કલાક", prompt: "પરીક્ષા માટે હું રોજ દરેક વિષય કેટલા કલાક ભણું છું તે લખવું છે. અઠવાડિયાનો સરવાળો પણ બતાવો." },
+    milk: { title: "રોજનું દૂધ", prompt: "રોજ કેટલા લિટર દૂધ આવ્યું તે લખવું છે. એક લિટર 60 રૂપિયાનું છે. મહિનાનો સરવાળો બતાવો." },
+  },
+  pa: {
+    medicine: { title: "ਸਵੇਰ ਤੇ ਰਾਤ ਦੀਆਂ ਦਵਾਈਆਂ", prompt: "ਮੇਰੀਆਂ ਸਵੇਰ ਤੇ ਰਾਤ ਦੀਆਂ ਦਵਾਈਆਂ ਦੀ ਲਿਸਟ ਬਣਾਓ। ਜੋ ਦਵਾਈ ਲੈ ਲਈ, ਉਸ ਤੇ ਟਿੱਕ ਲਾਉਣਾ ਹੈ।" },
+    cricket: { title: "ਐਤਵਾਰ ਦੇ ਕ੍ਰਿਕਟ ਦਾ ਸਕੋਰ", prompt: "ਸਾਡੇ ਐਤਵਾਰ ਦੇ ਕ੍ਰਿਕਟ ਮੈਚ ਦਾ ਸਕੋਰ ਰੱਖੋ। ਦੋ ਟੀਮਾਂ, ਰਨ, ਵਿਕਟਾਂ ਤੇ ਓਵਰ।" },
+    rent: { title: "ਕਿਰਾਇਆ ਤੇ ਸ਼ਿਕਾਇਤਾਂ", prompt: "ਮੇਰੇ ਦੋ ਕਿਰਾਏਦਾਰ ਹਨ, ਰਵੀ ਤੇ ਮੀਨਾ। ਰਵੀ ਦਾ ਕਿਰਾਇਆ 8000 ਹੈ ਤੇ ਮੀਨਾ ਦਾ 9500। ਕਿਰਾਇਆ ਤੇ ਸ਼ਿਕਾਇਤਾਂ ਲਿਖਣੀਆਂ ਹਨ।" },
+    turns: { title: "ਘਰ ਦੇ ਕੰਮ ਵਿੱਚ ਕਿਸ ਦੀ ਵਾਰੀ", prompt: "ਆਸ਼ਾ, ਰਵੀ ਤੇ ਮੈਂ ਵਾਰੀ-ਵਾਰੀ ਭਾਂਡੇ ਧੋਂਦੇ ਹਾਂ। ਦਿਖਾਓ ਕਿ ਅੱਜ ਕਿਸ ਦੀ ਵਾਰੀ ਹੈ।" },
+    exam: { title: "ਰੋਜ਼ ਦੀ ਪੜ੍ਹਾਈ ਦੇ ਘੰਟੇ", prompt: "ਇਮਤਿਹਾਨ ਲਈ ਮੈਂ ਰੋਜ਼ ਹਰ ਵਿਸ਼ਾ ਕਿੰਨੇ ਘੰਟੇ ਪੜ੍ਹਦਾ ਹਾਂ, ਇਹ ਲਿਖਣਾ ਹੈ। ਹਫ਼ਤੇ ਦਾ ਜੋੜ ਵੀ ਦਿਖਾਓ।" },
+    milk: { title: "ਰੋਜ਼ ਦਾ ਦੁੱਧ", prompt: "ਰੋਜ਼ ਕਿੰਨੇ ਲੀਟਰ ਦੁੱਧ ਆਇਆ, ਇਹ ਲਿਖਣਾ ਹੈ। ਇੱਕ ਲੀਟਰ 60 ਰੁਪਏ ਦਾ ਹੈ। ਮਹੀਨੇ ਦਾ ਜੋੜ ਦਿਖਾਓ।" },
+  },
+  ta: {
+    medicine: { title: "காலை, இரவு மருந்துகள்", prompt: "என் காலை, இரவு மருந்துகளுக்கு ஒரு பட்டியல் வேண்டும். சாப்பிட்ட மருந்தில் டிக் போடுவேன்." },
+    cricket: { title: "ஞாயிறு கிரிக்கெட் ஸ்கோர்", prompt: "எங்கள் ஞாயிறு கிரிக்கெட் மேட்சின் ஸ்கோர் வைக்கணும். இரண்டு அணி, ரன், விக்கெட், ஓவர்." },
+    rent: { title: "வாடகையும் புகார்களும்", prompt: "எனக்கு இரண்டு குடித்தனக்காரர்கள், ரவி, மீனா. ரவியின் வாடகை 8000, மீனாவின் வாடகை 9500. வாடகையும் புகார்களும் எழுதணும்." },
+    turns: { title: "வீட்டு வேலையில் யார் முறை", prompt: "ஆஷா, ரவி, நான் மூவரும் மாறி மாறி பாத்திரம் கழுவுகிறோம். இன்று யார் முறை என்று காட்டுங்க." },
+    exam: { title: "தினமும் படித்த நேரம்", prompt: "தேர்வுக்காக தினமும் ஒவ்வொரு பாடமும் எத்தனை மணி நேரம் படித்தேன் என்று எழுதணும். வாரத்தின் மொத்தமும் காட்டுங்க." },
+    milk: { title: "தினசரி பால்", prompt: "தினமும் எத்தனை லிட்டர் பால் வந்தது என்று எழுதணும். ஒரு லிட்டர் 60 ரூபாய். மாதத்தின் மொத்தம் காட்டுங்க." },
+  },
+  te: {
+    medicine: { title: "ఉదయం, రాత్రి మందులు", prompt: "నా ఉదయం, రాత్రి మందుల జాబితా కావాలి. వేసుకున్న మందుకు టిక్ పెడతాను." },
+    cricket: { title: "ఆదివారం క్రికెట్ స్కోరు", prompt: "మా ఆదివారం క్రికెట్ మ్యాచ్ స్కోరు రాయాలి. రెండు జట్లు, పరుగులు, వికెట్లు, ఓవర్లు." },
+    rent: { title: "అద్దె, ఫిర్యాదులు", prompt: "నాకు ఇద్దరు అద్దెదారులు ఉన్నారు, రవి, మీనా. రవి అద్దె 8000, మీనా అద్దె 9500. అద్దె, ఫిర్యాదులు రాయాలి." },
+    turns: { title: "ఇంటి పనిలో ఎవరి వంతు", prompt: "ఆశా, రవి, నేను వంతులవారీగా గిన్నెలు కడుగుతాం. ఈరోజు ఎవరి వంతో చూపించండి." },
+    exam: { title: "రోజూ చదివిన గంటలు", prompt: "పరీక్ష కోసం రోజూ ఏ సబ్జెక్టు ఎన్ని గంటలు చదివానో రాయాలి. వారం మొత్తం కూడా చూపించండి." },
+    milk: { title: "రోజువారీ పాలు", prompt: "రోజూ ఎన్ని లీటర్ల పాలు వచ్చాయో రాయాలి. ఒక లీటరు 60 రూపాయలు. నెల మొత్తం చూపించండి." },
+  },
+  kn: {
+    medicine: { title: "ಬೆಳಿಗ್ಗೆ, ರಾತ್ರಿ ಔಷಧಿಗಳು", prompt: "ನನ್ನ ಬೆಳಿಗ್ಗೆ ಮತ್ತು ರಾತ್ರಿ ಔಷಧಿಗಳ ಪಟ್ಟಿ ಬೇಕು. ತೆಗೆದುಕೊಂಡ ಔಷಧಿಗೆ ಟಿಕ್ ಹಾಕುತ್ತೇನೆ." },
+    cricket: { title: "ಭಾನುವಾರದ ಕ್ರಿಕೆಟ್ ಸ್ಕೋರ್", prompt: "ನಮ್ಮ ಭಾನುವಾರದ ಕ್ರಿಕೆಟ್ ಪಂದ್ಯದ ಸ್ಕೋರ್ ಬರೆಯಬೇಕು. ಎರಡು ತಂಡ, ರನ್, ವಿಕೆಟ್ ಮತ್ತು ಓವರ್." },
+    rent: { title: "ಬಾಡಿಗೆ ಮತ್ತು ದೂರುಗಳು", prompt: "ನನಗೆ ಇಬ್ಬರು ಬಾಡಿಗೆದಾರರಿದ್ದಾರೆ, ರವಿ ಮತ್ತು ಮೀನಾ. ರವಿ ಬಾಡಿಗೆ 8000, ಮೀನಾ ಬಾಡಿಗೆ 9500. ಬಾಡಿಗೆ ಮತ್ತು ದೂರುಗಳನ್ನು ಬರೆಯಬೇಕು." },
+    turns: { title: "ಮನೆಕೆಲಸದಲ್ಲಿ ಯಾರ ಸರದಿ", prompt: "ಆಶಾ, ರವಿ ಮತ್ತು ನಾನು ಸರದಿಯಂತೆ ಪಾತ್ರೆ ತೊಳೆಯುತ್ತೇವೆ. ಇಂದು ಯಾರ ಸರದಿ ಎಂದು ತೋರಿಸಿ." },
+    exam: { title: "ದಿನದ ಓದಿನ ಗಂಟೆಗಳು", prompt: "ಪರೀಕ್ಷೆಗಾಗಿ ದಿನವೂ ಯಾವ ವಿಷಯ ಎಷ್ಟು ಗಂಟೆ ಓದಿದೆ ಎಂದು ಬರೆಯಬೇಕು. ವಾರದ ಒಟ್ಟು ಕೂಡ ತೋರಿಸಿ." },
+    milk: { title: "ದಿನದ ಹಾಲು", prompt: "ದಿನವೂ ಎಷ್ಟು ಲೀಟರ್ ಹಾಲು ಬಂತು ಎಂದು ಬರೆಯಬೇಕು. ಒಂದು ಲೀಟರ್ 60 ರೂಪಾಯಿ. ತಿಂಗಳ ಒಟ್ಟು ತೋರಿಸಿ." },
+  },
+  ml: {
+    medicine: { title: "രാവിലെയും രാത്രിയും മരുന്ന്", prompt: "എന്റെ രാവിലത്തെയും രാത്രിയിലെയും മരുന്നുകളുടെ ലിസ്റ്റ് വേണം. കഴിച്ച മരുന്നിന് ടിക്ക് ഇടും." },
+    cricket: { title: "ഞായറാഴ്ച ക്രിക്കറ്റ് സ്കോർ", prompt: "ഞങ്ങളുടെ ഞായറാഴ്ച ക്രിക്കറ്റ് കളിയുടെ സ്കോർ എഴുതണം. രണ്ട് ടീം, റൺ, വിക്കറ്റ്, ഓവർ." },
+    rent: { title: "വാടകയും പരാതികളും", prompt: "എനിക്ക് രണ്ട് വാടകക്കാരുണ്ട്, രവിയും മീനയും. രവിയുടെ വാടക 8000, മീനയുടെ വാടക 9500. വാടകയും പരാതികളും എഴുതണം." },
+    turns: { title: "വീട്ടുജോലിയിൽ ആരുടെ ഊഴം", prompt: "ആശയും രവിയും ഞാനും മാറിമാറി പാത്രം കഴുകുന്നു. ഇന്ന് ആരുടെ ഊഴമാണെന്ന് കാണിക്കൂ." },
+    exam: { title: "ദിവസവും പഠിച്ച സമയം", prompt: "പരീക്ഷയ്ക്കായി ദിവസവും ഓരോ വിഷയവും എത്ര മണിക്കൂർ പഠിച്ചെന്ന് എഴുതണം. ആഴ്ചയിലെ ആകെയും കാണിക്കൂ." },
+    milk: { title: "ദിവസവും വരുന്ന പാൽ", prompt: "ദിവസവും എത്ര ലിറ്റർ പാൽ വന്നെന്ന് എഴുതണം. ഒരു ലിറ്ററിന് 60 രൂപ. മാസത്തിലെ ആകെ കാണിക്കൂ." },
+  },
+  od: {
+    medicine: { title: "ସକାଳ ଓ ରାତିର ଔଷଧ", prompt: "ମୋର ସକାଳ ଓ ରାତିର ଔଷଧର ତାଲିକା ଦରକାର। ଯେଉଁ ଔଷଧ ଖାଇଲି ସେଥିରେ ଟିକ୍ ଦେବି।" },
+    cricket: { title: "ରବିବାର କ୍ରିକେଟ୍ ସ୍କୋର", prompt: "ଆମ ରବିବାର କ୍ରିକେଟ୍ ମ୍ୟାଚର ସ୍କୋର ରଖନ୍ତୁ। ଦୁଇଟି ଦଳ, ରନ୍, ୱିକେଟ୍ ଓ ଓଭର।" },
+    rent: { title: "ଘରଭଡ଼ା ଓ ଅଭିଯୋଗ", prompt: "ମୋର ଦୁଇ ଜଣ ଭଡ଼ାଟିଆ ଅଛନ୍ତି, ରବି ଓ ମୀନା। ରବିଙ୍କ ଭଡ଼ା 8000 ଓ ମୀନାଙ୍କ 9500। ଭଡ଼ା ଓ ଅଭିଯୋଗ ଲେଖିବାର ଅଛି।" },
+    turns: { title: "ଘରକାମରେ କାହାର ପାଳି", prompt: "ଆଶା, ରବି ଓ ମୁଁ ପାଳି କରି ବାସନ ଧୋଉ। ଆଜି କାହାର ପାଳି ଦେଖାନ୍ତୁ।" },
+    exam: { title: "ପ୍ରତିଦିନ ପଢ଼ାର ଘଣ୍ଟା", prompt: "ପରୀକ୍ଷା ପାଇଁ ପ୍ରତିଦିନ କେଉଁ ବିଷୟ କେତେ ଘଣ୍ଟା ପଢ଼ିଲି ତାହା ଲେଖିବି। ସପ୍ତାହର ମୋଟ ମଧ୍ୟ ଦେଖାନ୍ତୁ।" },
+    milk: { title: "ପ୍ରତିଦିନର କ୍ଷୀର", prompt: "ପ୍ରତିଦିନ କେତେ ଲିଟର କ୍ଷୀର ଆସିଲା ତାହା ଲେଖିବି। ଗୋଟିଏ ଲିଟର 60 ଟଙ୍କା। ମାସର ମୋଟ ଦେଖାନ୍ତୁ।" },
+  },
+};
+
+/** Every day starts the list at another idea, so all of them get their turn on the first screen */
+export function ideasFor(lang: string, count: number, day = Math.floor(Date.now() / 86_400_000)): Array<Idea & { key: IdeaKey }> {
+  const own = IDEAS_IN[resolveUiLang(lang)];
+  return Array.from({ length: Math.min(count, IDEAS.length) }, (_, i) => {
+    const key = IDEAS[(day + i) % IDEAS.length]!;
+    return { key, ...own[key] };
+  });
+}
+
 const TRY_AGAIN: Record<string, string> = {
   en: "Try again",
   hi: "फिर कोशिश करें",
@@ -336,11 +643,13 @@ function makeWords(
     | "madeUpVoice"
     | "tryAgain"
     | keyof Newer
+    | keyof Shell
   >,
 ): ShopWords {
   const s = STRINGS[lang];
   return {
     ...NEWER[lang],
+    ...SHELL[lang],
     ...overrides,
     saved: s.saved,
     undone: s.tappedUndo,

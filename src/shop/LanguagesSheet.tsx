@@ -1,6 +1,8 @@
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { MakeStage } from "../code/make";
 import { APP_LANGS, copyText, goodBrowser, inAppBrowser, inGoodBrowser } from "./micHelp";
+import { UiIcon } from "../renderer/icons";
+import { BackButton } from "./Helpers";
 import { SPEAK_ANY, type ShopState } from "./talk";
 import type { ShopWords } from "./words";
 
@@ -11,7 +13,7 @@ export function LanguagesSheet({ words, lang, notOurs, onPick, onClose }: { word
       <header>
         <h2 lang={notOurs ? "en-IN" : undefined}>{notOurs ? SPEAK_ANY : words.anyOfThese}</h2>
         <button type="button" onClick={onClose} aria-label={words.back} data-testid="langs-close">
-          <svg width="22" height="22" viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" aria-hidden="true"><path d="M4 4l14 14M18 4L4 18" /></svg>
+          <UiIcon name="close" size={24} />
         </button>
       </header>
       <div class="sh-langs-list">
@@ -78,9 +80,17 @@ export function waitText(words: ShopWords, stage: MakeStage | null, seconds: num
   return words[stage.kind];
 }
 
+/** How far along that is, 0 to 1. It follows the stages and the parts that are really there, so it can stand still. */
+export function waitShare(stage: MakeStage | null): number {
+  if (!stage) return 0.06;
+  if (stage.kind === "writing") return Math.min(0.64, 0.1 + (stage.partsCount ?? 0) * 0.06);
+  return { checking: 0.74, fixing: 0.82, saving: 0.94, seeding: 0.97 }[stage.kind];
+}
+
 /** Waiting for an app: the real stage and the seconds, new every second. `stage` is read then, not drawn on every piece of code. */
 export function WaitLine({ words, stage, canAdd }: { words: ShopWords; stage: () => MakeStage | null; canAdd?: boolean }) {
   const began = useRef(Date.now());
+  const far = useRef(0);
   const [, tick] = useState(0);
   useEffect(() => {
     const t = setInterval(() => tick((n) => n + 1), 1000);
@@ -88,10 +98,15 @@ export function WaitLine({ words, stage, canAdd }: { words: ShopWords; stage: ()
   }, []);
   // From the clock, so it is still right after the phone was locked
   const seconds = Math.max(0, Math.floor((Date.now() - began.current) / 1000));
+  // Fixing comes after checking, and the bar never goes back
+  far.current = Math.max(far.current, waitShare(stage()));
   return (
-    <div class="sh-say sh-say--app sh-wait" data-testid="making-status">
-      <span aria-live="polite">{waitText(words, stage(), seconds)}</span>
-      <b aria-hidden="true" data-testid="making-seconds">{`${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`}</b>
+    <div class="sh-wait" data-testid="making-status">
+      <p>
+        <span aria-live="polite">{waitText(words, stage(), seconds)}</span>
+        <b aria-hidden="true" data-testid="making-seconds">{`${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`}</b>
+      </p>
+      <span class="sh-bar" aria-hidden="true"><i style={{ transform: `scaleX(${far.current})` }} /></span>
       {canAdd && <small>{words.addMore}</small>}
     </div>
   );
@@ -99,19 +114,23 @@ export function WaitLine({ words, stage, canAdd }: { words: ShopWords; stage: ()
 
 /** Typing instead of talking */
 export function TypeForm({ words, text, onText, onBack, onDone }: { words: ShopWords; text: string; onText: (t: string) => void; onBack: () => void; onDone: (t: string) => void }) {
+  const area = useRef<HTMLTextAreaElement>(null);
+  // An example is already in it: they go on where it ends
+  useLayoutEffect(() => {
+    area.current?.focus({ preventScroll: true });
+    area.current?.setSelectionRange(text.length, text.length);
+  }, []);
   return (
     <form
-      class="sh-type"
+      class="sh-sheet sh-type"
       onSubmit={(e) => {
         e.preventDefault();
         if (text.trim()) onDone(text.trim());
       }}
     >
-      <textarea autofocus value={text} onInput={(e) => onText(e.currentTarget.value)} aria-label={words.type} maxLength={2000} data-testid="type-text" />
-      <div>
-        <button type="button" onClick={onBack}>{words.back}</button>
-        <button type="submit" disabled={!text.trim()}>{words.done}</button>
-      </div>
+      <header class="sh-top"><BackButton label={words.back} onTap={onBack} /></header>
+      <textarea ref={area} value={text} onInput={(e) => onText(e.currentTarget.value)} aria-label={words.type} maxLength={2000} data-testid="type-text" />
+      <button type="submit" class="sh-big" disabled={!text.trim()}>{words.done}</button>
     </form>
   );
 }

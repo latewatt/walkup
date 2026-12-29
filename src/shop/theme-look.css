@@ -1,43 +1,80 @@
-/* The ledger look, over the older screens and on the painted words. Colour and type only, no layout. */
-
-/* Rozha One has only Hindi, Marathi and English letters. Every other script keeps bold Anek. */
-:is(.sh-paint, .sb-empty-name):is(:lang(hi), :lang(mr), :lang(en)) {
-  font-family: "Rozha", "Anek", serif;
-  font-weight: 400;
-  font-stretch: normal;
-  text-shadow: none;
-}
-/* Room for the vowel signs over and under a name, without making its row taller */
-.sh-recent-name:is(:lang(hi), :lang(mr), :lang(en)) {
-  padding-block: 0.12em;
-  margin-block: -0.12em;
-}
-
-/* Details, share and the older engine take their colours from these */
+/* Older saved apps, details and sharing, in the look of the screens around them. Loaded last. Colour, corners and type only. */
 :root:root {
-  --wu-yellow: #f8e9c4;
-  --wu-blue: #8c1c13;
-  --wu-red: #b3261a;
-  --wu-green: #1c7a45;
-  --wu-ink: #221a14;
-  --wu-ink-2: #221a14;
-  --wu-border: #221a14;
-  --wu-danger: #b3261a;
-  --wu-ok: #1c7a45;
-  --wu-warn: #221a14;
-  --wu-warn-bg: #f8e9c4;
-  --wm-yellow: #f8e9c4;
-  --wm-blue: #8c1c13;
-  --wm-red: #b3261a;
-  --wm-green: #1c7a45;
-  --wm-ink: #221a14;
+  --wu-yellow: #faf8f5;
+  --wu-blue: #1e509e;
+  --wu-red: #c42b1c;
+  --wu-green: #16794b;
+  --wu-ink: #1a1d21;
+  --wu-bg: #faf8f5;
+  --wu-ink-2: #596068;
+  --wu-border: #e5e0d8;
+  --wu-danger: #c42b1c;
+  --wu-ok: #16794b;
+  --wu-warn: #1a1d21;
+  --wu-warn-bg: #faf8f5;
+  --wm-yellow: #faf8f5;
+  --wm-blue: #1e509e;
+  --wm-red: #b92d21;
+  --wm-green: #16794b;
+  --wm-ink: #1a1d21;
 }
-body { color: #221a14; }
-:is(.wm-top-utility, .wm-notice-banner, .wm-share-head, .wm-qr-placeholder, .wm-install-card, .wm-demo-voice-note, .wm-draft-piece-tag) { background: #f8e9c4; }
-:is(.wm-util-btn--primary, .wm-action-btn--primary, .wm-big-cta) { background: #8c1c13; }
-.wm-util-btn--primary { border-color: #8c1c13; }
-.wm-short-link { color: #8c1c13; }
-:is(.wm-spinner--tiny, .wm-spinner--dark) { border-top-color: #8c1c13; }
-.wm-demo-bar { border-bottom-color: #f8e9c4; }
-.wm-demo-dot { background: #b3261a; }
-:is(.wu-mic-btn, .wu-mic-btn--listening, .wu-mic-pulse) { background: #8c1c13; }
+html, body { background: #faf8f5; }
+body { color: #1a1d21; }
+
+/* Thin warm lines where thick black ones were. A border that isn't drawn stays that way. */
+:is([class*="wu-"], [class*="wm-"], [class*="wp-"]):not([class*="spinner"], [class*="ring"]) { border-color: #e5e0d8; border-width: 1px; }
+:is(.wu-input, .wu-qty-input, .wu-inline-setting-input, .wu-change-textarea, .wm-type-input) { border-color: #8a8f96; }
+:is(.wu-name-remove-btn, .wu-delete-btn, .wu-checklist-remove-btn) { border-color: #c42b1c; }
+
+/* Their icons leave the stroke to the page, which never set one */
+:is([class*="wu-"], [class*="wm-"], [class*="wp-"]) svg:not([stroke-width]) { stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+
+/* Corners */
+:is(.wu-hero-missing-reason, .wu-goal-box, .wu-inline-setting, .wu-computed-field, .wu-empty-example, .wu-person-part-empty, .wu-checklist-did, .wu-checklist-ask, .wu-checklist-unused, .wu-checklist-uncertain, .wu-summary-card, .wu-voice-card, .wu-voice-details, .wu-voice-answer-detail, .wu-voice-uncertain, .wu-change-error, .wu-change-banner, .wu-toast, .wu-voice-pill, .wu-demo-spoken-card, .wu-photo-preview, .wu-timer-note, .wu-counter-pad, .wu-save-error, .wm-heard-card, .wm-status-card, .wm-live-words, .wm-type-card, .wm-share-sheet, .wm-qr-card, .wm-link-box, .wm-install-card, .wm-notfound-card) { border-radius: 16px; }
+:is(.wu-input, .wu-qty-input, .wu-inline-setting-input, .wu-change-textarea, .wu-row-thumb, .wu-checklist-thumb, .wu-checklist-kv--warn, .wu-photo-btn, .wu-preset-btn, .wu-step-btn, .wu-seg-btn, .wu-icon-dock-btn, .wu-voice-icon-btn, .wm-type-input) { border-radius: 14px; }
+:is(.wu-main-btn, .wu-mic-btn, .wu-inline-setting-btn, .wu-inline-setting-add, .wu-name-remove-btn, .wu-delete-btn, .wu-checklist-remove-btn, .wu-cycle-done-btn, .wu-job-done-btn, .wu-job-call-link, .wu-call-btn, .wu-rate-price-btn, .wu-clear-pill, .wu-show-more, .wu-counter-undo, .wu-counter-pad-step, .wu-chip, .wu-setting-chip, .wu-inline-name-pill, .wu-toast-btn, .wu-samples-tag, .wu-samples-clear, .wu-sheet-close, .wu-back-btn, .wu-change-hero-btn, .wu-change-cancel-btn, .wu-change-danger-btn, .wu-change-undo-btn, .wu-change-banner-close, .wu-person-edit-btn, .wu-row-edit-icon, .wu-badge, .wu-hero-tag, .wu-goal-reached-pill, .wu-goal-track, .wu-goal-fill, .wu-voice-gen-pill, .wu-checklist-design-pill, .wu-checklist-check-tag, .wu-summary-kicker, .wu-happy-icon, .wu-empty-icon, .wu-app-icon, .wm-util-btn, .wm-action-btn, .wm-big-cta, .wm-close-btn, .wm-chip-btn, .wm-skip-btn, .wm-kbd-btn, .wm-offer-btn, .wm-btn-primary, .wm-btn-ghost, .wm-share-app-icon, .wm-draft-status-pill, .wm-draft-piece-tag, .wm-heard-pill, .wm-example-icon) { border-radius: 999px; }
+:is(.wu-inline-name-pill, .wu-goal-track) { overflow: hidden; }
+
+/* Black boxes become soft blue ones, and what floats is a white card */
+:is(.wu-app-icon, .wu-back-btn, .wu-hero-tag, .wu-inline-name-x, .wu-call-btn, .wu-sheet-close, .wu-toast-btn, .wu-samples-tag, .wu-change-hero-btn, .wu-change-undo-btn, .wu-change-banner-close, .wu-checklist-check-tag, .wu-badge--warn, .wu-badge--accent, .wm-share-app-icon, .wm-close-btn, .wm-draft-piece-tag) { background: #eef3fa; color: #1e509e; }
+.wu-badge--danger { background: #fbecea; color: #c42b1c; }
+:is(.wu-badge--ok, .wu-goal-reached-pill, .wu-checklist-design-pill, .wu-summary-kicker, .wu-happy-icon) { background: #e7f4ed; color: #16794b; }
+:is(.wu-toast, .wu-voice-pill, .wu-demo-spoken-card, .wu-change-banner) { background: #fff; color: #1a1d21; border: 1px solid #e5e0d8; box-shadow: 0 1px 3px rgba(26, 29, 33, 0.05), 0 8px 24px rgba(26, 29, 33, 0.12); }
+:is(.wu-voice-pill-live, .wu-change-banner-list, .wu-change-banner-note, .wu-demo-spoken-card *) { color: #1a1d21; }
+:is(.wu-toast-btn, .wu-change-banner-close, .wu-change-undo-btn):focus-visible { outline-color: #1e509e; }
+.wu-voice-dot { background: #1e509e; }
+.wu-voice-dot--live { background: #b92d21; }
+
+/* The app at the top, its parts as tabs under it */
+.wu-hero--finished { background: #fbecea; }
+.wu-hero--finished, .wu-hero--finished :is(.wu-hero-label, .wu-hero-sublabel, .wu-hero-subval, .wu-hero-quiet, .wu-hero-subreason, .wu-timer-status-row) { color: #c42b1c; }
+.wu-tabs { gap: 0; background: #faf8f5; border-top: 0; }
+.wu-tab { background: none; color: #596068; }
+.wu-tab--active { color: #1e509e; box-shadow: inset 0 -3px #1e509e; }
+.wu-tab:focus-visible { outline-color: #1e509e; }
+.wu-rate-row--active { background: #eef3fa; }
+.wu-preset-btn--active { background: #eef3fa; border-color: #1e509e; }
+
+/* Counting: white cards with a big number */
+.wu-counter-pad:is(*, :nth-child(3n + 2), :nth-child(3n + 3)) { background: #fff; color: #1a1d21; border: 1px solid #e5e0d8; }
+.wu-counter-pad-step { background: #eef3fa; color: #1e509e; }
+
+/* The microphone is blue, and red while it listens */
+:is(.wu-mic-btn, .wu-mic-pulse) { background: #1e509e; }
+.wu-mic-btn--listening, .wu-mic-btn--listening .wu-mic-pulse { background: #b92d21; border: 0; }
+.wu-mic-stop-sq { border-radius: 3px; }
+
+/* Nobody has to read smaller letters than these */
+:is(.wu-hero-label, .wu-hero-tag, .wu-hero-sublabel, .wu-hero-quiet, .wu-hero-missing-reason, .wu-hero-subreason, .wu-goal-top, .wu-goal-pct, .wu-goal-reached-pill, .wu-setting-chip, .wu-inline-setting-label, .wu-inline-setting-btn, .wu-inline-setting-add, .wu-inline-setting-error, .wu-inline-name-pill, .wu-group-share-label, .wu-turns-hint, .wu-computed-label, .wu-computed-reason, .wu-section-heading, .wu-row-meta, .wu-badge, .wu-dock-row .wu-main-btn, .wu-icon-dock-btn, .wu-call-btn, .wu-rate-price-btn, .wu-rate-subtotal, .wu-clear-pill, .wu-bill-strip-label, .wu-job-call-link, .wu-counter-pad-step, .wu-timer-status-row, .wu-preset-time, .wu-timer-note, .wu-sheet-close, .wu-field-error, .wu-save-error, .wu-chip, .wu-toast, .wu-toast-btn, .wu-voice-pill, .wu-voice-pill-live, .wu-voice-gen-pill, .wu-samples-tag, .wu-samples-clear, .wu-voice-card-kicker, .wu-voice-detail-label, .wu-voice-hint, .wu-change-hero-btn, .wu-change-error, .wu-change-cancel-btn, .wu-change-loss-body, .wu-change-loss-name, .wu-change-danger-btn, .wu-change-banner-title, .wu-change-banner-list, .wu-change-banner-note, .wu-change-undo-btn, .wu-tab, .wu-empty-invite-lead, .wu-empty-invite-sub, .wu-person-link, .wu-person-summary-line, .wu-person-edit-btn, .wu-person-fact-label, .wu-person-part-empty, .wu-checklist-design-pill, .wu-checklist-did-item, .wu-checklist-group-title, .wu-checklist-k, .wu-checklist-v, .wu-checklist-check-tag, .wu-checklist-tap-hint, .wu-checklist-ask-text, .wu-checklist-unused-title, .wu-checklist-unused-list, .wu-summary-kicker) { font-size: 18px; }
+:is(.wm-util-btn, .wm-notice-text, .wm-share-app-name, .wm-qr-caption, .wm-short-link, .wm-share-note, .wm-install-title, .wm-install-text, .wm-notfound-body) { font-size: 18px; }
+
+/* The bars and sheets around them */
+:is(.wm-top-utility, .wm-notice-banner, .wm-share-head, .wm-qr-placeholder, .wm-install-card, .wm-demo-voice-note) { background: #faf8f5; }
+:is(.wm-util-btn--primary, .wm-action-btn--primary, .wm-big-cta) { background: #1e509e; border-color: #1e509e; }
+.wm-app-stage, .wm-util-btn, .wm-action-btn--secondary, .wm-notfound-title, .wm-notfound-body, .wm-muted-line { color: #1a1d21; }
+.wm-util-btn--primary { color: #fff; }
+.wm-icon-x { background: none; color: #1a1d21; }
+.wm-short-link { color: #1e509e; }
+:is(.wm-spinner--tiny, .wm-spinner--dark) { border-top-color: #1e509e; }
+.wm-demo-bar { background: #fff; color: #1a1d21; }
+.wm-demo-dot { background: #b92d21; }
