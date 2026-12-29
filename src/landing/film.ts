@@ -677,12 +677,26 @@ export function startFilm(root: HTMLElement, sound: LandingSound, startAt: numbe
     wake();
   });
 
+  // Try playing the warm arrival shimmer on land; if browser autoplay holds it, unlock on first gesture
+  if (startAt === 1) sound.unlock();
+  const onGesture = (e: Event) => {
+    if (e instanceof KeyboardEvent && /^(Arrow|Page|Space| )/.test(e.key)) return;
+    sound.unlock();
+  };
+  for (const ev of ["pointerdown", "keydown", "touchstart"] as const) {
+    listen(window, ev, onGesture, { passive: true });
+  }
+
   const step = (dir: Dir) => {
+    const before = film.section;
     film.step(dir);
+    if (film.section !== before) sound.turn(film.section, dir);
     wake();
   };
   const goTo = (section: number) => {
+    const before = film.section;
     film.goTo(section - 1);
+    if (film.section !== before) sound.turn(film.section, film.section > before ? 1 : -1);
     wake();
   };
   stops.push(listenForSteps(step, (target) => film.section === SECTIONS && !film.moving && target instanceof Node && screen.contains(target)));

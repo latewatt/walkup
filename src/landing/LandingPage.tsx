@@ -102,6 +102,7 @@ export function LandingPage({ children, startAtApp }: { children: ComponentChild
   }, []);
 
   const goToApp = () => {
+    sound.current?.tap();
     startAt.current = SECTIONS;
     film.current?.goTo(SECTIONS);
     // The phone is shown in the next frame, and only then can it be focused
@@ -109,6 +110,7 @@ export function LandingPage({ children, startAtApp }: { children: ComponentChild
   };
 
   const watchStory = () => {
+    sound.current?.tap();
     film.current?.step(1);
   };
 
