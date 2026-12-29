@@ -72,6 +72,7 @@ declare global {
 }
 
 export interface Film {
+  step(dir: Dir): void;
   goTo(section: number): void;
   stop(): void;
 }
@@ -692,6 +693,7 @@ export function startFilm(root: HTMLElement, sound: LandingSound, startAt: numbe
   wake();
 
   return {
+    step,
     goTo,
     stop() {
       cancelAnimationFrame(raf);

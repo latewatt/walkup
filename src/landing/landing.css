@@ -56,6 +56,26 @@
 .ld-cap[data-at="2"] h2 { font-size: clamp(34px, min(3.9vw, 7.2vh), 68px); }
 .ld-cap p { margin-top: 14px; font-size: clamp(20px, 1.65vw, 26px); font-weight: 600; line-height: 1.35; }
 
+/* Section 1 hero: large two-line headline in the left half, clear of the notebook at 1024/1440/1920 */
+.ld-cap.ld-hero { top: 68px; bottom: 24px; max-width: min(39.5vw, 720px); display: flex; flex-direction: column; justify-content: center; }
+.ld-cap.ld-hero .ld-hero-h1 { font: 400 clamp(64px, 8.2vw, 150px)/1.02 var(--ld-d); letter-spacing: -0.015em; color: var(--ld-cream); text-wrap: normal; }
+.ld-say-slot { position: relative; display: block; height: 1.08em; }
+.ld-say-word { position: absolute; left: 0; bottom: 0; white-space: nowrap; opacity: 0; transition: opacity 0.4s ease; }
+.ld-say-word.ld-say-on { opacity: 1; }
+.ld-say-anek { font-family: var(--ld-b); font-weight: 800; font-size: 0.78em; line-height: 1.15; bottom: 0.04em; }
+.ld-say-ta { font-size: 0.6em; }
+.ld-say-te { font-size: 0.66em; }
+.ld-use-it { display: block; }
+.ld-cap.ld-hero .ld-hero-sub { margin-top: clamp(16px, 2vh, 26px); max-width: 24em; font: 600 clamp(18px, 1.35vw, 22px)/1.4 var(--ld-b); color: var(--ld-cream); }
+.ld-hero-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 18px 26px; margin-top: clamp(22px, 2.8vh, 34px); }
+.ld-speak-btn { display: inline-flex; align-items: center; gap: 12px; min-height: 58px; padding: 14px 28px; border: 0; border-radius: 999px; background: var(--ld-cream); color: #221a14; font: 700 clamp(20px, 1.4vw, 23px)/1 var(--ld-b); cursor: pointer; box-shadow: 0 14px 36px rgba(50, 5, 0, 0.35); transition: transform 0.16s cubic-bezier(0.23, 1, 0.32, 1); }
+.ld-speak-btn svg { flex: none; color: var(--ld-red); }
+.ld-speak-btn:active { transform: scale(0.97); }
+.ld-speak-btn:focus-visible { outline: 3px solid #fff; outline-offset: 4px; }
+.ld-story-link { display: inline-flex; align-items: center; min-height: 44px; padding: 4px 2px; border: 0; background: none; color: var(--ld-cream); font: 600 clamp(18px, 1.25vw, 20px)/1.2 var(--ld-b); text-decoration: underline; text-decoration-color: rgba(253, 240, 207, 0.65); text-underline-offset: 6px; text-decoration-thickness: 2px; cursor: pointer; transition: text-decoration-color 0.16s ease; }
+.ld-story-link:hover { text-decoration-color: var(--ld-cream); }
+.ld-story-link:focus-visible { outline: 3px solid var(--ld-cream); outline-offset: 4px; border-radius: 4px; }
+
 /* 1 and 2: the notebook, laid out in its own units and enlarged by the film */
 .ld-page { left: 0; top: 0; width: 560px; height: 640px; transform-origin: 0 0; box-shadow: 14px 26px 60px rgba(50, 5, 0, 0.5); }
 .ld-page canvas { position: absolute; display: block; }
@@ -122,5 +142,5 @@
 
 @media (prefers-reduced-motion: reduce) {
   .ld-lost span { animation: none; }
-  .ld-top button { transition: none; }
+  .ld-top button, .ld-say-word, .ld-speak-btn, .ld-story-link { transition: none; }
 }

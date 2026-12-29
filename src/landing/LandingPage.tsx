@@ -11,6 +11,15 @@ import "./landing.css";
 
 const WORDS = SENTENCE.split(" ");
 
+const SAY_IT_PHRASES: ReadonlyArray<{ text: string; lang: string; cls: string }> = [
+  { text: "Say it.", lang: "en", cls: "ld-say-rozha" },
+  { text: "बोलो.", lang: "hi", cls: "ld-say-rozha" },
+  { text: "சொல்லுங்க.", lang: "ta", cls: "ld-say-anek ld-say-ta" },
+  { text: "ಹೇಳಿ.", lang: "kn", cls: "ld-say-anek" },
+  { text: "বলুন.", lang: "bn", cls: "ld-say-anek" },
+  { text: "చెప్పండి.", lang: "te", cls: "ld-say-anek ld-say-te" },
+];
+
 /** His sentence. A stretch that will fly stays in one piece, so it leaves as it was read. */
 function Sentence() {
   const word = (i: number, flies?: number) => (
@@ -54,7 +63,17 @@ export function LandingPage({ children, startAtApp }: { children: ComponentChild
   const sound = useRef<LandingSound | null>(null);
   sound.current ??= new LandingSound();
   const [soundOn, setSoundOn] = useState(false);
+  const [sayIdx, setSayIdx] = useState(0);
   const [pose, setPose] = useState(() => phonePose(window.innerWidth, window.innerHeight));
+
+  useEffect(() => {
+    const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
+    if (mq.matches) return;
+    const id = window.setInterval(() => {
+      setSayIdx((i) => (i + 1) % SAY_IT_PHRASES.length);
+    }, 1500);
+    return () => window.clearInterval(id);
+  }, []);
 
   useLayoutEffect(() => {
     document.documentElement.classList.add("ld-html");
@@ -87,6 +106,10 @@ export function LandingPage({ children, startAtApp }: { children: ComponentChild
     film.current?.goTo(SECTIONS);
     // The phone is shown in the next frame, and only then can it be focused
     requestAnimationFrame(() => requestAnimationFrame(() => phone.current?.focus({ preventScroll: true })));
+  };
+
+  const watchStory = () => {
+    film.current?.step(1);
   };
 
   return (
@@ -145,9 +168,30 @@ export function LandingPage({ children, startAtApp }: { children: ComponentChild
       </div>
       <div class="ld-bubble ld-got"><q lang="hi">हाँ, मिल गए।</q></div>
 
-      <div class="ld-cap" data-at="1">
-        <h1>Morning. Raju delivers water.</h1>
-        <p>His notebook is full, wet, and crossed out.</p>
+      <div class="ld-cap ld-hero" data-at="1">
+        <h1 class="ld-hero-h1">
+          <span class="ld-say-slot" aria-label="Say it.">
+            {SAY_IT_PHRASES.map((p, i) => (
+              <span key={p.lang} lang={p.lang} class={`ld-say-word ${p.cls}${i === sayIdx ? " ld-say-on" : ""}`} aria-hidden={i !== sayIdx}>
+                {p.text}
+              </span>
+            ))}
+          </span>
+          <span class="ld-use-it">Use it.</span>
+        </h1>
+        <p class="ld-hero-sub">Raju delivers water. He said one sentence and got this app.</p>
+        <div class="ld-hero-actions">
+          <button type="button" class="ld-speak-btn" onClick={goToApp} data-testid="landing-speak-yours">
+            <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="9" y="2.5" width="6" height="11" rx="3" fill="currentColor" stroke="none" />
+              <path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3.5M8.5 21.5h7" />
+            </svg>
+            Speak yours
+          </button>
+          <button type="button" class="ld-story-link" onClick={watchStory} data-testid="landing-watch-story">
+            Watch Raju&apos;s story
+          </button>
+        </div>
       </div>
       <div class="ld-cap" data-at="2">
         <h2>“Sharma ji, how much did you take?”</h2>
