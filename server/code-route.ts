@@ -247,12 +247,11 @@ export function checkPick(raw: unknown, actions: PickAction[]): PickReply | null
       if (v === undefined || v === null || v === "") continue;
       if (spec.type === "number") {
         const n = typeof v === "number" ? v : Number(String(v).replace(/[,₹\s]/g, ""));
-        if (!Number.isFinite(n)) return null;
-        params[k] = n;
+        // A param that does not fit is left out, and the app asks for it
+        if (Number.isFinite(n)) params[k] = n;
       } else if (spec.type === "choice") {
         const opt = spec.options?.find((o) => o === v) ?? spec.options?.find((o) => o.trim().toLowerCase() === String(v).trim().toLowerCase());
-        if (!opt) return null;
-        params[k] = opt;
+        if (opt) params[k] = opt;
       } else {
         params[k] = String(v).slice(0, 200);
       }

@@ -17,8 +17,8 @@ describe("code apps: server pieces", () => {
       steps: [{ name: "उधार दिया", params: { name: "रमेश", amount: 1250 } }],
     });
     expect(checkPick({ do: "run", steps: [{ name: "invented", params: {} }] }, actions)).toBeNull();
-    expect(checkPick({ do: "run", steps: [{ name: "उधार दिया", params: { amount: "lots" } }] }, actions)).toBeNull();
-    expect(checkPick({ do: "run", steps: [{ name: "किस्म", params: { kind: "समोसा" } }] }, actions)).toBeNull();
+    expect(checkPick({ do: "run", steps: [{ name: "उधार दिया", params: { amount: "lots" } }] }, actions)).toEqual({ do: "run", steps: [{ name: "उधार दिया", params: {} }] });
+    expect(checkPick({ do: "run", steps: [{ name: "किस्म", params: { kind: "समोसा" } }] }, actions)).toEqual({ do: "run", steps: [{ name: "किस्म", params: {} }] });
     expect(checkPick({ do: "run", steps: [{ name: "किस्म", params: { kind: "चाय" } }] }, actions)).toEqual({ do: "run", steps: [{ name: "किस्म", params: { kind: "चाय" } }] });
     expect(checkPick({ do: "change" }, actions)).toEqual({ do: "change" });
     expect(checkPick({ do: "ask", question: " कितने रुपये? " }, actions)).toEqual({ do: "ask", question: "कितने रुपये?" });
