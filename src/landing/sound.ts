@@ -2,10 +2,13 @@
 import { SPEAK } from "./words";
 import { WAVE_SECONDS } from "./waveData";
 
-/** A word has to stay lit this long before it is said, so quick scrolling stays quiet */
+/** A word has to stay lit this long before it is said, so passing through stays quiet */
 const SETTLE_MS = 90;
 const FADE_S = 0.07;
 const SENTENCE = "sentence";
+const ANSWER = "answer";
+/** What the app says when it is asked about Sharma ji: ₹120 */
+const ANSWER_WORDS = "एक सौ बीस रुपये";
 
 export class LandingSound {
   on = false;
@@ -15,6 +18,7 @@ export class LandingSound {
   /** What should be heard now. A clip that loads too late is not played. */
   private wanted: string | null = null;
   private timer: ReturnType<typeof setTimeout> | null = null;
+  private speaking = false;
 
   /** Call from the tap itself: browsers only allow sound that somebody asked for. False when there is no sound here. */
   setOn(on: boolean): boolean {
@@ -32,6 +36,8 @@ export class LandingSound {
     }
     for (const [lang] of SPEAK) void this.load(lang);
     void this.load(SENTENCE);
+    // Some browsers only start looking for their voices when they are first asked
+    this.voice();
     return true;
   }
 
@@ -59,6 +65,7 @@ export class LandingSound {
     this.fade();
     if (name === null) return;
     this.timer = setTimeout(() => {
+      if (name === ANSWER) return this.speak();
       void this.load(name).then((clip) => {
         if (clip && this.on && this.wanted === name && this.playing?.name !== name) this.start(name, clip);
       });
@@ -81,7 +88,30 @@ export class LandingSound {
     };
   }
 
+  /** A Hindi voice that lives on this laptop. Nothing is sent anywhere to be spoken. */
+  private voice(): SpeechSynthesisVoice | undefined {
+    if (typeof window === "undefined" || !("speechSynthesis" in window)) return undefined;
+    return window.speechSynthesis.getVoices().find((v) => v.localService && v.lang.toLowerCase().startsWith("hi"));
+  }
+
+  /** There is no recording of this answer, so the laptop says it. Without a Hindi voice it stays a picture. */
+  private speak(): void {
+    const voice = this.voice();
+    if (!voice || !this.on || this.wanted !== ANSWER) return;
+    const words = new SpeechSynthesisUtterance(ANSWER_WORDS);
+    words.voice = voice;
+    words.lang = voice.lang;
+    words.onend = words.onerror = () => (this.speaking = false);
+    this.speaking = true;
+    window.speechSynthesis.speak(words);
+  }
+
   private fade(): void {
+    // Only ever our own words: the app in the phone speaks too
+    if (this.speaking) {
+      this.speaking = false;
+      window.speechSynthesis.cancel();
+    }
     const p = this.playing;
     if (!p || !this.ctx) return;
     this.playing = null;
@@ -96,6 +126,9 @@ export class LandingSound {
   }
   sentence(): void {
     this.want(SENTENCE);
+  }
+  answer(): void {
+    this.want(ANSWER);
   }
   /** Stops, and lets the same thing be said again next time */
   quiet(): void {

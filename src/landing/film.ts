@@ -1,76 +1,131 @@
-/** Runs the landing page: one number, P, says how far the film is scrolled (0 to 10), and everything is placed from it. */
+/**
+ * Runs the landing page: one man, one day, in eight sections. One number, P, says where we are (0 is section 1 at rest,
+ * 7 is section 8), and everything is placed from it, so a step back is the same film in reverse. Only the paint, his
+ * voice and the visitor's voice also live in time.
+ */
 import { onMicLevel } from "../shop/micLevel";
-import { Ledger, PAGE_H, PAGE_W, RULES } from "./ledger";
-import { COLOUR, LEDGER, Paint, paperGrain, Pointer } from "./paint";
+import { computePhoneScale } from "../shop/LaptopFrame";
+import { listenForSteps } from "./input";
+import { LOST, PAGE_H, PAGE_W, paintNotebook, RULES } from "./ledger";
+import { COLOUR, LEDGER, Paint, paperGrain, Pointer, type Source } from "./paint";
 import type { LandingSound } from "./sound";
+import { SECTIONS, Stepper, type Dir } from "./steps";
 import { WAVE, WAVE_SECONDS } from "./waveData";
-import { SENTENCE, SPEAK } from "./words";
+import { ENTRIES, FLIGHTS, LEFT_TO_PAY, SPEAK, TOTAL, WORD_AT } from "./words";
 
 const clamp = (x: number, a = 0, b = 1) => Math.min(b, Math.max(a, x));
 const mix = (a: number, b: number, t: number) => a + (b - a) * t;
-/** The order the words light up in, so the light jumps about the wall */
-const ORDER = [0, 4, 2, 7, 9, 1, 6, 5, 8, 3, 10];
+/** For what travels: gathers speed and settles */
+const glide = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
+/** For what arrives: there almost at once, then settles */
+const arrive = (t: number) => 1 - (1 - t) ** 4;
+
 const COLS = 4;
 const ROWS = 3;
 const GAP = 12;
-/** Where the notebook lands on the wall */
+/** Room above and under the wall for the bar and the counter */
+const WALL_TOP = 68;
+const WALL_BOTTOM = 62;
+/** Raju's place on the wall */
 export const HOME = 6;
-const TILT = -1.2;
-const WALL_AT = 7.3;
-/** The canvases are a little taller than the screen, so they can move slower than what is in front of them */
-const OVERSCAN = 60;
-/** Seconds the pen needs for the whole page when somebody scrolls straight to it */
-const WRITING_S = 2.4;
+/** The app inside the phone, and the edge round it */
+const SCREEN_W = 360;
+const SCREEN_H = 740;
+const EDGE = 9;
+export const PHONE_W = SCREEN_W + EDGE * 2;
+export const PHONE_H = SCREEN_H + EDGE * 2;
 /** Fewer strokes when a frame takes too long. The wave also loses its extra pixels. */
 const DETAIL = [1, 0.62, 0.36, 0.18];
-const WORDS = SENTENCE.split(" ");
+const WORD_TURN_MS = 1250;
+/** The words leave his sentence one after another */
+const LEAVES = 2.1;
+const APART = 0.052;
+const FLYING = 0.44;
+/** How high each is halfway, as a part of the screen. The first three go over the line they leave, the others under it. */
+const LANES = [0.06, 0.135, 0.15, 0.335, 0.415, 0.5, 0.585];
 
-export function startFilm(root: HTMLElement, sound: LandingSound): () => void {
+/** Everything keeps to this margin */
+const margin = (w: number) => Math.max(w * 0.05, (w - 1720) / 2);
+
+/** Where the phone stands, in Raju's hand and in the visitor's: the same place */
+export function phonePose(w: number, h: number): { x: number; y: number; scale: number } {
+  const scale = computePhoneScale(w, h);
+  return { x: w - margin(w) - w * 0.035 - PHONE_W * scale, y: (h - PHONE_H * scale) / 2 + 12, scale };
+}
+
+export interface LandingHook {
+  /** 1 is forward, -1 is back. The same as one scroll. */
+  step(dir: Dir): void;
+  /** Cuts straight to a section, 1 to 8 as in the corner */
+  goTo(section: number): void;
+  /** The section we are in or on the way to, 1 to 8 */
+  section(): number;
+  /** The same as a running number: 3.5 is halfway from section 3 to section 4 */
+  progress(): number;
+}
+declare global {
+  interface Window {
+    __walkupLanding?: LandingHook;
+  }
+}
+
+export interface Film {
+  goTo(section: number): void;
+  stop(): void;
+}
+
+export function startFilm(root: HTMLElement, sound: LandingSound, startAt: number): Film {
   const find = <T extends Element = HTMLElement>(name: string) => root.querySelector<T>(`.ld-${name}`)!;
-  const all = (name: string) => [...root.querySelectorAll<HTMLElement>(`.ld-${name}`)];
+  const all = (selector: string) => [...root.querySelectorAll<HTMLElement>(selector)];
 
-  const film = find("film");
-  const end = find("end");
-  const top = find("top");
   const p1 = find<HTMLCanvasElement>("p1");
   const p2 = find<HTMLCanvasElement>("p2");
-  const p3 = find<HTMLCanvasElement>("p3");
   const line = find<HTMLCanvasElement>("line");
-  const flat = find("flat");
-  const hero = find("hero");
-  const card = find("card");
-  const typed = find("typed");
-  const say = find("say");
-  const sayNote = find("say-note");
-  const words = all("word");
-  const page = find("page");
-  const inner = find("page-in");
-  const stamp = find("stamp");
-  const sides = all("side").map((e) => {
-    const [a, b] = e.dataset.at!.split(",").map(Number) as [number, number];
-    return { e, a, b, near: e.querySelector<HTMLElement>("q") };
-  });
-  const message = find("message");
-  const tiles = all("tile");
-  const phone = find("ph");
-  const ledger = new Ledger(find<SVGSVGElement>("ledger"));
   const g1 = p1.getContext("2d", { alpha: false })!;
   const g2 = p2.getContext("2d", { alpha: false })!;
-  const g3 = p3.getContext("2d", { alpha: false })!;
   const gl = line.getContext("2d")!;
+  const morning = find("morning");
+  const afternoon = find("afternoon");
+  const evening = find("evening");
+  const hush = find("hush");
+  const shade = find("shade");
+  const shadeEnd = find("shade-end");
+  const page = find("page");
+  const dry = find<HTMLCanvasElement>("dry");
+  const wet = find<HTMLCanvasElement>("wet");
+  const lost = find("lost");
+  const ask = find("ask");
+  const sentence = find("sentence");
+  const words = all(".ld-w");
+  const sources = all("[data-src]");
+  const flyers = all(".ld-fly");
+  const mock = find("mock");
+  const frameEdge = find("mock-edge");
+  const mockScreen = find("mock-screen");
+  const part = (name: string) => all(`.ld-mock-screen [data-app="${name}"]`);
+  const landings = FLIGHTS.map((f) => mockScreen.querySelector<HTMLElement>(`[data-fly="${f.to}"]`)!);
+  const total = part("total")[0]!;
+  const rows = part("row");
+  const amounts = part("amount");
+  const [asked, paid, stamp, sheet, scan, tick] = ["asked", "paid", "stamp", "sheet", "scan", "tick"].map((n) => part(n)[0]!) as [HTMLElement, HTMLElement, HTMLElement, HTMLElement, HTMLElement, HTMLElement];
+  const owes = find("owes");
+  const answer = find("answer");
+  const ripples = find("ripples");
+  const got = find("got");
+  const tiles = all(".ld-tile");
+  const captions = all(".ld-cap");
+  const now = find("now");
+  const phone = find("ph-room");
+  const screen = find("screen");
+  const counter = find("count");
 
   const still = window.matchMedia("(prefers-reduced-motion: reduce)");
   let calm = still.matches;
-  /** Ease in and out. With reduced motion everything simply is, or is not. */
-  const ease = (t: number) => {
-    if (calm) return t >= 0.5 ? 1 : 0;
-    const c = clamp(t);
-    return c < 0.5 ? 4 * c * c * c : 1 - (-2 * c + 2) ** 3 / 2;
-  };
+  const film = new Stepper(startAt - 1, calm);
 
   // Styles are only written when they change
   const styles = new WeakMap<Element, Record<string, string>>();
-  const set = (e: HTMLElement, name: "opacity" | "visibility" | "transform" | "width" | "height", value: string) => {
+  const set = (e: HTMLElement, name: "opacity" | "visibility" | "transform" | "clipPath", value: string) => {
     let was = styles.get(e);
     if (!was) styles.set(e, (was = {}));
     if (was[name] === value) return;
@@ -79,32 +134,39 @@ export function startFilm(root: HTMLElement, sound: LandingSound): () => void {
   };
   const show = (e: HTMLElement, o: number) => {
     set(e, "opacity", o.toFixed(3));
-    set(e, "visibility", o > 0.01 ? "visible" : "hidden");
+    set(e, "visibility", o > 0.004 ? "visible" : "hidden");
   };
+  const move = (e: HTMLElement, x: number, y: number, more = "") => set(e, "transform", `translate3d(${x.toFixed(2)}px,${y.toFixed(2)}px,0)${more}`);
 
   let W = 0;
   let H = 0;
+  let P = film.at;
   let paint = new Paint(1, 1);
   let coats = 0;
   let detail = 0;
-  let P = -1;
-  let raw = 0;
-  let written = 0;
-  let stamped = false;
-  let lit = -1;
-  let typedCount = -1;
   let drawnLine = "";
   let tileW = 0;
   let tileH = 0;
-  let filmSeen = true;
-  let endSeen = false;
+  let pose = phonePose(1, 1);
   let current = 0;
-  let copied = false;
+  let said = 0;
+  let loud = 0;
+  let answered = 0;
+  let turn = 0;
+  let lit = -1;
+  let thudded = false;
+  let counted = "";
   const pointer = new Pointer();
-  let source = { x: 0, y: 0, halfW: 0, halfH: 0 };
   const stops: Array<() => void> = [];
 
   root.style.setProperty("--ld-grain", paperGrain(0.075));
+
+  /** How far P has come through a stretch of the story */
+  const part01 = (a: number, b: number) => clamp((P - a) / (b - a));
+  const go = (a: number, b: number) => glide(part01(a, b));
+  const come = (a: number, b: number) => arrive(part01(a, b));
+  /** Comes between a and b, goes between c and d */
+  const stay = (a: number, b: number, c: number, d: number) => come(a, b) * (1 - go(c, d));
 
   // ---- The visitor's voice ----
   let voice = 0;
@@ -116,10 +178,10 @@ export function startFilm(root: HTMLElement, sound: LandingSound): () => void {
       heardAt = performance.now();
     }),
   );
-  /** Until the screens call emitMicLevel, the ring around the microphone button says the same */
+  /** A screen that doesn't call emitMicLevel still has the ring round its microphone button */
   const levelNow = (ms: number): number => {
     if (ms - heardAt < 400) return heard;
-    const ring = phone.querySelector<HTMLElement>('[data-listening="yes"] .sh-ring');
+    const ring = screen.querySelector<HTMLElement>('[data-listening="yes"] .sh-ring');
     const scale = ring && /scale\(([\d.]+)\)/.exec(ring.style.transform);
     return scale ? clamp((Number(scale[1]) - 1) / 0.42) : 0;
   };
@@ -131,21 +193,35 @@ export function startFilm(root: HTMLElement, sound: LandingSound): () => void {
     line.height = Math.round(H * lineScale());
     drawnLine = "";
   }
-  function measurePhone(): void {
-    const r = phone.getBoundingClientRect();
-    const e = end.getBoundingClientRect();
-    source = { x: r.left + r.width / 2, y: r.top - e.top + r.height / 2, halfW: r.width / 2, halfH: r.height / 2 };
-  }
-  const cell = (i: number): [number, number] => [GAP + (i % COLS) * (tileW + GAP), GAP + Math.floor(i / COLS) * (tileH + GAP)];
+  const cell = (i: number): [number, number] => [GAP + (i % COLS) * (tileW + GAP), WALL_TOP + Math.floor(i / COLS) * (tileH + GAP)];
+  /** Where something is laid out inside a parent, whatever is being moved at the moment */
+  const boxIn = (e: HTMLElement, parent: HTMLElement) => {
+    let x = 0;
+    let y = 0;
+    for (let at: HTMLElement | null = e; at && at !== parent; at = at.offsetParent as HTMLElement | null) {
+      x += at.offsetLeft;
+      y += at.offsetTop;
+    }
+    return { x, y, w: e.offsetWidth, h: e.offsetHeight };
+  };
+
+  interface Page { x: number; y: number; k: number; turn: number }
+  let lying: Page = { x: 0, y: 0, k: 1, turn: 0 };
+  let close: Page = lying;
+  interface Flight { x0: number; y0: number; x1: number; y1: number; grow: number; bend: number; from: HTMLElement; to: HTMLElement }
+  let flights: Flight[] = [];
+  /** The tops of the rows in the app, and the bottom of the last: where the four lines of the voice settle */
+  let appLines: number[] = [];
+  let rowMiddle = 0;
 
   function size(): void {
-    const w = document.documentElement.clientWidth;
-    const h = Math.max(620, window.innerHeight);
-    if (w === W && h === H) return measurePhone();
+    const w = root.clientWidth;
+    const h = root.clientHeight;
+    if (!w || !h || (w === W && h === H)) return;
     const first = W === 0;
     W = w;
     H = h;
-    for (const [c, g, base] of [[p1, g1, "#d95c2c"], [p2, g2, "#8c1c13"], [p3, g3, "#d95c2c"]] as const) {
+    for (const [c, g, base] of [[p1, g1, "#d95c2c"], [p2, g2, "#8c1c13"]] as const) {
       // What is painted already is stretched to the new size, so a resize never flashes
       const was = first ? null : document.createElement("canvas");
       if (was) {
@@ -154,23 +230,65 @@ export function startFilm(root: HTMLElement, sound: LandingSound): () => void {
         was.getContext("2d")!.drawImage(c, 0, 0);
       }
       c.width = W;
-      c.height = H + OVERSCAN;
+      c.height = H;
       g.globalAlpha = 1;
       g.fillStyle = base;
-      g.fillRect(0, 0, c.width, c.height);
-      if (was) g.drawImage(was, 0, 0, c.width, c.height);
+      g.fillRect(0, 0, W, H);
+      if (was) g.drawImage(was, 0, 0, W, H);
     }
-    paint = new Paint(W, H + OVERSCAN);
-    coats = Math.round((W * (H + OVERSCAN)) / 420);
-    copied = false;
+    paint = new Paint(W, H);
+    coats = Math.round((W * H) / 420);
+    pose = phonePose(W, H);
+
+    // The notebook: lying on the table, and held close with Sharma ji's line in the middle
+    const k = Math.min((H - 190) / PAGE_H, (W * 0.45) / PAGE_W);
+    const lean = -4;
+    const a = (lean * Math.PI) / 180;
+    const cx = W - margin(W) - (PAGE_W * k) / 2 - W * 0.025;
+    const cy = H / 2 + 14;
+    const halfW = (PAGE_W * k) / 2;
+    const halfH = (PAGE_H * k) / 2;
+    lying = { x: cx - halfW * Math.cos(a) + halfH * Math.sin(a), y: cy - halfW * Math.sin(a) - halfH * Math.cos(a), k, turn: lean };
+    // It starts where the caption ends, and runs off the right of the screen
+    const from = margin(W) + Math.min(W * 0.31, 530);
+    close = { x: from, y: Math.max(104, H * 0.13), k: (W * 1.015 - from) / PAGE_W, turn: -1.5 };
+    paintNotebook(find<HTMLCanvasElement>("paper"), dry, wet, Math.min(3.4, close.k * Math.min(2, window.devicePixelRatio || 1)));
+
     tileW = (W - GAP * (COLS + 1)) / COLS;
-    tileH = (H - GAP * (ROWS + 1)) / ROWS;
+    tileH = (H - WALL_TOP - WALL_BOTTOM - GAP * (ROWS - 1)) / ROWS;
     tiles.forEach((e, i) => {
       const [x, y] = cell(i);
       Object.assign(e.style, { left: `${x}px`, top: `${y}px`, width: `${tileW}px`, height: `${tileH}px` });
     });
+
+    // Every word that flies is measured where it leaves and where it lands
+    const inside = { x: pose.x + EDGE * pose.scale, y: pose.y + EDGE * pose.scale };
+    const talk = { x: sentence.offsetLeft, y: sentence.offsetTop };
+    const spoken = parseFloat(getComputedStyle(sentence).fontSize);
+    flights = FLIGHTS.map((_, i) => {
+      const from = boxIn(sources[i]!, sentence);
+      const to = boxIn(landings[i]!, mockScreen);
+      const look = getComputedStyle(landings[i]!);
+      const [a, b] = [...flyers[i]!.children] as [HTMLElement, HTMLElement];
+      Object.assign(b.style, { font: look.font, color: look.color });
+      const y0 = talk.y + from.y + from.h / 2;
+      const y1 = inside.y + (to.y + to.h / 2) * pose.scale;
+      return {
+        x0: talk.x + from.x + from.w / 2,
+        y0,
+        x1: inside.x + (to.x + to.w / 2) * pose.scale,
+        y1,
+        grow: (parseFloat(look.fontSize) * pose.scale) / spoken,
+        bend: H * LANES[i]! - (y0 + y1) / 2,
+        from: a,
+        to: b,
+      };
+    });
+    const tops = rows.map((r) => boxIn(r, mockScreen));
+    const last = tops[tops.length - 1]!;
+    appLines = [...tops.map((t) => t.y + 1), last.y + last.h + 1].map((y) => inside.y + y * pose.scale);
+    rowMiddle = inside.y + (tops[0]!.y + tops[0]!.h / 2) * pose.scale;
     sizeLine();
-    measurePhone();
   }
 
   /** The first coat goes on in slices of a frame, so the page answers while it is being painted */
@@ -180,216 +298,302 @@ export function startFilm(root: HTMLElement, sound: LandingSound): () => void {
       paint.coat([{ g: g1, colours: COLOUR }, { g: g2, colours: LEDGER }], Math.min(40, coats));
       coats -= 40;
     }
-    if (!copied && (endSeen || coats <= 0)) {
-      g3.globalAlpha = 1;
-      g3.drawImage(p1, 0, 0);
-      copied = coats <= 0;
-    }
   }
 
-  // ---- The voice line that becomes the ruled lines ----
-  function drawLine(t: number, pin: number, wall: number, px: number, py: number, x0: number, y0: number, k: number): void {
-    const seen = ease((P - 2.02) / 0.25);
-    const on = seen > 0 && wall < 0.02;
-    set(line, "visibility", on ? "visible" : "hidden");
-    if (!on) return;
-    const down = ease((P - 2.45) / 0.6);
-    const narrow = ease((P - 2.65) / 0.45);
-    // The recording passes the middle of the screen at the speed it was spoken, or exactly as it is heard
-    const heardTo = sound.heard;
-    const now = calm ? 0.3 : (heardTo ?? (t / WAVE_SECONDS) % 1);
-    const key = `${down === 1 ? "" : now}|${seen.toFixed(3)}|${pin.toFixed(3)}|${narrow.toFixed(3)}|${py.toFixed(2)}|${line.width}`;
+  // ---- The four ruled lines of the page become his voice, and then the lines of his app ----
+  const waveY = () => H * 0.555;
+  function drawLines(at: Page): void {
+    const seen = go(1.04, 1.16) * (1 - go(2.52, 2.64));
+    set(line, "visibility", seen > 0 ? "visible" : "hidden");
+    if (seen <= 0) return;
+    const free = go(1.18, 1.62);
+    const swell = go(1.36, 1.8) * (1 - go(2.06, 2.38));
+    const settle = go(2.12, 2.5);
+    const where = calm ? 0.3 : (sound.heard ?? said / WAVE_SECONDS);
+    const key = `${swell > 0 ? where.toFixed(5) : ""}|${seen.toFixed(3)}|${free.toFixed(4)}|${swell.toFixed(4)}|${settle.toFixed(4)}|${loud > 0.01 ? 1 : 0}`;
     if (key === drawnLine) return;
     drawnLine = key;
 
     const scale = lineScale();
     gl.setTransform(scale, 0, 0, scale, 0, 0);
     gl.clearRect(0, 0, W, H);
-    gl.translate(px, py);
-    gl.rotate(((TILT * Math.PI) / 180) * pin);
-    gl.translate(-px, -py);
-    gl.lineJoin = "round";
-    gl.strokeStyle = `rgb(${mix(253, 217, pin)},${mix(240, 185, pin)},${mix(207, 129, pin)})`;
-    gl.lineWidth = mix(3, 2, down);
-    const a = mix(-10, x0, narrow);
-    const b = mix(W + 10, x0 + PAGE_W * k, narrow);
-    const step = Math.max(9, W / 150);
+    gl.lineJoin = gl.lineCap = "round";
+    const paper = 1 - free + settle;
+    const tone = `${Math.round(mix(255, 217, paper))},${Math.round(mix(241, 185, paper))},${Math.round(mix(206, 129, paper))}`;
+    const c = Math.cos((at.turn * Math.PI) / 180);
+    const s = Math.sin((at.turn * Math.PI) / 180);
     const n = WAVE.length;
+    const step = Math.max(9, W / 150);
+    const appLeft = pose.x + EDGE * pose.scale;
     // Later lines are the same recording a moment later and softer, like an echo
     for (let r = RULES.length - 1; r >= 0; r -= 1) {
-      const y = mix(H * 0.5, y0 + RULES[r]! * k, down);
-      gl.globalAlpha = seen * (r ? mix(0.34 - r * 0.06, 1, down) : 1);
-      gl.beginPath();
-      gl.moveTo(a, y);
-      if (down < 1) {
-        const head = now * n - r * 2.6;
-        const first = Math.ceil(head + (a - W / 2) / step);
-        const last = Math.floor(head + (b - W / 2) / step);
-        let qx = a;
-        let qy = y;
+      const onPage = (u: number): [number, number] => [at.x + (u * c - RULES[r]! * s) * at.k, at.y + (u * s + RULES[r]! * c) * at.k];
+      const [ax, ay] = onPage(0);
+      const [bx, by] = onPage(PAGE_W);
+      const x0 = mix(mix(ax, -20, free), appLeft, settle);
+      const x1 = mix(mix(bx, W + 20, free), appLeft + SCREEN_W * pose.scale, settle);
+      const y0 = mix(mix(ay, waveY(), free), appLines[r]!, settle);
+      const y1 = mix(mix(by, waveY(), free), appLines[r]!, settle);
+      const soft = free * (1 - settle);
+      const alpha = seen * (r ? mix(1, 0.42 - r * 0.08, soft) : 1);
+
+      const path = new Path2D();
+      path.moveTo(x0, y0);
+      if (swell > 0.001) {
+        const head = where * n - r * 2.6;
+        const first = Math.ceil(head + (x0 - W / 2) / step);
+        const last = Math.floor(head + (x1 - W / 2) / step);
+        let qx = x0;
+        let qy = y0;
         for (let i = first; i <= last; i += 1) {
           const x = W / 2 + (i - head) * step;
-          const loud = WAVE[((i % n) + n) % n]!;
-          const edge = clamp(Math.min(x - a, b - x) / (W * 0.24));
-          const v = y + (i % 2 ? 1 : -1) * loud * H * 0.27 * (1 - r * 0.17) * edge * (1 - down);
-          gl.quadraticCurveTo(qx, qy, (qx + x) / 2, (qy + v) / 2);
+          const level = WAVE[((i % n) + n) % n]!;
+          const edge = clamp(Math.min(x - x0, x1 - x) / (W * 0.24));
+          const flat = mix(y0, y1, (x - x0) / (x1 - x0));
+          const v = flat + (i % 2 ? 1 : -1) * level * H * 0.17 * (1 - r * 0.17) * edge * swell * (said > WAVE_SECONDS ? 0.55 : 1);
+          path.quadraticCurveTo(qx, qy, (qx + x) / 2, (qy + v) / 2);
           qx = x;
           qy = v;
         }
-        gl.quadraticCurveTo(qx, qy, b, y);
+        path.quadraticCurveTo(qx, qy, x1, y1);
       } else {
-        gl.lineTo(b, y);
+        path.lineTo(x1, y1);
       }
-      gl.stroke();
+      gl.strokeStyle = `rgb(${tone})`;
+      if (!r && soft > 0.01) {
+        // The line itself is light: a wide soft stroke under a narrow bright one
+        for (const [width, glow] of [[22, 0.07], [11, 0.13]] as const) {
+          gl.globalAlpha = seen * soft * glow;
+          gl.lineWidth = width;
+          gl.stroke(path);
+        }
+      }
+      gl.globalAlpha = alpha;
+      gl.lineWidth = mix(2 * mix(at.k, pose.scale, settle), r ? 2.2 : 3.6, soft);
+      gl.stroke(path);
     }
-    gl.setTransform(1, 0, 0, 1, 0, 0);
+    gl.globalAlpha = 1;
   }
 
-  // ---- "मिल गए" ----
-  function setStamp(on: boolean, quietly: boolean): void {
-    if (on === stamped) return;
-    stamped = on;
-    for (const e of [stamp, page, line]) e.getAnimations().forEach((a) => a.cancel());
-    stamp.style.opacity = on ? "1" : "0";
-    if (!on || quietly || calm) return;
-    const turn = "rotate(-5deg)";
-    // It falls, meets the paper after 130 ms, gives a little and rests
-    stamp.animate(
-      [
-        { transform: `${turn} scale(1.35)`, opacity: 0, easing: "cubic-bezier(0.5, 0, 0.9, 0.5)" },
-        { transform: `${turn} scale(0.96)`, opacity: 1, offset: 0.34, easing: "cubic-bezier(0.2, 0.7, 0.3, 1)" },
-        { transform: `${turn} scale(1.02)`, opacity: 1, offset: 0.62, easing: "ease-in-out" },
-        { transform: `${turn} scale(1)`, opacity: 1 },
-      ],
-      { duration: 380 },
-    );
-    const shake = [{ translate: "0 0" }, { translate: "1px 4px" }, { translate: "-1px -1.5px" }, { translate: "0.5px 0.5px" }, { translate: "0 0" }];
-    // The ruled lines are on their own canvas, so they shake with the page
-    for (const e of [page, line]) e.animate(shake, { duration: 240, delay: 130, easing: "ease-out" });
-    setTimeout(() => stamped && sound.thud(), 118);
+  /** Every figure gets its own box, so a running number stands still */
+  function write(e: HTMLElement, text: string): void {
+    if (e.dataset.shows === text) return;
+    e.dataset.shows = text;
+    while (e.children.length !== text.length || e.childNodes.length !== text.length) {
+      if (!e.children.length) e.textContent = "";
+      if (e.children.length < text.length) e.appendChild(document.createElement("i"));
+      else e.lastChild!.remove();
+    }
+    [...text].forEach((c, i) => {
+      if (e.children[i]!.textContent !== c) e.children[i]!.textContent = c;
+    });
   }
 
-  function drawFilm(t: number, dt: number, jumped: boolean): void {
-    // The film itself: hero
-    const away = ease((P - 0.45) / 0.4);
-    show(hero, 1 - away);
-    set(hero, "transform", `translate3d(0,${(-away * 90 - (calm ? 0 : P * 26)).toFixed(1)}px,0)`);
-    show(card, 1 - ease((P - 0.55) / 0.35));
-    set(card, "transform", `translate3d(-50%,${(-away * 50 - (calm ? 0 : P * 10)).toFixed(1)}px,0) scale(${(1 - away * 0.06).toFixed(4)})`);
-    const count = calm ? WORDS.length : Math.min(WORDS.length, Math.max(1, Math.floor(t * 4.2) % (WORDS.length + 14)));
-    if (count !== typedCount) typed.textContent = WORDS.slice(0, (typedCount = count)).join(" ");
+  // ---- The story ----
+  function draw(): void {
+    // The paint and the light of the day
+    const dark = go(1.12, 1.62) * (1 - go(2.2, 2.72));
+    show(p2, dark);
+    set(p1, "visibility", dark > 0.995 ? "hidden" : "visible");
+    show(morning, 1 - go(1.05, 1.5));
+    show(afternoon, go(3.02, 3.6) * (1 - go(5.05, 5.5)));
+    show(evening, go(5.05, 5.6) * (1 - go(6.08, 6.6)));
+    show(hush, go(1.36, 1.7) * (1 - go(2.3, 2.62)));
+    show(shade, 1 - go(5.1, 5.5));
+    show(shadeEnd, go(6.2, 6.62));
 
-    set(p1, "visibility", P < 1.15 ? "visible" : "hidden");
-    set(p2, "opacity", ease((P - 0.55) / 0.55).toFixed(3));
-    set(p2, "visibility", P > 0.5 && P < 3.15 ? "visible" : "hidden");
-    const behind = `translate3d(0,${calm ? 0 : (-Math.min(P, 3.1) * (OVERSCAN / 3.2)).toFixed(1)}px,0)`;
-    set(p1, "transform", behind);
-    set(p2, "transform", behind);
-    set(flat, "opacity", ease((P - 2.5) / 0.6).toFixed(3));
+    // 1 and 2: the notebook, and Sharma ji's line close up while the water takes it
+    const near = go(0.04, 0.82);
+    const at: Page = { x: mix(lying.x, close.x, near), y: mix(lying.y, close.y, near), k: mix(lying.k, close.k, near), turn: mix(lying.turn, close.turn, near) };
+    show(page, 1 - go(1.12, 1.46));
+    move(page, at.x, at.y, ` rotate(${at.turn.toFixed(3)}deg) scale(${at.k.toFixed(5)})`);
+    const soaked = part01(0.42, 0.98);
+    set(dry, "opacity", (1 - glide(clamp(soaked * 1.25))).toFixed(3));
+    show(wet, glide(soaked));
+    const c = Math.cos((at.turn * Math.PI) / 180);
+    const s = Math.sin((at.turn * Math.PI) / 180);
+    const wondering = stay(0.72, 0.95, 1.03, 1.16);
+    show(lost, wondering);
+    move(lost, at.x + (LOST.x * c - LOST.y * s) * at.k, at.y + (LOST.x * s + LOST.y * c) * at.k, ` scale(${mix(0.86, 1, wondering).toFixed(3)})`);
+    const asking = stay(0.5, 0.74, 1.02, 1.16);
+    show(ask, asking);
+    move(ask, (1 - asking) * -22, 0, ` scale(${mix(0.94, 1, asking).toFixed(3)})`);
 
-    // Eleven ways to say speak
-    const sayIn = ease((P - 0.8) / 0.35);
-    const sayOut = ease((P - 1.95) / 0.3);
-    show(say, sayIn * (1 - sayOut));
-    set(say, "transform", `translate3d(0,-50%,0) translateY(${((1 - sayIn) * 80 - (calm ? 0 : (P - 1.45) * 22)).toFixed(1)}px)`);
-    show(sayNote, sayIn * (1 - sayOut));
-    const nowLit = ORDER[Math.floor(clamp((P - 0.95) / 0.95, 0, 0.999) * SPEAK.length)]!;
-    if (nowLit !== lit) {
-      words[lit]?.classList.remove("ld-on");
-      words[(lit = nowLit)]?.classList.add("ld-on");
+    // 3: his voice, and the words of it
+    drawLines(at);
+    show(sentence, P > 1.4 && P < 2.6 ? 1 : 0);
+    const others = 1 - go(2.08, 2.4);
+    const caught = part01(2, 2.14);
+    words.forEach((e) => {
+      const i = Number(e.dataset.i);
+      const q = Math.max(caught, arrive(clamp((said - WORD_AT[i]!) / 0.32))) * go(1.44, 1.6);
+      const gone = e.dataset.flies !== undefined && P > LEAVES + Number(e.dataset.flies) * APART;
+      set(e, "opacity", (gone ? 0 : q * (e.dataset.flies === undefined ? others : 1)).toFixed(3));
+      set(e, "transform", q < 1 ? `translate3d(0,${((1 - q) * 9).toFixed(2)}px,0)` : "none");
+    });
+
+    // 4: they lift off and land as his app
+    const wall = go(5.2, 5.78) * (1 - go(6.08, 6.6));
+    const landed: number[] = [];
+    flights.forEach((f, i) => {
+      const from = LEAVES + i * APART;
+      const q = part01(from, from + FLYING);
+      landed.push(from + FLYING);
+      const e = flyers[i]!;
+      show(e, q > 0 && q < 1 ? 1 : 0);
+      set(landings[i]!, "opacity", q >= 1 ? "1" : "0");
+      if (q <= 0 || q >= 1) return;
+      const t = glide(q);
+      const lift = Math.sin(Math.PI * t);
+      const x = mix(f.x0, f.x1, t);
+      const y = mix(f.y0, f.y1, t) + f.bend * lift ** 0.55;
+      move(e, x, y, ` rotate(${(lift * (i % 2 ? 4 : -4)).toFixed(2)}deg)`);
+      const big = mix(1, f.grow, t) * (1 + lift * 0.05);
+      // On the way "तीन बोतल" is written down as "3 बोतल". The new slip covers the old one, so the paper never thins.
+      const turned = clamp((t - 0.42) / 0.2);
+      set(f.from, "opacity", turned < 1 ? clamp(q * 14).toFixed(3) : "0");
+      set(f.from, "transform", `translate(-50%,-50%) scale(${big.toFixed(4)})`);
+      set(f.to, "opacity", turned.toFixed(3));
+      set(f.to, "transform", `translate(-50%,-50%) scale(${((big / f.grow) * pose.scale).toFixed(4)})`);
+    });
+    const earned = ENTRIES.map((e, i) => {
+      const from = landed[(i + 1) * 2]! - 0.05;
+      const q = part01(from, from + 0.13);
+      write(amounts[i]!, `₹${Math.round(e.amount * arrive(q))}`);
+      set(amounts[i]!, "opacity", (clamp(q * 4) * (i ? 1 : 1 - go(4.62, 4.67))).toFixed(3));
+      return e.amount * arrive(q);
+    });
+    const dropped = go(4.74, 4.98);
+    write(total, `₹${Math.round(dropped > 0 ? mix(TOTAL, LEFT_TO_PAY, dropped) : earned.reduce((a, b) => a + b, 0))}`);
+
+    // 5: only Sharma ji's row stays lit, and the answer comes out of it
+    const only = go(3.34, 3.56) * (1 - go(4.04, 4.22));
+    rows.forEach((e, i) => set(e, "opacity", (i ? 1 - only * 0.72 : 1).toFixed(3)));
+    set(asked, "opacity", (go(3.34, 3.54) * (1 - go(4.6, 4.76)) * 0.62).toFixed(3));
+    const owing = stay(3.14, 3.36, 4.02, 4.16);
+    show(owes, owing);
+    move(owes, (1 - owing) * -22, 0, ` scale(${mix(0.94, 1, owing).toFixed(3)})`);
+    const told = stay(3.62, 3.84, 4.02, 4.16);
+    show(answer, told);
+    move(answer, pose.x - 54, rowMiddle, ` translate(-100%,-50%) translateX(${((1 - told) * 96).toFixed(1)}px) scale(${mix(0.72, 1, told).toFixed(3)})`);
+    ripples.classList.toggle("ld-on", told > 0.9 && !calm);
+
+    // 6: the code slides up and is scanned. He says the money came, the stamp comes down, and the total drops.
+    const up = go(4.06, 4.34) * (1 - go(5.02, 5.24));
+    set(sheet, "visibility", up > 0 ? "visible" : "hidden");
+    set(sheet, "transform", `translate3d(0,${((1 - up) * 104).toFixed(2)}%,0)`);
+    const passing = part01(4.34, 4.54);
+    set(scan, "opacity", Math.min(1, passing * 8, (1 - passing) * 8).toFixed(3));
+    set(scan, "transform", `translate3d(0,${mix(-66, 250, glide(passing)).toFixed(1)}px,0)`);
+    const seen = come(4.54, 4.64);
+    set(tick, "opacity", clamp(seen * 2).toFixed(3));
+    set(tick, "transform", `scale(${mix(0.6, 1, seen).toFixed(3)})`);
+    const yes = stay(4.5, 4.64, 5.02, 5.14);
+    show(got, yes);
+    move(got, pose.x - 54, rowMiddle, ` translate(-100%,-50%) translateX(${((1 - yes) * -40).toFixed(1)}px) scale(${mix(0.92, 1, yes).toFixed(3)})`);
+    set(paid, "opacity", go(4.68, 4.82).toFixed(3));
+    // It falls, meets the paper, gives a little and rests
+    const hit = part01(4.62, 4.81);
+    const pressed = hit < 0.34 ? mix(1.7, 0.94, (hit / 0.34) ** 2) : hit < 0.62 ? mix(0.94, 1.03, (hit - 0.34) / 0.28) : mix(1.03, 1, (hit - 0.62) / 0.38);
+    set(stamp, "opacity", clamp(hit * 4).toFixed(3));
+    set(stamp, "transform", `translate3d(0,-50%,0) rotate(-5deg) scale(${pressed.toFixed(4)})`);
+    const after = clamp((hit - 0.34) / 0.66);
+    const shake = hit > 0.34 && !calm ? Math.sin(after * Math.PI * 3) * (1 - after) * 6 : 0;
+    if (hit > 0.34 !== thudded) {
+      thudded = hit > 0.34;
+      if (thudded && film.target === 5) sound.thud();
     }
 
-    // The page takes its place, and later its tile on the wall
-    const k = Math.min(1, (H - 132) / PAGE_H, (W * 0.47) / PAGE_W);
-    const wall = ease((P - WALL_AT) / 0.65);
-    const px = W * 0.27;
-    const py = H * 0.5 + 10 + (calm ? 0 : clamp(5 - P, -2.2, 2.2) * 3 * (1 - wall));
-    const pin = ease((P - 2.75) / 0.4);
+    // The phone comes up under the falling words, becomes a tile on the wall, and a phone again
+    const risen = come(2.03, 2.42);
+    const real = go(6.62, 6.88);
+    show(mock, P > 2 && real < 1 ? 1 : 0);
+    const below = (1 - risen) * (H - pose.y + 30);
     const [hx, hy] = cell(HOME);
-    const w0 = PAGE_W * k;
-    const h0 = PAGE_H * k;
-    const x0 = px - w0 / 2;
-    const y0 = py - h0 / 2;
-    const w = mix(w0, tileW, wall);
-    show(page, pin * (1 - ease((P - 7.75) / 0.2)));
-    set(page, "width", `${w.toFixed(1)}px`);
-    set(page, "height", `${mix(h0, tileH, wall).toFixed(1)}px`);
-    set(page, "transform", `translate3d(${mix(x0, hx, wall).toFixed(2)}px,${mix(y0, hy, wall).toFixed(2)}px,0) rotate(${mix(TILT, 0, wall).toFixed(3)}deg)`);
-    set(inner, "transform", `scale(${((k * w) / w0).toFixed(4)})`);
-    set(inner, "opacity", (1 - ease((P - 7.45) / 0.3)).toFixed(3));
-    drawLine(t, pin, wall, px, py, x0, y0, k);
+    const k = mix(pose.scale, tileW / SCREEN_W, wall);
+    const sx = mix(pose.x + EDGE * pose.scale, hx, wall);
+    const sy = mix(pose.y + EDGE * pose.scale, hy, wall) + below + shake;
+    move(mockScreen, sx, sy, ` scale(${k.toFixed(5)})`);
+    const cut = mix(0, SCREEN_H - tileH / (tileW / SCREEN_W), wall);
+    set(mockScreen, "clipPath", `inset(0 0 ${cut.toFixed(2)}px 0 round ${mix(41, 0, wall).toFixed(1)}px)`);
+    set(frameEdge, "opacity", (1 - go(5.12, 5.32) + go(6.46, 6.64)).toFixed(3));
+    move(frameEdge, pose.x, pose.y + below + shake, ` scale(${pose.scale.toFixed(5)})`);
 
-    // The pen follows the scroll at the speed of a hand. Somebody who is already past it does not wait.
-    const goal = calm ? (P >= 3 ? ledger.travel : 0) : clamp((P - 2.98) / 0.77) * ledger.travel;
-    const speed = (ledger.travel / WRITING_S) * (dt / 1000) * (P > 4.05 || goal < written ? 4 : 1);
-    written = jumped || calm ? goal : written + clamp(goal - written, -speed, speed);
-    const paid = calm ? (P > 6.55 ? 1 : 0) : ease((P - 6.55) / 0.2);
-    ledger.draw(written, paid, ease((P - 4.3) / 0.15) * (1 - ease((P - 5) / 0.15)), stamped);
-    setStamp(P > 6.45, jumped);
-
-    for (const { e, a, b, near } of sides) {
-      const come = ease((P - a) / 0.22);
-      const go = ease((P - b) / 0.2);
-      const deep = calm ? 0 : P - (a + b) / 2;
-      show(e, come * (1 - go));
-      set(e, "transform", `translate3d(0,-50%,0) translateY(${((1 - come) * 34 - go * 34 - deep * 20).toFixed(1)}px)`);
-      if (near) set(near, "transform", `translate3d(0,${(-deep * 12).toFixed(1)}px,0)`);
-    }
-    const sent = ease((P - 5.35) / 0.25) * (1 - ease((P - 6.05) / 0.2));
-    show(message, sent);
-    set(message, "transform", `translate3d(${Math.max(16, x0 + w0 * 0.14).toFixed(1)}px,${(py - h0 * 0.02 + (1 - sent) * 50 + (calm ? 0 : (5.75 - P) * 34)).toFixed(1)}px,0)`);
-
-    // The others arrive around it
+    // 7: the others arrive round him, and in 8 the wall opens
     tiles.forEach((e, i) => {
       const dx = (i % COLS) - (HOME % COLS);
       const dy = Math.floor(i / COLS) - Math.floor(HOME / COLS);
-      const q = i === HOME ? ease((P - 7.7) / 0.15) : ease((P - 7.45 - Math.hypot(dx, dy) * 0.1) / 0.35);
-      show(e, q);
-      if (i !== HOME) set(e, "transform", `translate3d(${((1 - q) * dx * 70).toFixed(1)}px,${((1 - q) * dy * 70).toFixed(1)}px,0)`);
+      if (i === HOME) return show(e, go(5.66, 5.8) * (1 - go(6.04, 6.14)));
+      const far = Math.hypot(dx, dy);
+      const q = arrive(part01(5.34 + far * 0.06, 5.72 + far * 0.08));
+      const open = go(6.02 + far * 0.025, 6.44 + far * 0.04);
+      show(e, clamp(q * 1.5) * (1 - open));
+      move(e, (1 - q) * dx * 110 + open * dx * W * 0.24, (1 - q) * dy * (dy < 0 ? 30 : 110) + open * dy * H * 0.34);
     });
 
-    if (P > 0.93 && P < 2.05) sound.word(SPEAK[lit]![0]);
-    else if (P >= 2.05 && P < 4.2) sound.sentence();
-    else sound.quiet();
+    // 8: the real one
+    show(phone, real);
+    const ready = come(6.5, 6.86);
+    show(now, ready);
+    move(now, 0, (1 - ready) * 26, " translateY(-50%)");
+
+    captions.forEach((e) => {
+      const n = Number(e.dataset.at) - 1;
+      const q = n ? come(n - 0.42, n - 0.12) : 1;
+      const left = go(n + 0.03, n + 0.24);
+      show(e, q * (1 - left));
+      move(e, 0, (1 - q) * 24 - left * 18);
+    });
+
+    if (counted !== film.label) counter.textContent = counted = film.label;
   }
 
-  function frame(ms: number, dt: number): void {
-    const t = ms / 1000;
-    const box = film.getBoundingClientRect();
-    raw = clamp(-box.top / (box.height - H)) * 10;
-    const jumped = P < 0 || Math.abs(raw - P) > 1.6;
-    P = calm || jumped ? raw : mix(P, raw, 1 - 0.85 ** (dt / 16.7));
-    if (Math.abs(P - raw) < 0.001) P = raw;
+  function hear(dt: number): void {
+    // Sentence: from the moment the line is a wave. Coming back to it, it has been said already.
+    if (P < 1.5) said = 0;
+    else if (P > 2.14) said = Math.max(said, WAVE_SECONDS);
+    else if (P > 1.6) said = sound.heard === null ? said + dt / 1000 : Math.max(said, sound.heard * WAVE_SECONDS);
 
-    if (coats > 0 || !copied) coat(calm ? 4000 : 9);
-    pointer.step(dt);
-    const alive = !calm && coats <= 0;
-
-    if (filmSeen) {
-      if (alive && P < 2.7) {
-        const layers = [...(P < 1.15 ? [{ g: g1, colours: COLOUR }] : []), { g: g2, colours: LEDGER }];
-        paint.frame({ layers, t: t / 18, dt, rate: 7, detail: DETAIL[detail]!, pointer });
-      }
-      drawFilm(t, dt, jumped);
-    } else {
-      sound.quiet();
+    const wallRest = P > 5.86 && P < 6.05;
+    turn = wallRest && sound.on && !calm ? turn + dt : 0;
+    const speaking = wallRest && turn > 0 ? Math.floor(turn / WORD_TURN_MS) : -1;
+    if (P > 1.62 && P < 2.12) sound.sentence();
+    else if (P > 3.62 && P < 4.05) sound.answer();
+    else if (speaking >= 0 && speaking < SPEAK.length) sound.word(SPEAK[speaking]![0]);
+    else sound.quiet();
+    if (speaking !== lit) {
+      lit = speaking;
+      const lang = SPEAK[lit]?.[0];
+      tiles.forEach((e) => e.classList.toggle("ld-lit", e.lang === lang));
     }
+  }
 
-    if (endSeen) {
+  function brush(ms: number, dt: number): void {
+    const t = ms / 1000;
+    const base = { dt, detail: DETAIL[detail]!, pointer };
+    if (P > 6.4) {
       const level = levelNow(ms);
       voice += (level - voice) * (1 - Math.exp(-dt / (level > voice ? 55 : 420)));
-      if (alive && P > 9) {
-        // A quiet room hardly moves. A voice makes the current run and throws light out from the phone.
-        current += (dt / 1000) * (1 / 18 + voice * 0.75);
-        paint.frame({ layers: [{ g: g3, colours: COLOUR }], t: current, dt, rate: 4 + voice * 5, detail: DETAIL[detail]!, pointer, voice, from: source });
-      }
-      const rest = end.getBoundingClientRect().top;
-      set(p3, "transform", `translate3d(0,${calm ? 0 : (-clamp(rest / H) * OVERSCAN).toFixed(1)}px,0)`);
+      // A quiet room hardly moves. A voice makes the current run and throws light out from the phone.
+      current += (dt / 1000) * (1 / 18 + voice * 0.75);
+      const from: Source = { x: pose.x + (PHONE_W * pose.scale) / 2, y: pose.y + (PHONE_H * pose.scale) / 2, halfW: (PHONE_W * pose.scale) / 2, halfH: (PHONE_H * pose.scale) / 2 };
+      paint.frame({ ...base, layers: [{ g: g1, colours: COLOUR }], t: current, rate: 5 + voice * 5, voice, from });
+      return;
     }
+    voice = 0;
+    // Behind the finished wall there is nothing to see
+    if (P > 5.85 && P < 6.05) return;
 
-    const hide = P > 7.4;
-    set(top, "opacity", hide ? "0" : "1");
-    set(top, "visibility", hide ? "hidden" : "visible");
+    const his = go(1.5, 1.8) * (1 - go(2.02, 2.3));
+    const level = WAVE[Math.floor((sound.heard ?? (said / WAVE_SECONDS) % 1) * WAVE.length) % WAVE.length]! * his * (said > WAVE_SECONDS ? 0.4 : 1);
+    loud += (level - loud) * (1 - Math.exp(-dt / (level > loud ? 45 : 190)));
+    answered = P > 3.7 && P < 4.05 ? answered + dt : 0;
+    const reply = answered > 0 && answered < 1500 ? 0.55 * Math.abs(Math.sin(answered / 170)) * (1 - answered / 1500) : 0;
+    current += (dt / 1000) * (1 / 18 + (loud + reply) * 0.55);
+    const dark = go(1.12, 1.62) * (1 - go(2.2, 2.72));
+    const layers = [...(dark < 0.995 ? [{ g: g1, colours: COLOUR }] : []), ...(dark > 0.005 ? [{ g: g2, colours: LEDGER }] : [])];
+    const from: Source = reply > 0 ? { x: pose.x - 170, y: rowMiddle, halfW: 120, halfH: 70 } : { x: W / 2, y: waveY(), halfW: W * 0.5, halfH: 8, line: true };
+    paint.frame({ ...base, layers, t: current + t / 400, rate: 6 + dark * 8 + loud * 4, voice: Math.max(loud, reply), from });
   }
 
   // ---- The loop ----
@@ -416,8 +620,14 @@ export function startFilm(root: HTMLElement, sound: LandingSound): () => void {
     const dt = last ? clamp(ms - last, 1, 100) : 16.7;
     if (last) watchSpeed(ms - last);
     last = ms;
-    frame(ms, dt);
-    // With reduced motion nothing moves by itself, so nothing runs until the next scroll
+    film.tick(dt);
+    P = film.at;
+    if (coats > 0) coat(calm ? 4000 : film.moving ? 4 : 9);
+    pointer.step(dt);
+    hear(dt);
+    draw();
+    if (!calm && coats <= 0) brush(ms, dt);
+    // With reduced motion nothing moves by itself, so nothing runs until the next step
     if (!calm) raf = requestAnimationFrame(loop);
   }
   const wake = () => {
@@ -438,45 +648,41 @@ export function startFilm(root: HTMLElement, sound: LandingSound): () => void {
       wake();
     }, 120);
   });
-  listen(window, "scroll", wake, { passive: true });
   listen(window, "pointermove", ((e: PointerEvent) => {
-    if (e.pointerType !== "mouse") return;
-    // The canvas on screen may be shifted, so the pointer is placed in canvas space
-    const shown = endSeen && P > 9 ? p3 : p2;
-    pointer.move(e.clientX, e.clientY - shown.getBoundingClientRect().top);
+    if (e.pointerType === "mouse") pointer.move(e.clientX, e.clientY);
   }) as EventListener, { passive: true });
   listen(document, "visibilitychange", () => {
     if (document.hidden) sound.quiet();
     else wake();
   });
   listen(still, "change", () => {
-    calm = still.matches;
+    calm = film.calm = still.matches;
     wake();
   });
 
-  const watcher = new IntersectionObserver((entries) => {
-    for (const e of entries) {
-      if (e.target === film) filmSeen = e.isIntersecting;
-      else endSeen = e.isIntersecting;
-    }
-    measurePhone();
+  const step = (dir: Dir) => {
+    film.step(dir);
     wake();
-  });
-  watcher.observe(film);
-  watcher.observe(end);
-  const phoneSize = new ResizeObserver(measurePhone);
-  phoneSize.observe(phone);
+  };
+  const goTo = (section: number) => {
+    film.goTo(section - 1);
+    wake();
+  };
+  stops.push(listenForSteps(step, (target) => film.section === SECTIONS && !film.moving && target instanceof Node && screen.contains(target)));
+  const hook: LandingHook = { step, goTo, section: () => film.section, progress: () => film.at + 1 };
+  window.__walkupLanding = hook;
 
   size();
   wake();
 
-  return () => {
-    cancelAnimationFrame(raf);
-    clearTimeout(resizing);
-    watcher.disconnect();
-    phoneSize.disconnect();
-    stops.forEach((stop) => stop());
-    sound.quiet();
+  return {
+    goTo,
+    stop() {
+      cancelAnimationFrame(raf);
+      clearTimeout(resizing);
+      stops.forEach((stop) => stop());
+      sound.quiet();
+      if (window.__walkupLanding === hook) delete window.__walkupLanding;
+    },
   };
 }
-
