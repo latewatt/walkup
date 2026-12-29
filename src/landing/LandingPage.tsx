@@ -5,24 +5,9 @@ import { Qr } from "./Qr";
 import { LandingSound } from "./sound";
 import { SECTIONS } from "./steps";
 import { StoryAppPreview } from "./StoryAppPreview";
+import { WALL } from "./WallTiles";
 import { FLIGHTS, SENTENCE } from "./words";
 import "./landing.css";
-
-/** The wall. Every one is a real test request: language, app, label, number, person, their entry, already settled. The gap is for the words. */
-const WALL: ReadonlyArray<readonly [string, string, string, string, string, string, boolean?] | null> = [
-  ["ta", "தையல் கடை", "வர வேண்டியது", "₹400", "லட்சுமி", "₹400"],
-  ["bn", "চায়ের দোকান", "মোট বাকি", "₹90", "বিশ্বাসবাবু", "₹50"],
-  ["te", "ట్యూషన్ ఫీజు", "రావాల్సినది", "₹300", "సాయి", "₹300"],
-  ["mr", "आजची हजेरी", "आज आले", "2", "रामू", "आला", true],
-  ["kn", "ಬೈಕ್ ರಿಪೇರಿ", "ಒಟ್ಟು ಬಾಕಿ", "₹900", "ರಮೇಶ್", "₹900"],
-  null,
-  ["hi", "पानी की बोतल", "कुल बाकी", "₹280", "शर्मा जी", "मिल गए", true],
-  ["gu", "રૂમનું ભાડું", "કુલ બાકી", "₹2,640", "મહેશભાઈ", "₹2,640"],
-  ["ml", "പാൽ കണക്ക്", "ഈ മാസം", "₹112", "ഇന്ന്", "₹112"],
-  ["pa", "ਬੀਪੀ ਤੇ ਸ਼ੂਗਰ", "ਅੱਜ", "130/85", "ਸ਼ੂਗਰ", "110", true],
-  ["or", "ପାଠପଢ଼ା", "ଆଜି ଘଣ୍ଟା", "3.5", "ଗଣିତ", "2", true],
-  ["en", "Sunday cricket", "Target", "59", "Team A", "58", true],
-];
 
 const WORDS = SENTENCE.split(" ");
 
@@ -124,24 +109,11 @@ export function LandingPage({ children, startAtApp }: { children: ComponentChild
       <div class="ld-lost" aria-hidden="true"><span>?</span></div>
 
       <div class="ld-wall">
-        {WALL.map((a, i) =>
-          a ? (
-            <div key={i} class="ld-tile" lang={a[0]}>
-              <div class="ld-tile-app">{a[1]}</div>
-              <div class="ld-tile-label">{a[2]}</div>
-              <div class="ld-tile-number">{a[3]}</div>
-              <div class="ld-tile-row">
-                <span>{a[4]}</span>
-                <em class={a[6] ? "ld-tile-paid" : ""}>{a[5]}</em>
-              </div>
-            </div>
-          ) : (
-            <div key={i} class="ld-tile ld-tile--head">
-              <h2>Evening. Ten more people, ten more languages.</h2>
-              <p>Each app was made by talking.</p>
-            </div>
-          ),
-        )}
+        {WALL.map(({ lang, look, App }) => (
+          <div key={look} class={`ld-tile ld-tile--${look}`} lang={lang} data-look={look}>
+            <div class="ld-tile-in"><App /></div>
+          </div>
+        ))}
       </div>
 
       <div class="ld-mock" aria-hidden="true">
@@ -193,7 +165,7 @@ export function LandingPage({ children, startAtApp }: { children: ComponentChild
       </div>
       <div class="ld-cap" data-at="6">
         <h2>Sharma ji scans the QR.</h2>
-        <p>Paid. The total drops by itself.</p>
+        <p>You confirm, and the total drops.</p>
       </div>
 
       <div class="ld-now">

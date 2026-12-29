@@ -23,6 +23,8 @@ const arrive = (t: number) => 1 - (1 - t) ** 4;
 const COLS = 4;
 const ROWS = 3;
 const GAP = 12;
+/** The corners of a tile, as in wall.css */
+const TILE_ROUND = 14;
 /** Room above and under the wall for the bar and the counter */
 const WALL_TOP = 68;
 const WALL_BOTTOM = 62;
@@ -107,6 +109,10 @@ export function startFilm(root: HTMLElement, sound: LandingSound, startAt: numbe
   const total = part("total")[0]!;
   const rows = part("row");
   const amounts = part("amount");
+  const received = part("received")[0]!;
+  const due = part("due")[0]!;
+  const settled = part("settled")[0]!;
+  const along = all(".ld-mock-screen [data-with]");
   const [asked, paid, stamp, sheet, scan, tick] = ["asked", "paid", "stamp", "sheet", "scan", "tick"].map((n) => part(n)[0]!) as [HTMLElement, HTMLElement, HTMLElement, HTMLElement, HTMLElement, HTMLElement];
   const owes = find("owes");
   const answer = find("answer");
@@ -212,6 +218,8 @@ export function startFilm(root: HTMLElement, sound: LandingSound, startAt: numbe
   let flights: Flight[] = [];
   /** The tops of the rows in the app, and the bottom of the last: where the four lines of the voice settle */
   let appLines: number[] = [];
+  /** Where those lines begin and end: the sides of the card the rows are in */
+  let appSides: [number, number] = [0, 0];
   let rowMiddle = 0;
 
   function size(): void {
@@ -270,7 +278,8 @@ export function startFilm(root: HTMLElement, sound: LandingSound, startAt: numbe
       const to = boxIn(landings[i]!, mockScreen);
       const look = getComputedStyle(landings[i]!);
       const [a, b] = [...flyers[i]!.children] as [HTMLElement, HTMLElement];
-      Object.assign(b.style, { font: look.font, color: look.color });
+      // One by one: the short form comes back empty when the figures are set to one width
+      Object.assign(b.style, { fontFamily: look.fontFamily, fontSize: look.fontSize, fontWeight: look.fontWeight, lineHeight: look.lineHeight, color: look.color });
       const y0 = talk.y + from.y + from.h / 2;
       const y1 = inside.y + (to.y + to.h / 2) * pose.scale;
       return {
@@ -287,6 +296,7 @@ export function startFilm(root: HTMLElement, sound: LandingSound, startAt: numbe
     const tops = rows.map((r) => boxIn(r, mockScreen));
     const last = tops[tops.length - 1]!;
     appLines = [...tops.map((t) => t.y + 1), last.y + last.h + 1].map((y) => inside.y + y * pose.scale);
+    appSides = [inside.x + tops[0]!.x * pose.scale, inside.x + (tops[0]!.x + tops[0]!.w) * pose.scale];
     rowMiddle = inside.y + (tops[0]!.y + tops[0]!.h / 2) * pose.scale;
     sizeLine();
   }
@@ -318,20 +328,19 @@ export function startFilm(root: HTMLElement, sound: LandingSound, startAt: numbe
     gl.setTransform(scale, 0, 0, scale, 0, 0);
     gl.clearRect(0, 0, W, H);
     gl.lineJoin = gl.lineCap = "round";
-    const paper = 1 - free + settle;
-    const tone = `${Math.round(mix(255, 217, paper))},${Math.round(mix(241, 185, paper))},${Math.round(mix(206, 129, paper))}`;
+    // The colour of the rules in the book, then light, then the rules in the app
+    const tone = [[217, 255, 229], [185, 241, 224], [129, 206, 216]].map(([book, light, app]) => Math.round(mix(mix(book!, light!, free), app!, settle))).join();
     const c = Math.cos((at.turn * Math.PI) / 180);
     const s = Math.sin((at.turn * Math.PI) / 180);
     const n = WAVE.length;
     const step = Math.max(9, W / 150);
-    const appLeft = pose.x + EDGE * pose.scale;
     // Later lines are the same recording a moment later and softer, like an echo
     for (let r = RULES.length - 1; r >= 0; r -= 1) {
       const onPage = (u: number): [number, number] => [at.x + (u * c - RULES[r]! * s) * at.k, at.y + (u * s + RULES[r]! * c) * at.k];
       const [ax, ay] = onPage(0);
       const [bx, by] = onPage(PAGE_W);
-      const x0 = mix(mix(ax, -20, free), appLeft, settle);
-      const x1 = mix(mix(bx, W + 20, free), appLeft + SCREEN_W * pose.scale, settle);
+      const x0 = mix(mix(ax, -20, free), appSides[0], settle);
+      const x1 = mix(mix(bx, W + 20, free), appSides[1], settle);
       const y0 = mix(mix(ay, waveY(), free), appLines[r]!, settle);
       const y1 = mix(mix(by, waveY(), free), appLines[r]!, settle);
       const soft = free * (1 - settle);
@@ -460,15 +469,18 @@ export function startFilm(root: HTMLElement, sound: LandingSound, startAt: numbe
       const from = landed[(i + 1) * 2]! - 0.05;
       const q = part01(from, from + 0.13);
       write(amounts[i]!, `₹${Math.round(e.amount * arrive(q))}`);
-      set(amounts[i]!, "opacity", (clamp(q * 4) * (i ? 1 : 1 - go(4.62, 4.67))).toFixed(3));
+      const there = clamp(q * 4).toFixed(3);
+      set(amounts[i]!, "opacity", there);
+      along.forEach((a) => a.dataset.with === String(i) && set(a, "opacity", there));
       return e.amount * arrive(q);
     });
     const dropped = go(4.74, 4.98);
     write(total, `₹${Math.round(dropped > 0 ? mix(TOTAL, LEFT_TO_PAY, dropped) : earned.reduce((a, b) => a + b, 0))}`);
+    write(received, `₹${Math.round((TOTAL - LEFT_TO_PAY) * dropped)}`);
 
     // 5: only Sharma ji's row stays lit, and the answer comes out of it
     const only = go(3.34, 3.56) * (1 - go(4.04, 4.22));
-    rows.forEach((e, i) => set(e, "opacity", (i ? 1 - only * 0.72 : 1).toFixed(3)));
+    rows.forEach((e, i) => set(e, "opacity", (i ? 1 - only * 0.62 : 1).toFixed(3)));
     set(asked, "opacity", (go(3.34, 3.54) * (1 - go(4.6, 4.76)) * 0.62).toFixed(3));
     const owing = stay(3.14, 3.36, 4.02, 4.16);
     show(owes, owing);
@@ -492,11 +504,13 @@ export function startFilm(root: HTMLElement, sound: LandingSound, startAt: numbe
     show(got, yes);
     move(got, pose.x - 54, rowMiddle, ` translate(-100%,-50%) translateX(${((1 - yes) * -40).toFixed(1)}px) scale(${mix(0.92, 1, yes).toFixed(3)})`);
     set(paid, "opacity", go(4.68, 4.82).toFixed(3));
+    set(due, "opacity", (1 - go(4.6, 4.66)).toFixed(3));
+    set(settled, "opacity", go(4.64, 4.7).toFixed(3));
     // It falls, meets the paper, gives a little and rests
     const hit = part01(4.62, 4.81);
     const pressed = hit < 0.34 ? mix(1.7, 0.94, (hit / 0.34) ** 2) : hit < 0.62 ? mix(0.94, 1.03, (hit - 0.34) / 0.28) : mix(1.03, 1, (hit - 0.62) / 0.38);
     set(stamp, "opacity", clamp(hit * 4).toFixed(3));
-    set(stamp, "transform", `translate3d(0,-50%,0) rotate(-5deg) scale(${pressed.toFixed(4)})`);
+    set(stamp, "transform", `translate3d(0,-50%,0) rotate(-3deg) scale(${pressed.toFixed(4)})`);
     const after = clamp((hit - 0.34) / 0.66);
     const shake = hit > 0.34 && !calm ? Math.sin(after * Math.PI * 3) * (1 - after) * 6 : 0;
     if (hit > 0.34 !== thudded) {
@@ -507,7 +521,9 @@ export function startFilm(root: HTMLElement, sound: LandingSound, startAt: numbe
     // The phone comes up under the falling words, becomes a tile on the wall, and a phone again
     const risen = come(2.03, 2.42);
     const real = go(6.62, 6.88);
-    show(mock, P > 2 && real < 1 ? 1 : 0);
+    // While his tile stands in for it, the phone behind must not peep out at the edges
+    const covered = P >= 5.8 && P <= 6.04;
+    show(mock, P > 2 && real < 1 && !covered ? 1 : 0);
     const below = (1 - risen) * (H - pose.y + 30);
     const [hx, hy] = cell(HOME);
     const k = mix(pose.scale, tileW / SCREEN_W, wall);
@@ -515,7 +531,7 @@ export function startFilm(root: HTMLElement, sound: LandingSound, startAt: numbe
     const sy = mix(pose.y + EDGE * pose.scale, hy, wall) + below + shake;
     move(mockScreen, sx, sy, ` scale(${k.toFixed(5)})`);
     const cut = mix(0, SCREEN_H - tileH / (tileW / SCREEN_W), wall);
-    set(mockScreen, "clipPath", `inset(0 0 ${cut.toFixed(2)}px 0 round ${mix(41, 0, wall).toFixed(1)}px)`);
+    set(mockScreen, "clipPath", `inset(0 0 ${cut.toFixed(2)}px 0 round ${mix(41, TILE_ROUND / (tileW / SCREEN_W), wall).toFixed(1)}px)`);
     set(frameEdge, "opacity", (1 - go(5.12, 5.32) + go(6.46, 6.64)).toFixed(3));
     move(frameEdge, pose.x, pose.y + below + shake, ` scale(${pose.scale.toFixed(5)})`);
 

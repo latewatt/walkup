@@ -1,0 +1,150 @@
+/* Section 7: eleven apps and the words. One em is 18 px in the tile of a 1280 by 720 screen and grows with the tile. */
+.ld-wall { left: 0; top: 0; }
+.ld-tile { position: absolute; z-index: 1; overflow: hidden; border-radius: 14px; container-type: size; background: var(--wl-page); color: var(--wl-ink); font-variant-numeric: tabular-nums; --wl-page: var(--kh-page); --wl-ink: var(--kh-ink); --wl-soft: var(--kh-soft); }
+.ld-tile::after { content: ""; position: absolute; inset: 0; border: 5px solid #f4a017; border-radius: inherit; opacity: 0; transition: opacity 0.2s; }
+.ld-tile.ld-lit::after { opacity: 1; }
+.ld-tile--water { z-index: 3; }
+.ld-tile-in { box-sizing: border-box; height: 100%; padding: 0.7em 0.8em; display: flex; flex-direction: column; justify-content: space-between; gap: 0.35em; font-size: min(9.52cqh, 5.9cqw); font-weight: 600; line-height: 1.3; white-space: nowrap; }
+.ld-tile-in b { font-weight: 700; }
+.ld-tile-in svg { display: block; flex: none; }
+.ld-tile-in i { font-style: normal; }
+
+/* Shared by a few */
+.wl-title { font-size: 1.16em; line-height: 1.3; }
+.wl-red { color: var(--kh-due); }
+.wl-green { color: var(--kh-paid); }
+.wl-card { background: var(--kh-card); border: 1px solid var(--kh-rule); border-radius: 0.7em; }
+.wl-top { display: flex; justify-content: space-between; align-items: baseline; }
+.wl-top > span { color: var(--wl-soft); }
+.wl-line { display: flex; align-items: center; justify-content: space-between; gap: 0.6em; padding: 0.4em 0.7em; }
+.wl-person { flex: 1; display: flex; align-items: center; gap: 0.5em; }
+.wl-person i { display: grid; place-items: center; width: 1.8em; height: 1.8em; padding-top: 0.1em; border-radius: 50%; background: #f0ebe3; line-height: 1; }
+.wl-qr { display: inline-flex; align-items: center; gap: 0.25em; padding: 0.22em 0.55em 0.12em; border-radius: 0.6em; background: var(--kh-blue-wash); color: var(--kh-blue); font-weight: 700; }
+.wl-qr svg { width: 1.1em; margin-top: -0.12em; }
+
+/* Tailor: a khata with one total */
+.wl-owed { display: flex; align-items: center; justify-content: space-between; padding: 0.55em 0.8em 0.4em; }
+.wl-owed span { color: var(--wl-soft); }
+.wl-owed b { color: var(--kh-due); font-size: 1.9em; line-height: 1.15; }
+
+/* Tea shop: a counter under a marigold awning */
+.ld-tile--tea { --wl-page: #fdf9f2; --wl-ink: #3b2408; --wl-soft: #7a5526; }
+.wl-awning { margin: -0.7em -0.8em 0; padding: 0.4em 0.8em 0.2em; background: #f59e0b; border-bottom: 0.2em solid #b45309; }
+.wl-chips { display: flex; gap: 0.5em; }
+.wl-chips span { flex: 1; padding: 0.3em 0 0.18em; border: 1.5px solid #e9b65a; border-radius: 2em; background: #fef0d0; text-align: center; }
+.wl-sum { display: flex; align-items: baseline; justify-content: space-between; }
+.wl-sum b { color: #b45309; font-size: 1.8em; line-height: 1.05; }
+.wl-line--rule { padding: 0.3em 0 0; border-top: 1.5px dashed #e0c28e; }
+
+/* Tuition: how far the fees have come */
+.ld-tile--tuition, .ld-tile--attendance { --wl-page: #f6f7fb; --wl-ink: #232a4d; --wl-soft: #555d80; }
+.wl-bar { display: flex; gap: 0.25em; }
+.wl-bar i { flex: 1; height: 1.05em; background: #4353b3; }
+.wl-bar i:first-child { border-radius: 1em 0 0 1em; }
+.wl-bar i:last-child { border-radius: 0 1em 1em 0; }
+.wl-bar .wl-open { box-sizing: border-box; border: 2px dashed var(--kh-due); background: var(--kh-due-wash); }
+.wl-ends { display: flex; justify-content: space-between; margin-top: 0.3em; color: #4353b3; }
+.wl-pending { display: flex; align-items: flex-end; justify-content: space-between; padding-top: 0.45em; border-top: 1px solid #d9ddec; }
+.wl-pending div { display: flex; flex-direction: column; }
+.wl-pending div + div { align-items: flex-end; }
+.wl-pending span { color: var(--wl-soft); }
+.wl-pending b { font-size: 1.8em; line-height: 1.1; }
+.wl-pending div + div b { font-size: 1.25em; line-height: 1.5; }
+
+/* Attendance: four people, four squares */
+.wl-came { display: flex; align-items: center; justify-content: space-between; }
+.wl-count { color: #3b49a0; font-size: 2.3em; line-height: 1; }
+.wl-count small { font-size: 0.6em; }
+.wl-grid { flex: 1; display: grid; grid-template: 1fr 1fr / 1fr 1fr; gap: 0.45em; }
+.wl-grid span { display: flex; align-items: center; justify-content: space-between; padding: 0.1em 0.7em 0; border-radius: 0.6em; font-weight: 700; }
+.wl-grid svg { width: 1.5em; }
+.wl-here { background: #dcf1e5; color: #0f5f39; }
+.wl-away { background: #fbe3de; color: #a82114; }
+
+/* Repair: a job card, ticked off and added up */
+.wl-job { display: flex; align-items: center; justify-content: space-between; }
+.wl-job > span { padding: 0.22em 0.6em 0.1em; border-radius: 0.35em; background: #3d3a36; color: #fff; }
+.wl-parts { display: flex; flex-direction: column; gap: 0.12em; }
+.wl-parts div { display: flex; align-items: center; gap: 0.45em; }
+.wl-parts svg { width: 1.05em; padding: 0.08em; border-radius: 0.25em; background: var(--kh-paid); color: #fff; }
+.wl-parts u { flex: 1; height: 0.5em; border-bottom: 2px dotted #b9b0a3; }
+.wl-bill { display: flex; align-items: baseline; justify-content: space-between; padding-top: 0.2em; border-top: 2px solid var(--kh-ink); }
+.wl-bill b { font-size: 1.55em; line-height: 1.15; }
+
+/* The words */
+.ld-tile--words { --wl-page: var(--ld-deep); --wl-ink: var(--ld-cream); }
+.ld-tile--words .ld-tile-in { white-space: normal; padding: 0.8em 0.9em; }
+.ld-tile--words h2 { font: 400 1.62em/1.12 var(--ld-d); text-wrap: balance; }
+.ld-tile--words p { font-weight: 600; text-wrap: balance; }
+
+/* Water: Raju's khata, the same as in his phone */
+.wl-split { display: flex; padding: 0.45em 0 0.25em; }
+.wl-split div { flex: 1; padding: 0 0.9em; }
+.wl-split div + div { border-left: 1px solid var(--kh-rule); }
+.wl-split span { display: block; color: var(--wl-soft); }
+.wl-split b { display: block; font-size: 1.75em; line-height: 1.1; }
+.wl-settled { background: var(--kh-paid-wash); border-color: #c4e3d2; }
+.wl-settled i { background: #fff; }
+.wl-stamp { padding: 0.18em 0.7em 0.06em; border-radius: 2em; background: var(--kh-paid); color: #fff; }
+
+/* Rent: who pays whom */
+.ld-tile--rent { --wl-page: #fff7f5; --wl-ink: #47180b; }
+.wl-pays { display: flex; align-items: center; justify-content: space-between; padding: 0 0.5em; }
+.wl-pays span { display: flex; flex-direction: column; align-items: center; gap: 0.15em; min-width: 3.4em; }
+.wl-pays i { display: grid; place-items: center; width: 2.15em; height: 2.15em; padding-top: 0.12em; box-sizing: border-box; border-radius: 50%; background: #c2410c; color: #fff; font-size: 1.15em; font-weight: 700; line-height: 1; }
+.wl-pays span:last-child i { background: #ffd9cb; color: #8a2d08; }
+.wl-pays svg { width: 4.4em; color: #c2410c; margin-bottom: 1.3em; }
+.wl-share { display: flex; align-items: center; justify-content: space-between; margin: 0 -0.8em -0.7em; padding: 0.35em 0.8em 0.3em; background: #ffe6dc; }
+.wl-share b { color: #a63508; font-size: 1.7em; line-height: 1.15; }
+.wl-share .wl-qr { background: #fff; }
+
+/* Milk: ticked off by the time of the day */
+.ld-tile--milk, .ld-tile--health { --wl-page: #f4f8f6; --wl-ink: #1d3a30; --wl-soft: #4d695e; }
+.wl-price { font-size: 1.5em; line-height: 1.1; }
+.wl-times { flex: 1; display: flex; flex-direction: column; gap: 0.45em; }
+.wl-times div { flex: 1; display: flex; align-items: center; gap: 0.55em; padding: 0 0.7em; border: 1px solid #cfdfd7; border-radius: 0.8em; background: #fff; }
+.wl-times .wl-done { background: #d9ede3; border-color: #d9ede3; }
+.wl-times span { flex: 1; }
+.wl-times div > svg { width: 1.45em; color: #a15c07; }
+.wl-times div + div > svg { color: #4a5a94; }
+.wl-times i { flex: none; display: grid; place-items: center; box-sizing: border-box; width: 1.9em; height: 1.9em; border: 2.5px solid #7d978b; border-radius: 50%; }
+.wl-times .wl-done i { border: 0; background: #1f7a55; color: #fff; }
+.wl-times i svg { width: 1.3em; }
+
+/* Health: today's reading, and the week behind it */
+.wl-reading { font-size: 2.4em; line-height: 1.05; letter-spacing: -0.01em; }
+.wl-chart { position: relative; flex: 1; min-height: 0; margin: 0.1em 0.45em 0.55em; }
+.wl-chart svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.wl-chart path { fill: none; stroke: #2b7a5b; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.wl-chart .wl-area { fill: #dcebe3; stroke: none; }
+.wl-chart .wl-trend { stroke-width: 0.15em; }
+.wl-chart .wl-dots { stroke-width: 0.4em; }
+.wl-chart .wl-last { stroke: #1d3a30; stroke-width: 0.85em; }
+.wl-chart .wl-last--in { stroke: #fff; stroke-width: 0.45em; }
+
+/* Study: hours of the day, as a ring */
+.ld-tile--study { --wl-page: #fdf9f2; --wl-ink: #3b2408; --wl-soft: #7a5526; }
+.ld-tile--study .ld-tile-in { flex-direction: row; align-items: center; gap: 0.9em; }
+.wl-ring { position: relative; flex: none; width: 7.6em; height: 7.6em; }
+.wl-ring svg { width: 100%; transform: rotate(-90deg); }
+.wl-ring circle { fill: none; stroke: #f6e3bd; stroke-width: 11; }
+.wl-ring .wl-turned { stroke: #f59e0b; stroke-linecap: round; }
+.wl-ring div { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+.wl-ring b { font-size: 2em; line-height: 1; }
+.wl-ring span { color: var(--wl-soft); line-height: 1.2; }
+.wl-subjects { flex: 1; display: flex; flex-direction: column; gap: 0.35em; }
+.wl-subjects div { display: flex; justify-content: space-between; padding-top: 0.35em; border-top: 1.5px solid #ecd9b4; }
+
+/* Cricket: a scoreboard */
+.ld-tile--cricket { --wl-page: #13294b; --wl-ink: #fff; }
+.ld-tile--cricket .ld-tile-in { align-items: center; }
+.wl-teams { align-self: stretch; display: flex; align-items: center; gap: 0.5em; }
+.wl-teams div { flex: 1; display: flex; flex-direction: column; align-items: center; padding: 0.35em 0 0.1em; border-radius: 0.6em; background: #21406f; }
+.wl-teams b { font-size: 2.5em; line-height: 1.1; }
+.wl-teams div:last-child b { color: #ffd166; }
+.wl-teams em { font-style: normal; color: #b9c9e4; }
+.wl-need { padding: 0.24em 1.1em 0.12em; border-radius: 2em; background: #34d399; color: #06281c; font-weight: 700; }
+
+@media (prefers-reduced-motion: reduce) {
+  .ld-tile::after { transition: none; }
+}

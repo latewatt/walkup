@@ -38,5 +38,6 @@ export const ENTRIES = [
   { name: "गुप्ता जी", what: "5 बोतल", amount: 200 },
 ] as const;
 export const TOTAL = ENTRIES.reduce((sum, e) => sum + e.amount, 0);
+export const BOTTLES = ENTRIES.reduce((sum, e) => sum + parseInt(e.what, 10), 0);
 export const LEFT_TO_PAY = TOTAL - ENTRIES[0].amount;
 export const PAID = "मिल गए";
