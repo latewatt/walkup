@@ -182,6 +182,8 @@ export function CodeScreen({ made, onNew, onChanged, rollUp, parts }: Props) {
     setBusy(true);
     setShare(null);
     try {
+      // After one question, their answer is read together with what they said first
+      let before = "";
       for (let turn = 0; turn < 2; turn += 1) {
         const heard = await hearOnce({
           ear: ear.current,
@@ -203,7 +205,8 @@ export function CodeScreen({ made, onNew, onChanged, rollUp, parts }: Props) {
           return;
         }
         const screen = (await current.snapshot().catch(() => null))?.text ?? "";
-        const picked = await pickAction({ text: heard.text, lang: made.lang, title: made.name, actions: current.actions(), screen });
+        const said = before ? `${before} ${heard.text}` : heard.text;
+        const picked = await pickAction({ text: said, lang: made.lang, title: made.name, actions: current.actions(), screen });
         if (!picked.ok) {
           await speak(picked.code === "VISITOR_CAP" || picked.code === "GLOBAL_CAP" ? words.limit : picked.code === "NETWORK_ERROR" ? words.offline : words.busy);
           return;
@@ -213,9 +216,10 @@ export function CodeScreen({ made, onNew, onChanged, rollUp, parts }: Props) {
           await speak(words.didNotHear);
           return;
         }
-        if (reply.do === "change") return await change(heard.text);
+        if (reply.do === "change") return await change(said);
         if (reply.do === "ask") {
           // One question, then their answer is heard at once
+          before = `${said} (${reply.question})`;
           await speak(reply.question);
           continue;
         }
