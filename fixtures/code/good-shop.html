@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="hi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>चाय दुकान</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 16px;
+      font-family: "Anek", sans-serif;
+      background: #faf7f2;
+      color: #1c1917;
+    }
+    h1 { font-size: 22px; margin: 0 0 12px; }
+    .card {
+      background: #fff;
+      border-radius: 14px;
+      padding: 16px;
+      margin-bottom: 12px;
+      border: 1px solid #e7e5e4;
+    }
+    .big { font-size: 36px; font-weight: 800; color: #166534; }
+    .sub { font-size: 16px; color: #57534e; margin-top: 4px; }
+    .row { display: flex; gap: 8px; margin-bottom: 12px; }
+    input {
+      flex: 1;
+      min-width: 0;
+      height: 52px;
+      font-size: 18px;
+      padding: 0 12px;
+      border-radius: 10px;
+      border: 1px solid #d6d3d1;
+    }
+    button {
+      width: 100%;
+      min-height: 56px;
+      font-family: inherit;
+      font-size: 18px;
+      font-weight: 700;
+      border: 0;
+      border-radius: 12px;
+      cursor: pointer;
+      margin-bottom: 10px;
+    }
+    .primary { background: #166534; color: #fff; }
+    .secondary { background: #1d4ed8; color: #fff; }
+  </style>
+</head>
+<body>
+  <h1>चाय दुकान हिसाब</h1>
+  <div class="card">
+    <div>आज की कुल बिक्री</div>
+    <div class="big" id="totalEl" data-total="total" data-value="0" data-main>₹0</div>
+    <div class="sub">कुल ऑर्डर: <span id="countEl" data-total="orders" data-value="0">0</span></div>
+  </div>
+  <div class="row">
+    <input id="amtInput" type="number" value="20" inputmode="numeric" />
+  </div>
+  <button class="primary" id="addBtn">बिक्री जोड़ें</button>
+  <button class="secondary" id="qrBtn">QR दिखाएं</button>
+  <script>
+    (async function () {
+      var state = { total: 0, orders: 0 };
+      var saved = await host.load();
+      if (saved && typeof saved === "object") {
+        state.total = Number(saved.total) || 0;
+        state.orders = Number(saved.orders) || 0;
+      }
+
+      var totalEl = document.getElementById("totalEl");
+      var countEl = document.getElementById("countEl");
+      var amtInput = document.getElementById("amtInput");
+
+      function render() {
+        totalEl.textContent = "₹" + state.total;
+        totalEl.setAttribute("data-value", String(state.total));
+        countEl.textContent = String(state.orders);
+        countEl.setAttribute("data-value", String(state.orders));
+      }
+
+      async function addSale(params) {
+        var amt = Number(params && params.amount != null ? params.amount : amtInput.value);
+        if (!Number.isFinite(amt) || amt <= 0) return;
+        state.total = state.total + amt;
+        state.orders = state.orders + 1;
+        await host.save(state);
+        render();
+        host.say("कुल बिक्री " + state.total + " रुपये");
+      }
+
+      function showQr() {
+        if (state.total > 0) {
+          host.qr(state.total, "चाय दुकान");
+        } else {
+          host.say("अभी कोई बिक्री नहीं है");
+        }
+      }
+
+      document.getElementById("addBtn").addEventListener("click", function () {
+        addSale({ amount: Number(amtInput.value) });
+      });
+      document.getElementById("qrBtn").addEventListener("click", function () {
+        showQr();
+      });
+
+      render();
+      host.actions([
+        {
+          name: "बिक्री जोड़ें",
+          when: "Record a sale amount in rupees.",
+          params: {
+            amount: { type: "number", about: "Sale amount in rupees" }
+          },
+          run: addSale
+        },
+        {
+          name: "QR दिखाएं",
+          when: "Show a UPI QR code for the current total.",
+          params: {},
+          run: showQr
+        }
+      ]);
+    })();
+  </script>
+</body>
+</html>

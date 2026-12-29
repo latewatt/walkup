@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="hi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>No-op Button</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 16px; font-family: "Anek", sans-serif; }
+    button { width: 100%; min-height: 56px; font-size: 18px; }
+  </style>
+</head>
+<body>
+  <div data-total="total" data-value="0" data-main>₹0</div>
+  <button id="btn">जोड़ें</button>
+  <script>
+    host.actions([
+      {
+        name: "जोड़ें",
+        when: "Add an entry.",
+        params: { amount: { type: "number", about: "Amount" } },
+        run: function () {
+          // Intentionally does nothing
+        }
+      }
+    ]);
+  </script>
+</body>
+</html>

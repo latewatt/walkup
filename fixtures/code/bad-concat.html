@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="hi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>String Concat Bug</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 16px; font-family: "Anek", sans-serif; }
+    button { width: 100%; min-height: 56px; font-size: 18px; }
+  </style>
+</head>
+<body>
+  <div id="totalEl" data-total="total" data-value="0" data-main>₹0</div>
+  <button id="btn">जोड़ें</button>
+  <script>
+    (async function () {
+      var total = "";
+      var saved = await host.load();
+      if (saved && saved.total != null) total = saved.total;
+      var totalEl = document.getElementById("totalEl");
+      function render() {
+        var display = total === "" ? "0" : String(total);
+        totalEl.textContent = "₹" + display;
+        totalEl.setAttribute("data-value", display);
+      }
+      async function add(params) {
+        total = total + String(params.amount);
+        await host.save({ total: total });
+        render();
+      }
+      document.getElementById("btn").addEventListener("click", function () { add({ amount: 50 }); });
+      render();
+      host.actions([
+        {
+          name: "जोड़ें",
+          when: "Add rupees to total.",
+          params: { amount: { type: "number", about: "Amount in rupees" } },
+          run: add
+        }
+      ]);
+    })();
+  </script>
+</body>
+</html>
