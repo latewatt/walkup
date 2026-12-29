@@ -2,6 +2,8 @@
 
 export const COLOUR = ["#f4a017", "#ef7d1a", "#e2502a", "#d4354f", "#f3c24a", "#a82a3c", "#356b4a", "#ee8a86"];
 export const LEDGER = ["#a3261a", "#8c1c13", "#97221a", "#7a150e", "#b23524", "#6d130c", "#84190f", "#a62d20"];
+/** Round his line the strokes stay darker than the line itself, or it would not shine */
+const EMBER = ["#f4a017", "#ef7d1a", "#e2502a", "#d4354f", "#f9b233", "#c9392b", "#ef7d1a", "#e2502a"];
 /** A voice is painted with light */
 const VOICE = ["#fdf0cf", "#f8e9c4", "#ffd76a", "#f3c24a", "#f9b233", "#fdf0cf", "#f4a017", "#ffe39a"];
 
@@ -14,12 +16,13 @@ export interface Layer {
   colours: readonly string[];
 }
 
-/** A shape strokes can fly out from: the phone */
+/** What strokes fly out from: the edge of a box, or up and down from anywhere along a line */
 export interface Source {
   x: number;
   y: number;
   halfW: number;
   halfH: number;
+  line?: boolean;
 }
 
 interface Stroke {
@@ -32,6 +35,10 @@ interface Stroke {
   reach: number;
   /** How hard a voice throws it outwards. 0 is an ordinary stroke. */
   throwing: number;
+  ember?: boolean;
+  /** What it was thrown away from */
+  fromX: number;
+  fromY: number;
 }
 
 export class Pointer {
@@ -82,7 +89,7 @@ export class Paint {
       tips[b * 2 + 1] = y + (Math.random() - 0.5) * width;
     }
     const a = () => 0.16 + Math.random() * 0.3;
-    return { tips, colour: Math.floor(((band + 2) / 4) * 6 + Math.random() * 2.2) % 8, width, alpha: [a(), a(), a()], left: SEGMENTS, reach: 9, throwing: 0 };
+    return { tips, colour: Math.floor(((band + 2) / 4) * 6 + Math.random() * 2.2) % 8, width, alpha: [a(), a(), a()], left: SEGMENTS, reach: 9, throwing: 0, fromX: 0, fromY: 0 };
   }
 
   private anywhere(): Stroke {
@@ -95,13 +102,25 @@ export class Paint {
     return this.make(p.x + Math.cos(turn) * far, p.y + Math.sin(turn) * far);
   }
 
-  /** Leaves the edge of the phone in any direction. A louder voice is wider, longer and faster. */
+  /** Leaves the source outwards. A louder voice is wider, longer and faster. */
   private thrown(from: Source, voice: number): Stroke {
-    const turn = Math.random() * Math.PI * 2;
-    const c = Math.cos(turn);
-    const s = Math.sin(turn);
-    const edge = Math.min(from.halfW / Math.max(0.001, Math.abs(c)), from.halfH / Math.max(0.001, Math.abs(s))) - 14;
-    const out = this.make(from.x + c * edge, from.y + s * edge);
+    let out: Stroke;
+    if (from.line) {
+      const x = from.x + (Math.random() * 2 - 1) * from.halfW;
+      const side = Math.random() < 0.5 ? -1 : 1;
+      out = this.make(x, from.y + side * from.halfH);
+      out.fromX = x + (Math.random() - 0.5) * 60;
+      out.fromY = from.y - side * 40;
+      out.ember = true;
+    } else {
+      const turn = Math.random() * Math.PI * 2;
+      const c = Math.cos(turn);
+      const s = Math.sin(turn);
+      const edge = Math.min(from.halfW / Math.max(0.001, Math.abs(c)), from.halfH / Math.max(0.001, Math.abs(s))) - 14;
+      out = this.make(from.x + c * edge, from.y + s * edge);
+      out.fromX = from.x;
+      out.fromY = from.y;
+    }
     out.colour = Math.floor(Math.random() * 8);
     out.throwing = 0.7 + voice * 1.8;
     out.left = Math.round(14 + voice * 22 + Math.random() * 8);
@@ -111,7 +130,7 @@ export class Paint {
   }
 
   /** Moves one stroke on and paints what it covered */
-  private advance(k: Stroke, layers: readonly Layer[], t: number, segments: number, p: Pointer | null, from: Source | null): void {
+  private advance(k: Stroke, layers: readonly Layer[], t: number, segments: number, p: Pointer | null): void {
     const n = Math.min(segments, k.left);
     const paths = [new Path2D(), new Path2D(), new Path2D()];
     for (let b = 0; b < BRISTLES; b += 1) {
@@ -133,9 +152,9 @@ export class Paint {
             dy += ay * push;
           }
         }
-        if (from && k.throwing > 0) {
-          const ax = x - from.x;
-          const ay = (y - from.y) * 0.8;
+        if (k.throwing > 0) {
+          const ax = x - k.fromX;
+          const ay = (y - k.fromY) * 0.8;
           const far = Math.hypot(ax, ay) || 1;
           dx += (ax / far) * k.throwing;
           dy += (ay / far) * k.throwing;
@@ -150,7 +169,7 @@ export class Paint {
     }
     k.left -= n;
     for (const { g, colours } of layers) {
-      g.strokeStyle = (k.throwing > 0 ? VOICE : colours)[k.colour]!;
+      g.strokeStyle = (k.ember ? EMBER : k.throwing > 0 ? VOICE : colours)[k.colour]!;
       g.lineWidth = k.width / 6;
       g.lineCap = "round";
       paths.forEach((path, i) => {
@@ -162,7 +181,7 @@ export class Paint {
 
   /** Whole strokes at once: the first coat */
   coat(layers: readonly Layer[], count: number): void {
-    for (let i = 0; i < count; i += 1) this.advance(this.anywhere(), layers, 0, SEGMENTS, null, null);
+    for (let i = 0; i < count; i += 1) this.advance(this.anywhere(), layers, 0, SEGMENTS, null);
   }
 
   /**
@@ -174,22 +193,22 @@ export class Paint {
     const voice = o.voice ?? 0;
     this.owed += o.rate * ticks;
     this.owedNear += o.pointer.heat * 9 * ticks;
-    if (o.from) this.owedVoice += voice * 20 * ticks;
+    if (o.from) this.owedVoice += voice * (o.from.line ? 13 : 20) * ticks;
     for (; this.owed >= 1; this.owed -= 1) this.live.push(this.anywhere());
     for (; this.owedNear >= 1; this.owedNear -= 1) this.live.push(this.near(o.pointer));
     for (; this.owedVoice >= 1 && o.from; this.owedVoice -= 1) this.live.push(this.thrown(o.from, voice));
-    for (const k of this.live) this.advance(k, o.layers, o.t, 4, o.pointer, o.from ?? null);
+    for (const k of this.live) this.advance(k, o.layers, o.t, 4, o.pointer);
     this.live = this.live.filter((k) => k.left > 0);
   }
 }
 
 /** Paper fibre and speckle, drawn once into a small tile that repeats */
-export function paperGrain(strength: number): string {
+export function grainTile(strength: number): HTMLCanvasElement | null {
   const size = 180;
   const c = document.createElement("canvas");
   c.width = c.height = size;
   const g = c.getContext("2d");
-  if (!g) return "none";
+  if (!g) return null;
   const img = g.createImageData(size, size);
   for (let i = 0; i < img.data.length; i += 4) {
     const v = Math.random();
@@ -211,5 +230,11 @@ export function paperGrain(strength: number): string {
     g.quadraticCurveTo(x + Math.cos(turn) * 6, y + Math.sin(turn) * 6 + 2, x + Math.cos(turn) * 13, y + Math.sin(turn) * 13);
     g.stroke();
   }
-  return `url(${c.toDataURL("image/png")})`;
+  return c;
+}
+
+/** The same tile for CSS */
+export function paperGrain(strength: number): string {
+  const c = grainTile(strength);
+  return c ? `url(${c.toDataURL("image/png")})` : "none";
 }

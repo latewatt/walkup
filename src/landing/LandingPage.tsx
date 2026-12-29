@@ -1,21 +1,14 @@
 import type { ComponentChildren } from "preact";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
-import { computePhoneScale } from "../shop/LaptopFrame";
-import { qrMatrix } from "../shop/upi";
-import { startFilm } from "./film";
-import { PAGE_H, PAGE_W } from "./ledger";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
+import { PHONE_H, PHONE_W, phonePose, startFilm, type Film } from "./film";
+import { Qr } from "./Qr";
 import { LandingSound } from "./sound";
-import { SPEAK } from "./words";
+import { SECTIONS } from "./steps";
+import { StoryAppPreview } from "./StoryAppPreview";
+import { FLIGHTS, SENTENCE } from "./words";
 import "./landing.css";
 
-const LIVE_URL = "https://saywalkup.vercel.app";
-/** 360 by 740 of screen inside a 9 px edge */
-const PHONE_W = 378;
-const PHONE_H = 758;
-
-const SAY_ROWS = [SPEAK.slice(0, 3), SPEAK.slice(3, 6), SPEAK.slice(6, 8), SPEAK.slice(8)];
-
-/** The wall. Every one is a real test request: language, app, label, number, person, their entry, already settled */
+/** The wall. Every one is a real test request: language, app, label, number, person, their entry, already settled. The gap is for the words. */
 const WALL: ReadonlyArray<readonly [string, string, string, string, string, string, boolean?] | null> = [
   ["ta", "தையல் கடை", "வர வேண்டியது", "₹400", "லட்சுமி", "₹400"],
   ["bn", "চায়ের দোকান", "মোট বাকি", "₹90", "বিশ্বাসবাবু", "₹50"],
@@ -31,51 +24,57 @@ const WALL: ReadonlyArray<readonly [string, string, string, string, string, stri
   ["en", "Sunday cricket", "Target", "59", "Team A", "58", true],
 ];
 
-function Bars({ count }: { count: number }) {
-  return (
-    <span class="ld-eq" aria-hidden="true">
-      {Array.from({ length: count }, (_, i) => (
-        <b key={i} style={{ height: `${18 + Math.abs(Math.sin(i * 1.9) * Math.cos(i * 0.7)) * 82}%`, animationDelay: `-${(i * 0.37) % 1.1}s` }} />
-      ))}
+const WORDS = SENTENCE.split(" ");
+
+/** His sentence. A stretch that will fly stays in one piece, so it leaves as it was read. */
+function Sentence() {
+  const word = (i: number, flies?: number) => (
+    <span key={i} class="ld-w" data-i={i} data-flies={flies}>
+      {flies === undefined ? WORDS[i] : WORDS[i]!.replace(/[,।]$/, "")}
     </span>
   );
-}
-
-function Qr() {
-  const { size, d } = useMemo(() => {
-    const m = qrMatrix(LIVE_URL);
-    return { size: m.length + 8, d: m.flatMap((row, y) => row.flatMap((on, x) => (on ? [`M${x + 4} ${y + 4}h1v1h-1z`] : []))).join("") };
-  }, []);
-  return (
-    <svg viewBox={`0 0 ${size} ${size}`} shape-rendering="crispEdges" role="img" aria-label="QR code that opens saywalkup.vercel.app" data-testid="landing-qr">
-      <path d={d} fill="#221a14" />
-    </svg>
-  );
+  const parts: ComponentChildren[] = [];
+  for (let i = 0; i < WORDS.length; ) {
+    const n = FLIGHTS.findIndex((f) => f.first === i);
+    if (n < 0) {
+      parts.push(word(i), " ");
+      i += 1;
+      continue;
+    }
+    const f = FLIGHTS[n]!;
+    const end = i + f.count;
+    const mark = /[,।]$/.exec(WORDS[end - 1]!)?.[0];
+    parts.push(
+      <span key={`f${n}`} class="ld-together">
+        <span data-src={n}>{Array.from({ length: f.count }, (_, k) => [k ? " " : "", word(i + k, n)])}</span>
+        {mark && <span class="ld-w" data-i={end - 1}>{mark}</span>}
+      </span>,
+      " ",
+    );
+    i = end;
+  }
+  return <p class="ld-sentence" lang="hi">{parts}</p>;
 }
 
 /**
- * The laptop page (900 px and wider): a film that is scrolled through, and at its end the real app in a phone.
+ * The laptop page (900 px and wider): one man's day in eight sections, and in the last one the real app in a phone.
  * `startAtApp` is for shared links, which open the app at once.
  */
 export function LandingPage({ children, startAtApp }: { children: ComponentChildren; startAtApp: boolean }) {
   const root = useRef<HTMLDivElement>(null);
-  const end = useRef<HTMLElement>(null);
   const phone = useRef<HTMLDivElement>(null);
+  const film = useRef<Film | null>(null);
+  /** Where to open, also when somebody asks for the app before the film has started */
+  const startAt = useRef(startAtApp ? SECTIONS : 1);
   const sound = useRef<LandingSound | null>(null);
   sound.current ??= new LandingSound();
   const [soundOn, setSoundOn] = useState(false);
-  const [scale, setScale] = useState(() => computePhoneScale(window.innerWidth, window.innerHeight));
-
-  const goToApp = () => end.current?.scrollIntoView({ behavior: "instant", block: "start" });
+  const [pose, setPose] = useState(() => phonePose(window.innerWidth, window.innerHeight));
 
   useLayoutEffect(() => {
     document.documentElement.classList.add("ld-html");
-    if (startAtApp) {
-      // The browser would put the page back where it was last time
-      window.history.scrollRestoration = "manual";
-      goToApp();
-    }
-    const fit = () => setScale(computePhoneScale(window.innerWidth, window.innerHeight));
+    const fit = () => setPose(phonePose(root.current!.clientWidth, root.current!.clientHeight));
+    fit();
     window.addEventListener("resize", fit);
     return () => {
       document.documentElement.classList.remove("ld-html");
@@ -84,22 +83,133 @@ export function LandingPage({ children, startAtApp }: { children: ComponentChild
   }, []);
 
   useEffect(() => {
-    let stop: (() => void) | null = null;
     let gone = false;
-    // The handwriting is measured, so its fonts have to be there first. A font that never comes must not hold the page.
-    const fonts = Promise.all(["400 36px Rozha", "500 18px Anek"].map((f) => document.fonts.load(f, "शर्मा जी ₹120")));
+    // The notebook is painted and the words are measured, so the fonts have to be there first. One that never comes must not hold the page.
+    const fonts = Promise.all(["400 36px Rozha", "500 18px Anek", "700 26px Anek"].map((f) => document.fonts.load(f, "शर्मा जी ₹120")));
     void Promise.race([fonts.catch(() => undefined), new Promise((r) => setTimeout(r, 2500))]).then(() => {
-      if (!gone) stop = startFilm(root.current!, sound.current!);
+      if (!gone) film.current = startFilm(root.current!, sound.current!, startAt.current);
     });
     return () => {
       gone = true;
-      stop?.();
+      film.current?.stop();
+      film.current = null;
       sound.current?.close();
     };
   }, []);
 
+  const goToApp = () => {
+    startAt.current = SECTIONS;
+    film.current?.goTo(SECTIONS);
+    // The phone is shown in the next frame, and only then can it be focused
+    requestAnimationFrame(() => requestAnimationFrame(() => phone.current?.focus({ preventScroll: true })));
+  };
+
   return (
-    <div ref={root} class="ld" data-testid="landing">
+    <div ref={root} class={startAtApp ? "ld ld-at-app" : "ld"} data-testid="landing">
+      <canvas class="ld-paint ld-p1" aria-hidden="true" />
+      <canvas class="ld-paint ld-p2" aria-hidden="true" />
+      <div class="ld-light ld-morning" />
+      <div class="ld-light ld-afternoon" />
+      <div class="ld-light ld-evening" />
+      <div class="ld-light ld-hush" />
+      <div class="ld-light ld-shade" />
+      <div class="ld-light ld-shade-end" />
+      <div class="ld-light ld-grain" />
+
+      <div class="ld-page" aria-hidden="true">
+        <canvas class="ld-paper" />
+        <canvas class="ld-dry" />
+        <canvas class="ld-wet" />
+      </div>
+      <div class="ld-lost" aria-hidden="true"><span>?</span></div>
+
+      <div class="ld-wall">
+        {WALL.map((a, i) =>
+          a ? (
+            <div key={i} class="ld-tile" lang={a[0]}>
+              <div class="ld-tile-app">{a[1]}</div>
+              <div class="ld-tile-label">{a[2]}</div>
+              <div class="ld-tile-number">{a[3]}</div>
+              <div class="ld-tile-row">
+                <span>{a[4]}</span>
+                <em class={a[6] ? "ld-tile-paid" : ""}>{a[5]}</em>
+              </div>
+            </div>
+          ) : (
+            <div key={i} class="ld-tile ld-tile--head">
+              <h2>Evening. Ten more people, ten more languages.</h2>
+              <p>Each app was made by talking.</p>
+            </div>
+          ),
+        )}
+      </div>
+
+      <div class="ld-mock" aria-hidden="true">
+        <div class="ld-mock-edge" />
+        <div class="ld-mock-screen">
+          <StoryAppPreview />
+        </div>
+      </div>
+
+      <canvas class="ld-line" aria-hidden="true" />
+      <Sentence />
+      <div class="ld-flight" aria-hidden="true" lang="hi">
+        {FLIGHTS.map((f) => (
+          <div key={f.to} class="ld-fly">
+            <span>{WORDS.slice(f.first, f.first + f.count).join(" ").replace(/[,।]$/, "")}</span>
+            <span>{f.becomes}</span>
+          </div>
+        ))}
+      </div>
+
+      <div class="ld-bubble ld-ask"><q lang="hi">शर्मा जी, कितनी बोतल लीं?</q></div>
+      <div class="ld-bubble ld-owes">
+        <q lang="hi">शर्मा जी से कितने लेने हैं?</q>
+        <span>“How much does Sharma ji owe?”</span>
+      </div>
+      <div class="ld-answer">
+        <span class="ld-ripples" aria-hidden="true"><i /><i /><i /></span>
+        <b>₹120</b>
+      </div>
+      <div class="ld-bubble ld-got"><q lang="hi">हाँ, मिल गए।</q></div>
+
+      <div class="ld-cap" data-at="1">
+        <h1>Morning. Raju delivers water.</h1>
+        <p>His notebook is full, wet, and crossed out.</p>
+      </div>
+      <div class="ld-cap" data-at="2">
+        <h2>“Sharma ji, how much did you take?”</h2>
+        <p>Nobody remembers.</p>
+      </div>
+      <div class="ld-cap" data-at="3">
+        <h2>He says it out loud instead.</h2>
+      </div>
+      <div class="ld-cap" data-at="4">
+        <h2>His words become his app.</h2>
+      </div>
+      <div class="ld-cap" data-at="5">
+        <h2>Afternoon.</h2>
+        <p>“₹120.” Spoken aloud.</p>
+      </div>
+      <div class="ld-cap" data-at="6">
+        <h2>Sharma ji scans the QR.</h2>
+        <p>Paid. The total drops by itself.</p>
+      </div>
+
+      <div class="ld-now">
+        <h2>Now you.</h2>
+        <p>This is the real app. Press the button and talk, or watch the example first.</p>
+        <div class="ld-qr">
+          <Qr label="QR code that opens saywalkup.vercel.app" testId="landing-qr" />
+          <p>Open it on your phone. No account, nothing to install.</p>
+        </div>
+      </div>
+      <div class="ld-ph-room" style={{ left: `${pose.x}px`, top: `${pose.y}px`, width: `${PHONE_W * pose.scale}px`, height: `${PHONE_H * pose.scale}px` }}>
+        <div ref={phone} class="ld-ph" tabIndex={-1} role="group" aria-label="Walkup, the real app" style={{ transform: `scale(${pose.scale.toFixed(4)})` }}>
+          <div class="ld-screen" data-testid="laptop-phone-screen">{children}</div>
+        </div>
+      </div>
+
       <header class="ld-top">
         <b>Walkup</b>
         <div>
@@ -110,125 +220,10 @@ export function LandingPage({ children, startAtApp }: { children: ComponentChild
             </svg>
             {soundOn ? "Sound on" : "Sound off"}
           </button>
-          <a
-            href="#try"
-            onClick={(e) => {
-              // The app reads the address, so it is left alone
-              e.preventDefault();
-              goToApp();
-              phone.current?.focus({ preventScroll: true });
-            }}
-          >
-            Skip to the app
-          </a>
+          <button type="button" onClick={goToApp} data-testid="landing-skip">Skip to the app</button>
         </div>
       </header>
-
-      <section class="ld-film">
-        <div class="ld-stage">
-          <canvas class="ld-paint ld-p1" aria-hidden="true" />
-          <canvas class="ld-paint ld-p2" aria-hidden="true" />
-          <div class="ld-flat" />
-          <div class="ld-grain" />
-          <div class="ld-hero">
-            <h1>Say it. Use it.</h1>
-            <p>Tell Walkup what you need to keep track of. It makes you the app.</p>
-          </div>
-          <div class="ld-card" aria-hidden="true">
-            <p lang="hi" class="ld-typed" />
-            <div class="ld-go">
-              <Bars count={92} />
-              <span class="ld-mic">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
-                  <rect x="9" y="2.5" width="6" height="11.5" rx="3" fill="currentColor" stroke="none" />
-                  <path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3.5" />
-                </svg>
-              </span>
-            </div>
-          </div>
-          <div class="ld-say" role="group" aria-label="Speak, in eleven languages">
-            {SAY_ROWS.map((row, i) => (
-              <div key={i}>
-                {row.map(([lang, word]) => (
-                  <span key={lang} class="ld-word" lang={lang}>{word}</span>
-                ))}
-              </div>
-            ))}
-          </div>
-          <div class="ld-say-note">In your own language. Eleven of them, or two mixed together.</div>
-          <div class="ld-wall">
-            {WALL.map((a, i) =>
-              a ? (
-                <div key={i} class="ld-tile" lang={a[0]}>
-                  <div class="ld-tile-app">{a[1]}</div>
-                  <div class="ld-tile-label">{a[2]}</div>
-                  <div class="ld-tile-number">{a[3]}</div>
-                  <div class="ld-tile-row">
-                    <span>{a[4]}</span>
-                    <em class={a[6] ? "ld-paid" : ""}>{a[5]}</em>
-                  </div>
-                </div>
-              ) : (
-                <div key={i} class="ld-tile ld-tile--head">
-                  <h2>Eleven people asked.</h2>
-                  <p>Eleven languages, eleven kinds of work. Each app was made by talking.</p>
-                </div>
-              ),
-            )}
-          </div>
-          <div class="ld-page">
-            <div class="ld-page-in" lang="hi" style={{ width: `${PAGE_W}px`, height: `${PAGE_H}px` }}>
-              <svg class="ld-ledger" viewBox={`0 0 ${PAGE_W} ${PAGE_H}`} width={PAGE_W} height={PAGE_H} />
-              <div class="ld-stamp">मिल गए</div>
-            </div>
-          </div>
-          <canvas class="ld-line" aria-hidden="true" />
-          <div class="ld-side" data-at="3.15,4.05">
-            <h2>The notebook that does its own sums.</h2>
-            <p>It hears who took what, writes it down, and adds it up. Nobody types a thing.</p>
-          </div>
-          <div class="ld-side" data-at="4.3,5.05">
-            <h2>Ask it who owes what.</h2>
-            <q lang="hi">शर्मा जी से कितने लेने हैं?</q>
-            <p>“₹120.” It answers out loud.</p>
-          </div>
-          <div class="ld-side" data-at="5.3,6.05">
-            <h2>It asks for the money, nicely.</h2>
-            <q lang="hi">शर्मा जी को याद दिलाओ।</q>
-            <p>A polite voice message, ready to send on WhatsApp.</p>
-          </div>
-          <div class="ld-side" data-at="6.3,7.05">
-            <h2>Paid? Just say so.</h2>
-            <q lang="hi">शर्मा जी ने पैसे दे दिए।</q>
-            <p>Sharma ji is settled and the total drops by itself. Need a UPI code? Ask for that too.</p>
-          </div>
-          <div class="ld-message" lang="hi">
-            <Bars count={46} />
-            नमस्ते शर्मा जी, ₹120 बाकी हैं। जब सुविधा हो भेज दीजिएगा, धन्यवाद।
-          </div>
-        </div>
-      </section>
-
-      <section class="ld-end" id="try" ref={end}>
-        <canvas class="ld-paint ld-p3" aria-hidden="true" />
-        <div class="ld-shade" />
-        <div class="ld-grain" />
-        <div class="ld-grid">
-          <div class="ld-now">
-            <h2>Now you.</h2>
-            <p>This is the real app. Press the button and talk, or watch the example first.</p>
-            <div class="ld-qr">
-              <Qr />
-              <p>Open it on your phone. No account, nothing to install.</p>
-            </div>
-          </div>
-          <div class="ld-ph-room" style={{ width: `${PHONE_W * scale}px`, height: `${PHONE_H * scale}px` }}>
-            <div ref={phone} class="ld-ph" tabIndex={-1} role="group" aria-label="Walkup, the real app" style={{ transform: `scale(${scale.toFixed(4)})` }}>
-              <div class="ld-screen" data-testid="laptop-phone-screen">{children}</div>
-            </div>
-          </div>
-        </div>
-      </section>
+      <div class="ld-count" role="status" data-testid="landing-count">{`${startAt.current} / ${SECTIONS}`}</div>
     </div>
   );
 }
