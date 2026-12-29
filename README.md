@@ -22,7 +22,7 @@ Languages: Hindi, English, Tamil, Telugu, Kannada, Malayalam, Bengali, Marathi, 
 
 **30 unseen requests, by voice, run once: 21 of 30 got the right first app. 1 of 30 got every step right.**
 
-Measured on 29 December 2026, on the real page. Another AI model invented 30 people with ordinary, rambling, half-explained requests in 11 languages. We had not looked at them before the run. They are simulated and are not users. Generated voices spoke every line, and most had street noise added. Each person asked for an app, told it two things, asked it a question and asked for a change. Another model judged each step, strictly: one early mistake usually sinks the steps after it.
+Measured on 29 December 2026, on the real page. Another AI model invented 30 people with ordinary, rambling, half-explained requests in 11 languages. We had not looked at them before the run. They are simulated and are not users. Generated voices spoke every line, and most had street noise added. Each person asked for an app, told it two things, asked it a question and asked for a change. Another model judged each step, strictly: one early mistake usually sinks the steps after it. Reading all 30 ourselves, we count 2 with every step right, but we report the judge's numbers.
 
 | Step | Right | Partly | Wrong |
 |---|---|---|---|

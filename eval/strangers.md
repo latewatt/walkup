@@ -51,7 +51,7 @@ A second model judged each step from the screen, the saved records and what the 
 
 | Person | First app | Record 1 | Record 2 | Question | Change | What went wrong |
 |---|---|---|---|---|---|---|
-| Auto-rickshaw driver, hi-IN | right | right | right | right | wrong | The added cost for tea is a new box, but the total still leaves it out. |
+| Auto-rickshaw driver, hi-IN | right | right | right | right | wrong | Nothing, by our reading. The judge missed that the new tea cost is taken off the total. |
 | Backend software engineer, en-IN | wrong | partly | wrong | wrong | wrong | Took "sit in calls all day" as counting calls, not glasses of water. |
 | AC repair technician, ta-IN | right | right | wrong | wrong | wrong | "Used 2 cans" was misheard and counted as one more. |
 | Chartered accountant, gu-IN | partly | partly | right | right | partly | Friday was saved as a Saturday, so it named the wrong client first. |
@@ -83,7 +83,7 @@ A second model judged each step from the screen, the saved records and what the 
 | IT support lead, en-IN | partly | right | partly | wrong | wrong | Counted 12 cables and 7 chargers as 3 items. |
 | **Right** | **21** | **24** | **13** | **8** | **2** | |
 
-One person got all five right: the one who asked for something Walkup can't do, and was told so. Five had the first four right.
+The judge gave one person all five: the one who asked for something Walkup can't do, and was told so. By our reading the rickshaw driver got all five too. Five had the first four right.
 
 Fixed after the run, in code and as general rules. We checked the counting, stock, advance and target fixes by typing those lines again to the real model. The other three are checked by tests only. The 30 were not run again, and they are no longer unseen.
 
