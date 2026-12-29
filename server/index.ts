@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { networkInterfaces } from "node:os";
 import { extname, join, normalize, resolve } from "node:path";
@@ -77,6 +78,7 @@ import { isPage } from "./tell-prompt.js";
 import { createChangeHandler } from "./change.js";
 import { createPageReader, type PageReader } from "./page.js";
 import { createReadHandler } from "./read-route.js";
+import { createBuildHandler, createPickHandler, createSaveHandler, type CodeRouteDeps } from "./code-route.js";
 
 loadWalkupEnv();
 
@@ -508,6 +510,12 @@ export function createServerApp(options: ServerOptions = {}): Hono {
     }
     let spec: AppDoc | null;
     try {
+      // Built-in examples open even when the store is down
+      const code = getBuiltinExample(id) ? null : await storage.getCode(id);
+      if (code) {
+        logRequest("GET", "/api/apps/:id", 0, performance.now() - start, "OK");
+        return c.json({ id, code: { name: code.name, lang: code.lang, html: code.html }, url: `/a/${id}`, publicOrigin: resolveReachableOrigin(c.req.raw, options.publicUrl, env) });
+      }
       spec = await lookupApp(id);
     } catch (err) {
       if (err instanceof StorageUnavailableError) {
@@ -1674,6 +1682,21 @@ export function createServerApp(options: ServerOptions = {}): Hono {
       },
     }),
   );
+
+  const codeDeps: CodeRouteDeps = {
+    limits,
+    bodyGate,
+    storage,
+    sarvamClient,
+    // Without a key (only on a laptop) a new one each start: a file is saved by the server that wrote it
+    signingKey: effectiveSigningKey ?? randomBytes(32).toString("hex"),
+    getRemoteAddress: getSocketRemoteAddress,
+    assertHostedReady,
+    log: (path, costInr, durationMs, outcome, result) => logRequest("POST", path, costInr, durationMs, outcome, result ? { result } : undefined),
+  };
+  app.post("/api/code/build", createBuildHandler(codeDeps));
+  app.post("/api/code/save", createSaveHandler(codeDeps));
+  app.post("/api/code/pick", createPickHandler(codeDeps));
 
   app.post(
     "/api/paint",

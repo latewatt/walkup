@@ -68,6 +68,27 @@ export interface Storage {
   getNumber(key: string): Promise<number>;
   getCachedAudio(key: string): Promise<Buffer | null>;
   setCachedAudio(key: string, audio: Buffer): Promise<void>;
+  /** An app the model wrote as one HTML file. Only the code is kept, never anyone's records. */
+  getCode(id: string): Promise<CodeDoc | null>;
+  saveCode(id: string, doc: CodeDoc): Promise<void>;
+}
+
+export interface CodeDoc {
+  kind: "code";
+  name: string;
+  lang: string;
+  html: string;
+  /** When it was made, ISO */
+  made: string;
+}
+export const MAX_CODE_BYTES = 160 * 1024;
+
+export function parseCodeDoc(raw: unknown): CodeDoc | null {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw as Record<string, unknown>;
+  if (r.kind !== "code" || typeof r.html !== "string" || !r.html) return null;
+  if (typeof r.name !== "string" || typeof r.lang !== "string") return null;
+  return { kind: "code", name: r.name.slice(0, 80), lang: r.lang.slice(0, 12), html: r.html, made: typeof r.made === "string" ? r.made : "" };
 }
 
 interface CounterEntry {
@@ -355,6 +376,29 @@ export class FileStorage implements Storage {
     await rename(tmp, target);
     this.appSizes.set(id, bytes);
     this.appsTotalBytes = nextTotalBytes;
+  }
+
+  async getCode(id: string): Promise<CodeDoc | null> {
+    if (!isValidAppId(id)) return null;
+    try {
+      return parseCodeDoc(JSON.parse(await readFile(join(this.rootDir, "code", `${id}.json`), "utf8")));
+    } catch {
+      return null;
+    }
+  }
+
+  async saveCode(id: string, doc: CodeDoc): Promise<void> {
+    if (!isValidAppId(id)) throw new Error("Invalid app id");
+    const clean = parseCodeDoc(doc);
+    if (!clean) throw new Error("Refusing to store an invalid code app");
+    const payload = JSON.stringify(clean);
+    if (Buffer.byteLength(payload, "utf8") > MAX_CODE_BYTES) throw new StorageFullError();
+    const dir = join(this.rootDir, "code");
+    await mkdir(dir, { recursive: true });
+    const target = join(dir, `${id}.json`);
+    const tmp = `${target}.${randomBytes(4).toString("hex")}.tmp`;
+    await writeFile(tmp, payload, "utf8");
+    await rename(tmp, target);
   }
 
   async atomicAdd(
@@ -745,6 +789,40 @@ export class RedisStorage implements Storage {
     }
   }
 
+  async getCode(id: string): Promise<CodeDoc | null> {
+    if (!isValidAppId(id)) return null;
+    const raw = await this.command(["GET", `${this.prefix}:code:${id}`]);
+    if (typeof raw !== "string" || !raw) return null;
+    try {
+      return parseCodeDoc(JSON.parse(raw));
+    } catch {
+      return null;
+    }
+  }
+
+  async saveCode(id: string, doc: CodeDoc): Promise<void> {
+    if (!isValidAppId(id)) throw new Error("Invalid app id");
+    const clean = parseCodeDoc(doc);
+    if (!clean) throw new Error("Refusing to store an invalid code app");
+    const payload = JSON.stringify(clean);
+    const bytes = Buffer.byteLength(payload, "utf8");
+    if (bytes > MAX_CODE_BYTES) throw new StorageFullError();
+    // Counted with the other apps, so the same bounds hold for both
+    const saved = await this.command([
+      "EVAL",
+      LUA_SAVE_APP,
+      3,
+      `${this.prefix}:code:${id}`,
+      this.appsCountKey(),
+      this.appsBytesKey(),
+      payload,
+      String(bytes),
+      String(this.bounds.maxApps),
+      String(this.bounds.maxAppsTotalBytes),
+    ]);
+    if (Number(saved) !== 1) throw new StorageFullError();
+  }
+
   async atomicAdd(
     key: string,
     delta: number,
@@ -842,6 +920,14 @@ export class UnavailableStorage implements Storage {
   }
 
   async saveApp(): Promise<void> {
+    return this.fail();
+  }
+
+  async getCode(): Promise<CodeDoc | null> {
+    return this.fail();
+  }
+
+  async saveCode(): Promise<void> {
     return this.fail();
   }
 

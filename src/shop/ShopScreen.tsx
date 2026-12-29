@@ -21,6 +21,10 @@ import { ShopTalk, type ShopIo, type ShopState } from "./talk";
 import { buzz, loadPrompts, makeClip, playClip, playPrompt, playSound, playUrl, say, stopVoice } from "./voice";
 import { QrScreen, SendButton, savedUpiId, UpiForm } from "./Helpers";
 import { getShopWords, startLang } from "./words";
+import type { MakeResult, PaintedLine } from "../lib/api";
+import { CodeScreen } from "../code/CodeScreen";
+import { makeCodeApp, type MadeCode } from "../code/make";
+import { findCodeApp, keepCodeApp } from "../code/store";
 import "./shop.css";
 
 export interface ShopScreenProps {
@@ -79,13 +83,37 @@ export function ShopScreen({ appId, publicOrigin, onNavigate }: ShopScreenProps)
   const talkRef = useRef<ShopTalk | null>(null);
   const realIo = useRef<ShopIo | null>(null);
   const [example, setExample] = useState(false);
+  /** An app the model wrote as code. Without one, today's engine runs as before. */
+  const [code, setCode] = useState<{ made: MadeCode; roll: boolean } | null>(null);
+  const [codeParts, setCodeParts] = useState<PaintedLine[]>([]);
+  const codeJob = useRef<{ text: string; abort: AbortController } | null>(null);
+
+  /** GLM writes the app; when it fails twice, the app is made the old way from the same words */
+  const makeWithCode = useCallback(async (text: string, lang: string | null): Promise<MakeResult> => {
+    codeJob.current?.abort.abort();
+    const abort = new AbortController();
+    codeJob.current = { text, abort };
+    setCodeParts([]);
+    const res = await makeCodeApp({ text, lang: lang ?? startLang(), signal: abort.signal, onParts: (lines) => !abort.signal.aborted && setCodeParts(lines) });
+    if (abort.signal.aborted) return { ok: false, code: "ABORTED" };
+    if (res.ok) {
+      keepCodeApp(res.made);
+      rememberApp(res.made.id);
+      window.history.pushState({}, "", `/a/${res.made.id}`);
+      document.title = res.made.name || "Walkup";
+      setCode({ made: res.made, roll: true });
+      return { ok: false, code: "CODE_APP" };
+    }
+    setCodeParts([]);
+    return makeFromText(text, lang, null, undefined, { spoken: true });
+  }, []);
 
   if (!talkRef.current) {
     realIo.current = {
       ear: new ShopEar(),
       hear: (p, signal) => hearAudioPiece(p.blob, p.mime, p.durationMs, signal),
       paint: paintText,
-      make: (text, lang) => makeFromText(text, lang, null, undefined, { spoken: true }),
+      make: (text, lang) => makeWithCode(text, lang),
       tell: (o) => tellApp(o),
       prompt: playPrompt,
       say,
@@ -137,7 +165,15 @@ export function ShopScreen({ appId, publicOrigin, onNavigate }: ShopScreenProps)
   useEffect(() => {
     if (appId === null) return;
     let live = true;
-    void findApp(appId).then(async (found) => {
+    void findCodeApp(appId).then((made) => (made ? made : null)).then((made) => {
+      if (!live) return;
+      if (made) {
+        rememberApp(made.id);
+        document.title = made.name || "Walkup";
+        setCode({ made, roll: false });
+        return;
+      }
+      return findApp(appId).then(async (found) => {
       if (!live) return;
       if (!found) {
         setMissing(true);
@@ -146,6 +182,7 @@ export function ShopScreen({ appId, publicOrigin, onNavigate }: ShopScreenProps)
       applyAppDocumentHead(found.id, found.doc);
       rememberApp(found.id);
       await talk.openApp(found.id, found.doc);
+      });
     });
     return () => {
       live = false;
@@ -194,6 +231,27 @@ export function ShopScreen({ appId, publicOrigin, onNavigate }: ShopScreenProps)
     const id = /^\/a\/([^/]+)/.exec(window.location.pathname)?.[1];
     if (id) void findApp(decodeURIComponent(id)).then((f) => f && talk.openApp(f.id, f.doc));
   }, [talk]);
+
+  if (code) {
+    return (
+      <CodeScreen
+        key={code.made.id}
+        made={code.made}
+        rollUp={code.roll}
+        parts={codeParts}
+        onNew={() => {
+          setCode(null);
+          onNavigate("/");
+        }}
+        onChanged={(next) => {
+          keepCodeApp(next);
+          rememberApp(next.id);
+          window.history.replaceState({}, "", `/a/${next.id}`);
+          setCode({ made: next, roll: false });
+        }}
+      />
+    );
+  }
 
   if (missing) return <AppPage appId={appId!} publicOrigin={publicOrigin} onGoHome={() => onNavigate("/")} />;
 
@@ -267,7 +325,7 @@ export function ShopScreen({ appId, publicOrigin, onNavigate }: ShopScreenProps)
         </section>
       )}
       {!shutterGone && (
-        <Shutter word={word || words.talk} lang={s.lang} lines={s.lines} talking={s.phase !== "closed"} up={open} />
+        <Shutter word={word || words.talk} lang={s.lang} lines={s.phase === "making" && codeParts.length > 0 ? codeParts : s.lines} talking={s.phase !== "closed"} up={open} />
       )}
 
       <div class="sh-talk">

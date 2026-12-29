@@ -1,0 +1,291 @@
+import { useCallback, useEffect, useRef, useState } from "preact/hooks";
+import type { PaintedLine } from "../lib/api";
+import { hearAudioPiece } from "../lib/api";
+import { unlockAudioSession } from "../lib/audio";
+import { QrScreen, SendButton, savedUpiId, UpiForm } from "../shop/Helpers";
+import { ShopEar } from "../shop/ear";
+import { Said } from "../shop/said";
+import { Shutter } from "../shop/Shutter";
+import { upiLink } from "../shop/upi";
+import { buzz, say, stopVoice } from "../shop/voice";
+import { getShopWords } from "../shop/words";
+import { pickAction } from "./build";
+import { localStore, mountApp } from "./frame";
+import { makeCodeApp, type MadeCode } from "./make";
+import type { MountedApp } from "./types";
+import "../shop/shop.css";
+import "./code.css";
+
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+/** Copies what an app saved on this phone to its new version. Nothing leaves the phone. */
+export function carryData(fromId: string, toId: string): void {
+  try {
+    const v = localStorage.getItem(`walkup:code:${fromId}`);
+    if (v !== null) localStorage.setItem(`walkup:code:${toId}`, v);
+  } catch {
+    // Private browsing: nothing was kept anyway
+  }
+}
+
+/**
+ * Hears one stretch of talking with the same ear as the shop: quick peeks shown as they come,
+ * then the careful reading. Ends on a pause, a second tap, or after 28 s.
+ */
+async function hearOnce(o: { ear: ShopEar; stopped: () => boolean; onText: (t: string) => void; onLevel: (l: number) => void; onListening: (on: boolean) => void }): Promise<{ text: string; lang: string | null; error: string | null } | { failed: string }> {
+  const said = new Said((p, signal) => hearAudioPiece(p.blob, p.mime, p.durationMs, signal), (t) => o.onText(t));
+  let lost = false;
+  const opened = await o.ear.open({ onLevel: o.onLevel, onPeek: (p) => said.addPeek(p), onTake: (p) => said.addTake(p), onLost: () => (lost = true) });
+  if (!opened.ok) return { failed: opened.error };
+  try {
+    o.ear.listen();
+    o.onListening(true);
+    const began = Date.now();
+    for (;;) {
+      await sleep(80);
+      const now = Date.now();
+      const has = said.text() !== "";
+      if (o.stopped() || lost) break;
+      const quiet = Math.max(o.ear.quietMs ?? 0, has && said.waiting === 0 ? now - said.lastWordAt - 2500 : 0);
+      if (!has && said.waiting === 0 && now - began > (o.ear.spoke ? 14_000 : 8000)) break;
+      if (has && said.waiting === 0 && quiet >= 1300) break;
+      if (now - began > 28_000) break;
+    }
+    o.onListening(false);
+    await o.ear.flush(false);
+    await said.settle();
+    return { text: said.text().trim(), lang: said.lang, error: said.error };
+  } finally {
+    o.ear.close();
+    o.onLevel(0);
+    o.onListening(false);
+  }
+}
+
+interface Props {
+  made: MadeCode;
+  onNew: () => void;
+  onChanged: (next: MadeCode) => void;
+  /** The shutter rolls up the first time, with the parts that were painted on it */
+  rollUp?: boolean;
+  parts?: PaintedLine[];
+}
+
+/** A model-written app, sandboxed, with our microphone under it. */
+export function CodeScreen({ made, onNew, onChanged, rollUp, parts }: Props) {
+  const words = getShopWords(made.lang);
+  const box = useRef<HTMLDivElement>(null);
+  const ring = useRef<HTMLSpanElement>(null);
+  const app = useRef<MountedApp | null>(null);
+  const ear = useRef<ShopEar | null>(null);
+  const stop = useRef(false);
+  const voice = useRef<Promise<void>>(Promise.resolve());
+  const [caption, setCaption] = useState<{ text: string; by: "app" | "person" } | null>(null);
+  const [listening, setListening] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [qr, setQr] = useState<{ name: string; amount: number; link: string; id: string } | null>(null);
+  const [upiFor, setUpiFor] = useState<{ amount: number; label: string } | null>(null);
+  const [share, setShare] = useState<{ name: string; text: string; clip: Blob | null } | null>(null);
+  const [changing, setChanging] = useState<PaintedLine[] | null>(null);
+  const [up, setUp] = useState(!rollUp);
+  const [broken, setBroken] = useState(false);
+
+  const speak = useCallback(
+    (text: string) => {
+      setCaption({ text, by: "app" });
+      voice.current = voice.current.then(() => say(text, made.lang, undefined)).catch(() => undefined);
+      return voice.current;
+    },
+    [made.lang],
+  );
+
+  const showQr = useCallback(
+    (amount: number, label: string) => {
+      const id = savedUpiId();
+      if (!id) {
+        setUpiFor({ amount, label });
+        return;
+      }
+      if (!(amount > 0 && amount <= 100_000)) return;
+      setQr({ name: label || made.name, amount, id, link: upiLink({ id, name: id, amount }) });
+    },
+    [made.name],
+  );
+
+  // The app runs in its own sandbox and only ever talks to us through `host`
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    el.replaceChildren();
+    const mounted = mountApp(el, {
+      html: made.html,
+      lang: made.lang,
+      store: localStore(made.id),
+      handlers: {
+        say: (t) => void speak(String(t).slice(0, 300)),
+        qr: (amount, label) => showQr(Math.round(Number(amount)), label ?? ""),
+        remind: (name, text) => setShare({ name: String(name).slice(0, 60), text: String(text).slice(0, 600), clip: null }),
+      },
+    });
+    app.current = mounted;
+    mounted.ready.catch(() => setBroken(true));
+    return () => {
+      mounted.destroy();
+      if (app.current === mounted) app.current = null;
+    };
+  }, [made.id, made.html, made.lang, speak, showQr]);
+
+  useEffect(() => {
+    if (up) return;
+    const t = requestAnimationFrame(() => requestAnimationFrame(() => setUp(true)));
+    return () => cancelAnimationFrame(t);
+  }, [up]);
+
+  useEffect(
+    () => () => {
+      stop.current = true;
+      ear.current?.close();
+      stopVoice();
+    },
+    [],
+  );
+
+  const change = useCallback(
+    async (text: string) => {
+      const current = app.current;
+      const before = current ? (await current.snapshot().catch(() => null))?.totals ?? {} : {};
+      let data: unknown = null;
+      try {
+        data = await localStore(made.id).load();
+      } catch {
+        data = null;
+      }
+      setChanging([]);
+      setCaption({ text: words.working, by: "app" });
+      const res = await makeCodeApp({ text, lang: made.lang, onParts: (lines) => setChanging(lines), change: { html: made.html, data, before } });
+      setChanging(null);
+      if (!res.ok) {
+        await speak(res.code === "VISITOR_CAP" || res.code === "GLOBAL_CAP" ? words.limit : words.busy);
+        return;
+      }
+      carryData(made.id, res.made.id);
+      onChanged(res.made);
+    },
+    [made, onChanged, speak, words],
+  );
+
+  const talk = useCallback(async () => {
+    const current = app.current;
+    if (!current) return;
+    if (!ear.current) ear.current = new ShopEar();
+    stop.current = false;
+    setBusy(true);
+    setShare(null);
+    try {
+      for (let turn = 0; turn < 2; turn += 1) {
+        const heard = await hearOnce({
+          ear: ear.current,
+          stopped: () => stop.current,
+          onText: (t) => setCaption({ text: t.length > 70 ? `…${t.slice(-66)}` : t, by: "person" }),
+          onLevel: (l) => {
+            if (ring.current) ring.current.style.transform = `scale(${(1 + l * 0.42).toFixed(3)})`;
+          },
+          onListening: setListening,
+        });
+        if ("failed" in heard) {
+          setCaption({ text: heard.failed === "no_microphone" ? words.noMic : words.micBlocked, by: "app" });
+          return;
+        }
+        if (!heard.text) {
+          if (heard.error === "VISITOR_CAP" || heard.error === "GLOBAL_CAP") setCaption({ text: words.limit, by: "app" });
+          else if (heard.error === "NETWORK_ERROR") setCaption({ text: words.offline, by: "app" });
+          else setCaption({ text: words.didNotHear, by: "app" });
+          return;
+        }
+        const screen = (await current.snapshot().catch(() => null))?.text ?? "";
+        const picked = await pickAction({ text: heard.text, lang: made.lang, title: made.name, actions: current.actions(), screen });
+        if (!picked.ok) {
+          await speak(picked.code === "VISITOR_CAP" || picked.code === "GLOBAL_CAP" ? words.limit : picked.code === "NETWORK_ERROR" ? words.offline : words.busy);
+          return;
+        }
+        const reply = picked.reply;
+        if (!reply) {
+          await speak(words.didNotHear);
+          return;
+        }
+        if (reply.do === "change") return await change(heard.text);
+        if (reply.do === "ask") {
+          // One question, then their answer is heard at once
+          await speak(reply.question);
+          continue;
+        }
+        for (const step of reply.steps) {
+          const r = await current.run(step.name, step.params);
+          if (!r.ok) {
+            await speak(words.busy);
+            return;
+          }
+        }
+        buzz(18);
+        return;
+      }
+    } finally {
+      setBusy(false);
+      setListening(false);
+    }
+  }, [made, speak, change, words]);
+
+  const tap = useCallback(() => {
+    unlockAudioSession();
+    buzz(10);
+    if (listening) {
+      stop.current = true;
+      return;
+    }
+    if (busy) {
+      stopVoice();
+      return;
+    }
+    void talk();
+  }, [listening, busy, talk]);
+
+  return (
+    <main class="sh code" lang={made.lang} data-phase="open" data-listening={listening ? "yes" : "no"} data-code-app={made.id}>
+      <div ref={box} class="code-box" />
+      {broken && <p class="code-broken">{words.busy}</p>}
+      {(changing !== null || !up) && <Shutter word={words.working} lang={made.lang} lines={changing ?? parts ?? []} talking={true} up={changing === null && up} />}
+      <div class="sh-talk">
+        {caption && (
+          <div key={`${caption.by}${caption.by === "app" ? caption.text : ""}`} class={`sh-say ${caption.by === "app" ? "sh-say--app" : ""} ${caption.text.length > 70 ? "sh-say--long" : ""}`} aria-live="polite" data-testid="shop-say">
+            <span>{caption.text}</span>
+          </div>
+        )}
+        {share && <SendButton share={share} lang={made.lang} />}
+        <button type="button" class="sh-mic" onClick={tap} aria-label={listening ? words.stop : words.talk} aria-pressed={listening} data-testid="shop-mic">
+          <span ref={ring} class="sh-ring" />
+          {busy && !listening && <span class="sh-spin" />}
+          {listening ? (
+            <svg width="34" height="34" viewBox="0 0 34 34" aria-hidden="true"><rect x="5" y="5" width="24" height="24" fill="#fff" /></svg>
+          ) : (
+            <svg width="42" height="50" viewBox="0 0 42 50" fill="none" stroke="#fff" stroke-width="4.5" stroke-linecap="round" aria-hidden="true"><rect x="13" y="3" width="16" height="27" rx="8" fill="#fff" /><path d="M4 23c0 10 7 16 17 16s17-6 17-16M21 39v8" /></svg>
+          )}
+        </button>
+      </div>
+      {!busy && !share && changing === null && (
+        <button type="button" class="sh-side sh-side--l" onClick={onNew} data-testid="shop-new">{words.newOne}</button>
+      )}
+      {qr && <QrScreen qr={qr} lang={made.lang} listening={false} onPaid={() => { buzz(18); setQr(null); }} onClose={() => setQr(null)} />}
+      {upiFor && (
+        <UpiForm
+          lang={made.lang}
+          onBack={() => setUpiFor(null)}
+          onDone={() => {
+            const f = upiFor;
+            setUpiFor(null);
+            showQr(f.amount, f.label);
+          }}
+        />
+      )}
+    </main>
+  );
+}

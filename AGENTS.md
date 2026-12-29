@@ -11,7 +11,7 @@ Say what you need in your own language and get a small working app on your phone
 
 ## Rules
 
-- The model never writes code. It returns a JSON description (`src/spec.ts`), and `src/renderer/` draws it.
+- GLM writes each app as one HTML file (`server/code-prompt.ts`). It runs only in the sandbox (`public/run.html`: `sandbox="allow-scripts"`, no network) and talks to us through `host` (`src/code/shim.ts`). The phone checks it hidden before showing it (`src/code/check.ts`). Failing twice falls back to the JSON engine (`src/spec.ts`, `src/renderer/`).
 - Validate every description before using it. Retry once with the error, then fail kindly.
 - `SARVAM_API_KEY` stays on the server. Never log it or send it to the browser.
 - Do not log or store recordings, transcripts or anyone's records. Only an app's design is stored behind a short link.

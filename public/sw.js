@@ -1,4 +1,4 @@
-const CACHE_NAME = "walkup-shell-v4";
+const CACHE_NAME = "walkup-shell-v5";
 const PRECACHE_URLS = [
   "/",
   "/manifest.webmanifest",
@@ -36,13 +36,16 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
 
+  // The sandbox page for model-written apps is never cached, and never stands in for the shell
+  if (url.pathname === "/run.html") return;
+
   // Never cache /api requests
   if (url.pathname === "/api" || url.pathname.startsWith("/api/")) {
     return;
   }
 
   // Navigation requests (/ and /a/<id>): network-first, fall back to cached shell
-  if (request.mode === "navigate") {
+  if (request.mode === "navigate" && request.destination === "document") {
     event.respondWith(
       fetch(request)
         .then((res) => {
