@@ -1,4 +1,4 @@
-import { SARVAM_BASE_URL, SarvamApiError, sanitizeSecret, type ChatMessage } from "./sarvam.js";
+import { SARVAM_BASE_URL, SarvamApiError, type ChatMessage } from "./sarvam.js";
 
 /** Sarvam Token Factory, GLM 5.3 Flash: writes the app's code */
 export const GLM_MODEL = "glm5.3-flash";
@@ -22,6 +22,7 @@ export function guessGlmCostInr(promptChars: number, outputChars: number): numbe
 export interface GlmStreamResult {
   content: string;
   finishReason: string | null;
+  failure?: "OUT_OF_CREDIT" | "SARVAM_DOWN";
   costInr: number;
   durationMs: number;
   usage: { promptTokens: number; completionTokens: number; cachedTokens: number } | null;
@@ -58,6 +59,7 @@ export async function streamGlm(o: GlmStreamOptions): Promise<GlmStreamResult> {
   let finishReason: string | null = null;
   let usage: GlmStreamResult["usage"] = null;
   let reasoningChars = 0;
+  let failure: GlmStreamResult["failure"];
   try {
     let res: Response;
     try {
@@ -76,12 +78,12 @@ export async function streamGlm(o: GlmStreamOptions): Promise<GlmStreamResult> {
         }),
         signal: controller.signal,
       });
-    } catch (err) {
-      throw new SarvamApiError(`GLM network error: ${err instanceof Error ? err.message : String(err)}`, { endpoint: "glm", secret: apiKey });
+    } catch {
+      throw new SarvamApiError("Network error", { endpoint: "glm" });
     }
     if (!res.ok || !res.body) {
-      const body = sanitizeSecret((await res.text().catch(() => "")).slice(0, 300), apiKey);
-      throw new SarvamApiError(`GLM failed with HTTP ${res.status}: ${body}`, { endpoint: "glm", status: res.status, secret: apiKey });
+      const body = await res.text().catch(() => "");
+      throw new SarvamApiError(body, { endpoint: "glm", status: res.ok ? undefined : res.status });
     }
     const decoder = new TextDecoder();
     let buf = "";
@@ -101,6 +103,7 @@ export async function streamGlm(o: GlmStreamOptions): Promise<GlmStreamResult> {
           } catch {
             continue;
           }
+          if (j.error) throw new SarvamApiError(data, { endpoint: "glm" });
           const u = j.usage as Record<string, unknown> | undefined | null;
           if (u && typeof u.prompt_tokens === "number") {
             const details = (u.prompt_tokens_details ?? {}) as Record<string, unknown>;
@@ -121,9 +124,12 @@ export async function streamGlm(o: GlmStreamOptions): Promise<GlmStreamResult> {
           }
         }
       }
-    } catch {
-      // Cut off halfway: what came is kept, and counted below
-      finishReason = finishReason ?? "cut";
+    } catch (err) {
+      const error = err instanceof SarvamApiError ? err : new SarvamApiError("Stream lost", { endpoint: "glm" });
+      if (!content && !reasoningChars) throw error;
+      // Keep the usage estimate for interrupted streams, but never sign a partial file.
+      failure = error.code ?? "SARVAM_DOWN";
+      finishReason = "cut";
     }
   } finally {
     clearTimeout(timer);
@@ -132,5 +138,5 @@ export async function streamGlm(o: GlmStreamOptions): Promise<GlmStreamResult> {
   const costInr = usage
     ? glmCostInr(usage.promptTokens, usage.completionTokens, usage.cachedTokens)
     : guessGlmCostInr(promptChars, content.length + reasoningChars);
-  return { content, finishReason, costInr, durationMs: Math.round(performance.now() - start), usage };
+  return { content, finishReason, failure, costInr, durationMs: Math.round(performance.now() - start), usage };
 }

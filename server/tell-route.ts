@@ -1,3 +1,4 @@
+import { gateRequest, gateStatus } from "./gate.js";
 import type { Context } from "hono";
 import { isPartsApp, partsOf, PEOPLE_PART, type AppDoc } from "../src/parts.js";
 import type { TellReply } from "../src/tell-types.js";
@@ -33,7 +34,7 @@ export interface TellRouteDeps {
 }
 
 /**
- * `POST /api/tell`: everything one person said to an app they already have.
+ * `POST /api/tell`: create an app or speak to an existing one.
  * Takes the words, the app's id and the names needed to match people. Never
  * takes a design or records, and never logs or keeps the words or the rows.
  */
@@ -70,7 +71,7 @@ export function createTellHandler(deps: TellRouteDeps) {
     if (["records", "entries", "state", "data"].some((k) => k in body)) return fail("RECORDS_NOT_ALLOWED", 400);
 
     const appId = typeof body.appId === "string" ? body.appId.trim() : "";
-    if (!isValidAppId(appId)) return fail("INVALID_ID", 400);
+    if (body.appId !== undefined && !isValidAppId(appId)) return fail("INVALID_ID", 400);
     const text = typeof body.text === "string" ? body.text.trim() : "";
     if (!text || !/[\p{L}\p{N}]/u.test(text)) return fail("EMPTY_INPUT", 400);
     if (text.length > MAX_TELL_CHARS) return fail("TEXT_TOO_LONG", 400);
@@ -81,13 +82,14 @@ export function createTellHandler(deps: TellRouteDeps) {
 
     let doc: AppDoc | null;
     try {
-      doc = await deps.lookupApp(appId);
-      if (doc && !(await deps.storage.canSaveApp(0))) return fail("STORAGE_FULL", 503);
+      doc = appId ? await deps.lookupApp(appId) : null;
+      if ((doc || !appId) && !(await deps.storage.canSaveApp(0))) return fail("STORAGE_FULL", 503);
     } catch {
       return fail("STORE_UNAVAILABLE", 503);
     }
-    if (!doc) return fail("NOT_FOUND", 404);
-    const partIds = new Set([...partsOf(doc).map((p) => p.id), PEOPLE_PART]);
+    if (appId && !doc) return fail("NOT_FOUND", 404);
+    const parts = doc ? partsOf(doc) : [];
+    const partIds = new Set([...parts.map((p) => p.id), PEOPLE_PART]);
     const hasRecords = Array.isArray(body.hasRecords)
       ? body.hasRecords.filter((id): id is string => typeof id === "string" && partIds.has(id))
       : [];
@@ -101,13 +103,23 @@ export function createTellHandler(deps: TellRouteDeps) {
     }
 
     const meter = meterClient(deps.sarvamClient);
-    let cost = 0;
     let outcome = "ERROR";
     let saved = false;
-    let meta = { calls: 0, words: text.split(/\s+/).length, parts: partsOf(doc).length, rows: 0, unused: 0, changed: false };
+    let meta = { calls: 0, words: text.split(/\s+/).length, parts: parts.length, rows: 0, unused: 0, changed: false };
     try {
+      if (!doc) {
+        const blocked = await gateRequest(text, meter.client);
+        if (blocked) {
+          outcome = blocked.code;
+          return c.json(blocked, gateStatus(blocked));
+        }
+      }
       const res = await tellOn({ text: withoutTakenBack(text), lang: null, doc, names: names.names, hasRecords, today, client: meter.client });
-      cost = res.costInr;
+      doc = res.newDoc ?? doc;
+      if (!doc || (res.nothing && meter.failure())) {
+        outcome = meter.failure() ?? "MODEL_FAILED";
+        return c.json({ code: outcome }, outcome === "MODEL_FAILED" ? 502 : 503);
+      }
       let design: TellReply["design"];
       if (res.newDoc) {
         const clean = redactDoc(res.newDoc);
@@ -133,14 +145,14 @@ export function createTellHandler(deps: TellRouteDeps) {
               command: {
                 ...res.command,
                 ...(res.command.action.do === "ask" && isBulbulLang(doc.lang)
-                  ? { answerTicket: signAnswerTicket(doc.lang, visitorId, { key: deps.signingKey }) }
+                  ? { answerTicket: signAnswerTicket(doc.lang, deps.limits.deviceId(visitorId), { key: deps.signingKey }) }
                   : {}),
               },
             }
           : {}),
         // Lets the phone have its own sentence read aloud: what was understood, or the answer
         ...(isBulbulLang(design?.spec.lang ?? doc.lang)
-          ? { voice: signAnswerTicket(design?.spec.lang ?? doc.lang, visitorId, { key: deps.signingKey }) }
+          ? { voice: signAnswerTicket(design?.spec.lang ?? doc.lang, deps.limits.deviceId(visitorId), { key: deps.signingKey }) }
           : {}),
       };
       outcome = res.command ? "tell_command" : res.nothing ? "tell_nothing" : "tell_ok";
@@ -148,13 +160,12 @@ export function createTellHandler(deps: TellRouteDeps) {
     } catch (err) {
       if (err instanceof StorageFullError) outcome = "STORAGE_FULL";
       else if (err instanceof StorageUnavailableError) outcome = "STORE_UNAVAILABLE";
-      else outcome = "MODEL_FAILED";
+      else outcome = meter.failure() ?? "MODEL_FAILED";
       return c.json({ code: outcome }, outcome === "MODEL_FAILED" ? 502 : 503);
     } finally {
       if (!saved) await slot.release();
-      await reserved.reservation.settle(
-        Math.max(cost, meter.spentInr()),
-      );
+      const cost = meter.spentInr();
+      await reserved.reservation.settle(cost);
       deps.logTell(cost, performance.now() - start, outcome, meta);
     }
   };

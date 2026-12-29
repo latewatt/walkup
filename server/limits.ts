@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { createHmac, randomBytes } from "node:crypto";
 import { sttCostInr, ttsCostInr } from "./sarvam.js";
 import { isHostedRuntime, type Storage } from "./storage.js";
@@ -23,11 +24,13 @@ export function estimateAudioMakeWorstCaseInr(durationSec: number): number {
 export type LimitErrorCode =
   | "RATE_LIMIT"
   | "VISITOR_CAP"
+  | "IP_CAP"
   | "GLOBAL_CAP"
   | "STORE_UNAVAILABLE";
 
 export interface LimitsConfig {
   visitorDailyInr: number;
+  ipDailyInr: number;
   globalDailyInr: number;
   rateLimitPerMin: number;
   maxAppsPerVisitorPerDay: number;
@@ -104,8 +107,9 @@ export function loadLimitsConfigFromEnv(
   env: NodeJS.ProcessEnv = process.env,
 ): LimitsConfig {
   return {
-    visitorDailyInr: parseNonNegativeEnv(env.CAP_VISITOR_DAILY_INR, 10),
-    globalDailyInr: parseNonNegativeEnv(env.CAP_GLOBAL_DAILY_INR, 100),
+    visitorDailyInr: parseNonNegativeEnv(env.CAP_VISITOR_DAILY_INR, 30),
+    ipDailyInr: parseNonNegativeEnv(env.CAP_IP_DAILY_INR, 100),
+    globalDailyInr: parseNonNegativeEnv(env.CAP_GLOBAL_DAILY_INR, 120),
     rateLimitPerMin: Math.floor(parsePositiveEnv(env.RATE_LIMIT_PER_MIN, 20)),
     maxAppsPerVisitorPerDay: Math.floor(
       parsePositiveEnv(
@@ -172,14 +176,40 @@ export class SpendingLimiter {
     };
   }
 
-  visitorIdFromRequest(req: Request, socketRemoteAddress?: string): string {
-    const ip = extractClientIp(
-      req,
-      socketRemoteAddress,
-      this.config.trustProxy,
-      this.config.isVercel,
-    );
-    return hashVisitorIp(ip, this.config.visitorSalt);
+  // Carry the IP through all route handlers without a process-wide device-to-IP map.
+  private readonly request = new AsyncLocalStorage<ReturnType<SpendingLimiter["identity"]>>();
+
+  identity(req: Request, remote?: string) {
+    const { trustProxy, isVercel, visitorSalt } = this.config;
+    const ipId = hashVisitorIp(extractClientIp(req, remote, trustProxy, isVercel), visitorSalt);
+    const cookie = req.headers.get("cookie")?.match(/(?:^|;\s*)walkup_did=([a-f0-9]{24,64})(?:;|$)/)?.[1];
+    const id = cookie ?? randomBytes(16).toString("hex");
+    const deviceId = hashVisitorIp("device:" + id, visitorSalt);
+    const secure = isVercel || req.url.startsWith("https:") || req.headers.get("x-forwarded-proto") === "https";
+    const setCookie = cookie ? null :
+      `walkup_did=${id}; HttpOnly; SameSite=Lax; Path=/; Max-Age=31536000${secure ? "; Secure" : ""}`;
+    return { deviceId, ipId, setCookie };
+  }
+
+  withIdentity<T>(identity: ReturnType<SpendingLimiter["identity"]>, run: () => T): T {
+    return this.request.run(identity, run);
+  }
+
+  visitorIdFromRequest(req: Request, remote?: string): string {
+    const identity = this.request.getStore() ?? this.identity(req, remote);
+    // Until the browser returns its cookie, group uploads and rate limits by IP.
+    return identity.setCookie ? identity.ipId : identity.deviceId;
+  }
+
+  deviceId(visitorId: string): string {
+    return this.request.getStore()?.deviceId ?? visitorId;
+  }
+
+  ticketVisitorIds(visitorId: string): string[] {
+    // A first /use request can issue a legacy IP-bound answer before the
+    // browser returns its new cookie. Device-bound signatures never match an IP.
+    const ip = this.request.getStore()?.ipId;
+    return ip && ip !== visitorId ? [visitorId, ip] : [visitorId];
   }
 
   async checkRateLimit(visitorId: string): Promise<RateLimitResult> {
@@ -204,108 +234,74 @@ export class SpendingLimiter {
   async reserveAppSlot(visitorId: string): Promise<AppSlotResult> {
     const now = this.config.now ? this.config.now() : Date.now();
     const dayKey = istDayKey(now);
-    const key = `apps:v:${dayKey}:${visitorId}`;
-    const dayTtlMs = 48 * 3600_000;
+    const device = this.deviceId(visitorId);
+    const keys = [`apps:v:${dayKey}:${device}`];
+    // Also bound clients that never accept cookies.
+    if (visitorId !== device) keys.push(`apps:v:${dayKey}:${visitorId}`);
+    const result = await this.reserveCounters(keys.map(key => ({
+      key, max: this.config.maxAppsPerVisitorPerDay, code: "VISITOR_CAP" as const,
+    })), 1);
+    if (!result.ok) return result;
+    return { ok: true, release: () => result.adjust(-1) };
+  }
 
-    try {
-      const res = await this.storage.atomicAdd(key, 1, {
-        max: this.config.maxAppsPerVisitorPerDay,
-        ttlMs: dayTtlMs,
-      });
-      if (!res.ok) {
-        return { ok: false, code: "VISITOR_CAP" };
+  private async reserveCounters<C extends LimitErrorCode>(
+    tiers: { key: string; max: number; code: C }[], amount: number,
+  ) {
+    const held: string[] = [];
+    const adjust = async (delta: number) => {
+      if (!delta) return;
+      await Promise.all(held.splice(0).map(key =>
+        this.storage.atomicAdd(key, delta, { clampZero: true }).catch(() => {}),
+      ));
+    };
+    for (const { key, max, code } of tiers) {
+      try {
+        const result = await this.storage.atomicAdd(key, amount, { max, ttlMs: 48 * 3600_000 });
+        if (!result.ok) {
+          await adjust(-amount);
+          return { ok: false, code } as const;
+        }
+        held.push(key);
+      } catch {
+        await adjust(-amount);
+        return { ok: false, code: "STORE_UNAVAILABLE" } as const;
       }
-      let released = false;
-      const storage = this.storage;
-      return {
-        ok: true,
-        async release(): Promise<void> {
-          if (released) return;
-          released = true;
-          try {
-            await storage.atomicAdd(key, -1, { clampZero: true });
-          } catch {
-            // Best-effort rollback if store blipped after start
-          }
-        },
-      };
-    } catch {
-      return { ok: false, code: "STORE_UNAVAILABLE" };
     }
+    return { ok: true, adjust } as const;
   }
 
   async reserveSpend(
     visitorId: string,
     worstCaseInr: number,
+    ipVisitorId = this.request.getStore()?.ipId,
   ): Promise<ReserveResult> {
-    const now = this.config.now ? this.config.now() : Date.now();
-    const dayKey = istDayKey(now);
-    const reserveMicro = toMicro(worstCaseInr);
-    const visitorCapMicro = toMicro(this.config.visitorDailyInr);
-    const globalCapMicro = toMicro(this.config.globalDailyInr);
-
-    const visitorKey = `cap:v:${dayKey}:${visitorId}`;
-    const globalKey = `cap:g:${dayKey}`;
-    const dayTtlMs = 48 * 3600_000;
-
-    // Reserve visitor cap atomically (fail closed on store error)
-    let vRes;
-    try {
-      vRes = await this.storage.atomicAdd(visitorKey, reserveMicro, {
-        max: visitorCapMicro,
-        ttlMs: dayTtlMs,
-      });
-    } catch {
-      return { ok: false, code: "STORE_UNAVAILABLE" };
-    }
-    if (!vRes.ok) {
-      return { ok: false, code: "VISITOR_CAP" };
-    }
-
-    // Reserve global cap atomically; roll back visitor reservation if global cap fails or errors
-    let gRes;
-    try {
-      gRes = await this.storage.atomicAdd(globalKey, reserveMicro, {
-        max: globalCapMicro,
-        ttlMs: dayTtlMs,
-      });
-    } catch {
-      await this.storage
-        .atomicAdd(visitorKey, -reserveMicro, { clampZero: true })
-        .catch(() => {});
-      return { ok: false, code: "STORE_UNAVAILABLE" };
-    }
-    if (!gRes.ok) {
-      await this.storage
-        .atomicAdd(visitorKey, -reserveMicro, { clampZero: true })
-        .catch(() => {});
-      return { ok: false, code: "GLOBAL_CAP" };
-    }
-
+    const dayKey = istDayKey(this.config.now?.());
+    const amount = toMicro(worstCaseInr);
+    const device = this.deviceId(visitorId);
+    const tiers: { key: string; max: number; code: LimitErrorCode }[] = [
+      { key: `cap:v:${dayKey}:${device}`, max: toMicro(this.config.visitorDailyInr), code: "VISITOR_CAP" },
+    ];
+    // Clients that decline cookies retain their legacy IP-based visitor limit.
+    if (device !== visitorId) tiers.push({
+      key: `cap:v:${dayKey}:${visitorId}`, max: toMicro(this.config.visitorDailyInr), code: "VISITOR_CAP",
+    });
+    if (ipVisitorId) tiers.push({
+      key: `cap:ip:${dayKey}:${ipVisitorId}`, max: toMicro(this.config.ipDailyInr), code: "IP_CAP",
+    });
+    tiers.push({ key: `cap:g:${dayKey}`, max: toMicro(this.config.globalDailyInr), code: "GLOBAL_CAP" });
+    const result = await this.reserveCounters(tiers, amount);
+    if (!result.ok) return result;
     let settled = false;
-    const storage = this.storage;
-
-    const reservation: Reservation = {
-      reservedInr: reserveMicro / MICRO_PER_INR,
+    return { ok: true, reservation: {
+      reservedInr: amount / MICRO_PER_INR,
       dayKey,
-      async settle(actualCostInr: number): Promise<void> {
+      async settle(actualCostInr) {
         if (settled) return;
         settled = true;
-        const actualMicro = toMicro(actualCostInr);
-        const deltaMicro = actualMicro - reserveMicro;
-        if (deltaMicro === 0) return;
-        await Promise.all([
-          storage
-            .atomicAdd(visitorKey, deltaMicro, { clampZero: true })
-            .catch(() => {}),
-          storage
-            .atomicAdd(globalKey, deltaMicro, { clampZero: true })
-            .catch(() => {}),
-        ]);
+        await result.adjust(toMicro(actualCostInr) - amount);
       },
-    };
-
-    return { ok: true, reservation };
+    } };
   }
 
   async reserve(visitorId: string, worstCaseInr: number): Promise<ReserveResult> {

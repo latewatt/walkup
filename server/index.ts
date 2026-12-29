@@ -1,3 +1,4 @@
+import { gateRequest, gateStatus, unsupportedLanguage } from "./gate.js";
 import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { networkInterfaces } from "node:os";
@@ -477,7 +478,12 @@ export function createServerApp(options: ServerOptions = {}): Hono {
 
   // Global security headers & no-cache on /api
   app.use("*", async (c, next) => {
-    await next();
+    const identity = limits.identity(c.req.raw, getSocketRemoteAddress(c));
+    await limits.withIdentity(identity, next);
+    if (identity.setCookie) {
+      c.header("Set-Cookie", identity.setCookie, { append: true });
+      c.header("Cache-Control", "private, no-store");
+    }
     const isRunner = c.req.path === "/run.html";
     c.header("X-Content-Type-Options", "nosniff");
     c.header("X-Frame-Options", isRunner ? "SAMEORIGIN" : "DENY");
@@ -556,7 +562,7 @@ export function createServerApp(options: ServerOptions = {}): Hono {
     const rate = await limits.checkRateLimit(visitorId);
     if (!rate.ok) return c.json({ code: rate.code }, rate.code === "STORE_UNAVAILABLE" ? 503 : 429);
     c.header("Cache-Control", "no-store");
-    return c.json({ ok: true, voice: signAnswerTicket(lang, visitorId, { key: effectiveSigningKey }) });
+    return c.json({ ok: true, voice: signAnswerTicket(lang, limits.deviceId(visitorId), { key: effectiveSigningKey }) });
   });
 
   app.post("/api/say", async (c) => {
@@ -658,10 +664,10 @@ export function createServerApp(options: ServerOptions = {}): Hono {
       }
       cacheable = verified.cacheable;
     } else if (ticket) {
-      const verified = verifyAnswerTicket(ticket, lang, visitorId, {
-        key: effectiveSigningKey,
-      });
-      if (!verified.ok) {
+      const verified = limits.ticketVisitorIds(visitorId)
+        .map(id => verifyAnswerTicket(ticket, lang, id, { key: effectiveSigningKey }))
+        .find(result => result.ok);
+      if (!verified) {
         logRequest("POST", "/api/say", 0, performance.now() - start, "INVALID_TOKEN");
         return c.json({ code: "INVALID_TOKEN" }, 403);
       }
@@ -755,14 +761,15 @@ export function createServerApp(options: ServerOptions = {}): Hono {
         },
       });
     } catch {
+      const failure = meter.failure();
       logRequest(
         "POST",
         "/api/say",
-        actualCostInr,
+        meter.spentInr(),
         performance.now() - start,
-        "TTS_FAILED",
+        failure ?? "TTS_FAILED",
       );
-      return c.json({ code: "TTS_FAILED" }, 502);
+      return c.json({ code: failure ?? "TTS_FAILED" }, failure ? 503 : 502);
     } finally {
       await reserved.reservation.settle(meter.spentInr());
     }
@@ -925,10 +932,12 @@ export function createServerApp(options: ServerOptions = {}): Hono {
     let actualCostInr = 0;
     const meter = meterClient(sarvamClient);
     try {
+      let hasConfidence = false;
       const stt = await audioToText(audioBytes, audioMime, {
         client: meter.client,
         filename: audioFilename,
         durationSec: billableSec,
+        onRawStt: ({ raw }) => { hasConfidence = "language_probability" in raw; },
       });
       actualCostInr = stt.costInr;
       const cleaned = stt.transcript.trim();
@@ -948,18 +957,20 @@ export function createServerApp(options: ServerOptions = {}): Hono {
           speechMs: stt.durationMs,
         },
       );
-      if (!cleaned) {
-        return c.json({ ok: true, text: "", lang: null });
-      }
-      return c.json({ ok: true, text: cleaned, lang: stt.languageCode });
+      return c.json({
+        ok: true, text: cleaned, lang: cleaned ? stt.languageCode : null,
+        ...(hasConfidence ? { languageProbability: stt.languageProbability } : {}),
+        ...(unsupportedLanguage(stt.languageCode) ? { unsupportedLang: true } : {}),
+      });
     } catch {
-      logRequest("POST", "/api/hear", actualCostInr, performance.now() - start, "STT_FAILED", {
+      const failure = meter.failure();
+      logRequest("POST", "/api/hear", meter.spentInr(), performance.now() - start, failure ?? "STT_FAILED", {
         audioBytes: audioBytes.byteLength,
         audioType: audioMime,
         audioSec: probedSec,
         statedSec,
       });
-      return c.json({ code: "STT_FAILED" }, 502);
+      return c.json({ code: failure ?? "STT_FAILED" }, failure ? 503 : 502);
     } finally {
       await reserved.reservation.settle(meter.spentInr());
     }
@@ -1307,14 +1318,19 @@ export function createServerApp(options: ServerOptions = {}): Hono {
     const publicOrigin = resolveReachableOrigin(c.req.raw, options.publicUrl, env);
     const encoder = new TextEncoder();
 
+    // A gate rejection is an HTTP error. Buffer the heard event until the first
+    // draft or final outcome so upstream outages can still return 503.
+    let ready!: (error?: Response) => void;
+    const opening = new Promise<Response | undefined>(resolve => { ready = resolve; });
     const stream = new ReadableStream<Uint8Array>({
       async start(controller) {
+        let failure: Response | undefined;
         const emit = (payload: Record<string, unknown>) => {
+          if (payload.type === "draft") ready();
           controller.enqueue(encoder.encode(`${JSON.stringify(payload)}\n`));
         };
 
         const meter = meterClient(sarvamClient);
-        let totalCostInr = 0;
         let designLeft = false;
         let outcomeCode = "ERROR";
         let speechMs = 0;
@@ -1336,7 +1352,6 @@ export function createServerApp(options: ServerOptions = {}): Hono {
                 filename: audioFilename,
                 durationSec: billableAudioSec,
               });
-              totalCostInr += stt.costInr;
               speechMs = stt.durationMs;
               transcript = stt.transcript;
               detectedLang = stt.languageCode;
@@ -1347,6 +1362,12 @@ export function createServerApp(options: ServerOptions = {}): Hono {
                 lang: detectedLang,
               });
             } catch {
+              const code = meter.failure();
+              if (code) {
+                outcomeCode = code;
+                failure = c.json({ code }, 503);
+                return;
+              }
               outcomeCode = "STT_FAILED";
               emit({ type: "error", code: "STT_FAILED" });
               return;
@@ -1375,6 +1396,15 @@ export function createServerApp(options: ServerOptions = {}): Hono {
               lang: detectedLang,
             });
             return;
+          }
+
+          if (!previous) {
+            const blocked = await gateRequest(transcript, meter.client, mode === "audio" ? detectedLang : null);
+            if (blocked) {
+              outcomeCode = blocked.code;
+              failure = c.json(blocked, gateStatus(blocked));
+              return;
+            }
           }
 
           const effectivePrevious: PreviousTurn | null = previous
@@ -1420,7 +1450,6 @@ export function createServerApp(options: ServerOptions = {}): Hono {
             told = await tellFirst({ ...tellOpts, plan: first }, null).catch(() => null);
           }
           if (page && !told?.newDoc) {
-            totalCostInr += planSpent.costInr + (told?.costInr ?? 0);
             callsMade = planSpent.calls + (told?.calls ?? 0);
             outcomeCode = "MODEL_FAILED";
             emit({ type: "error", code: "MODEL_FAILED" });
@@ -1432,7 +1461,6 @@ export function createServerApp(options: ServerOptions = {}): Hono {
           const early = patience === null ? await design : await Promise.race([design, new Promise<typeof pending>((r) => setTimeout(() => r(pending), patience))]);
           let chatRes = early === pending ? null : early;
           designLeft = chatRes === null && !page;
-          totalCostInr += chatRes ? chatRes.costInr : page ? 0 : UNFINISHED_DESIGN_INR;
           designMs = chatRes?.designMs ?? 0;
           checkMs = chatRes?.checkMs ?? 0;
           callsMade = chatRes?.calls ?? (page ? 0 : 1);
@@ -1453,7 +1481,6 @@ export function createServerApp(options: ServerOptions = {}): Hono {
             }
           }
           if (plan) {
-            totalCostInr += planSpent.costInr + (told?.costInr ?? 0);
             callsMade += planSpent.calls + (told?.calls ?? 0);
           }
 
@@ -1474,7 +1501,7 @@ export function createServerApp(options: ServerOptions = {}): Hono {
               did: told.did,
               ...(told.ask ? { ask: told.ask } : {}),
               ...(told.unused ? { unused: told.unused } : {}),
-              ...(isBulbulLang(doc.lang) ? { voice: signAnswerTicket(doc.lang, visitorId, { key: effectiveSigningKey }) } : {}),
+              ...(isBulbulLang(doc.lang) ? { voice: signAnswerTicket(doc.lang, limits.deviceId(visitorId), { key: effectiveSigningKey }) } : {}),
             };
             emit({
               type: "reply",
@@ -1568,13 +1595,17 @@ export function createServerApp(options: ServerOptions = {}): Hono {
             publicOrigin,
             sayTokens,
             ...(reply.app && isBulbulLang(reply.app.lang)
-              ? { voice: signAnswerTicket(reply.app.lang, visitorId, { key: effectiveSigningKey }) }
+              ? { voice: signAnswerTicket(reply.app.lang, limits.deviceId(visitorId), { key: effectiveSigningKey }) }
               : {}),
           });
         } catch {
           outcomeCode = "SERVER_ERROR";
           emit({ type: "error", code: "SERVER_ERROR" });
         } finally {
+          if (!savedApp && meter.failure() && !failure && ["MODEL_FAILED", "API_ERROR", "SERVER_ERROR"].includes(outcomeCode)) {
+            outcomeCode = meter.failure()!;
+            failure = c.json({ code: outcomeCode }, 503);
+          }
           if (!savedApp) {
             await appSlot.release();
           }
@@ -1583,7 +1614,7 @@ export function createServerApp(options: ServerOptions = {}): Hono {
           logRequest(
             "POST",
             "/api/make",
-            totalCostInr,
+            meter.spentInr(),
             performance.now() - start,
             outcomeCode,
             {
@@ -1599,11 +1630,14 @@ export function createServerApp(options: ServerOptions = {}): Hono {
               result: resultShape,
             },
           );
+          ready(failure);
           controller.close();
         }
       },
     });
 
+    const failure = await opening;
+    if (failure) return failure;
     return new Response(stream, {
       status: 200,
       headers: {

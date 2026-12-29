@@ -74,7 +74,8 @@ export function estimateAudioDurationSeconds(
  * Counts what one request really spends, also when it fails halfway. An answer with an
  * error is free. A call that never answered may have been charged, so it counts in full.
  */
-export function meterClient(client: SarvamClient): { client: SarvamClient; spentInr: () => number } {
+export function meterClient(client: SarvamClient) {
+  let failure: ReturnType<typeof serviceError> = null;
   let spent = 0;
   const run = async <T extends { costInr: number }>(call: () => Promise<T>, ifLost: number): Promise<T> => {
     try {
@@ -82,18 +83,20 @@ export function meterClient(client: SarvamClient): { client: SarvamClient; spent
       spent += res.costInr;
       return res;
     } catch (err) {
+      failure ??= serviceError(err);
       if (!(err instanceof SarvamApiError && err.status !== undefined)) spent += ifLost;
       throw err;
     }
   };
   return {
+    failure: () => failure,
     spentInr: () => spent,
     client: {
       ...client,
       transcribe: (i) => run(() => client.transcribe(i), sttCostInr(i.durationSec ?? 30)),
       chat: (i) => run(() => client.chat(i), chatCostInr(i.messages.reduce((n, m) => n + m.content.length, 0) / 3, 600)),
       speak: (i) => run(() => client.speak(i), ttsCostInr(i.text.length)),
-    },
+    } satisfies SarvamClient,
   };
 }
 
@@ -102,7 +105,17 @@ export function sanitizeSecret(text: string, secret?: string): string {
   return text.split(secret).join("[REDACTED]");
 }
 
+const billing = /quota|insufficient[ _-]*(?:funds|credits?|balance)|billing|(?:out of|no|low|exhausted)[ _-]*credits?|credits?.{0,24}(?:exhausted|depleted|insufficient|expired)/i;
+
+export function serviceError(err: unknown) {
+  if (err instanceof SarvamApiError) return err.code;
+  if (err instanceof Error && billing.test(err.message)) return "OUT_OF_CREDIT";
+  if (err instanceof Error && /timeout|abort|timed out|fetch failed|network|unreachable|ECONN/i.test(err.name + err.message)) return "SARVAM_DOWN";
+  return null;
+}
+
 export class SarvamApiError extends Error {
+  readonly code: "OUT_OF_CREDIT" | "SARVAM_DOWN" | null;
   readonly status?: number;
   readonly endpoint: string;
   readonly retryable: boolean;
@@ -111,7 +124,9 @@ export class SarvamApiError extends Error {
     message: string,
     opts: { endpoint: string; status?: number; retryable?: boolean; secret?: string },
   ) {
-    super(sanitizeSecret(message, opts.secret));
+    super(`Sarvam ${opts.endpoint} ${opts.status ?? "unavailable"} [REDACTED]`);
+    this.code = opts.status === 402 || billing.test(message) ? "OUT_OF_CREDIT"
+      : !opts.status || opts.status >= 500 || opts.status === 408 || opts.status === 429 ? "SARVAM_DOWN" : null;
     this.name = "SarvamApiError";
     this.endpoint = opts.endpoint;
     this.status = opts.status;
@@ -345,30 +360,20 @@ export function createSarvamClient(options: SarvamClientOptions = {}): SarvamCli
           ...buildInit(apiKey, controller.signal),
           redirect: "error",
         });
-        if (response.ok) {
-          // Read the body inside the deadline so a stalled reply cannot hang.
-          response = new Response(await response.arrayBuffer(), { status: response.status });
-        }
-      } catch (err) {
+        // Include error bodies in the same deadline as successful responses.
+        response = new Response(await response.arrayBuffer(), { status: response.status, headers: response.headers });
+      } catch {
+        throw new SarvamApiError("Network error", { endpoint });
+      } finally {
         clearTimeout(timer);
-        const rawMessage = err instanceof Error ? err.message : String(err);
-        const isAbort =
-          err instanceof Error &&
-          (err.name === "AbortError" || err.name === "TimeoutError");
-        throw new SarvamApiError(
-          isAbort
-            ? `Sarvam ${endpoint} timed out after ${effTimeoutMs}ms`
-            : `Sarvam ${endpoint} network error: ${rawMessage}`,
-          { endpoint, retryable: false, secret: apiKey },
-        );
       }
-      clearTimeout(timer);
 
       if (response.ok) {
         return response;
       }
 
-      if (isRetryableStatus(response.status) && attempt < effMaxRetries) {
+      const errBody = await response.text();
+      if (!billing.test(errBody) && isRetryableStatus(response.status) && attempt < effMaxRetries) {
         attempt += 1;
         const retryAfterMs =
           response.status === 429
@@ -379,23 +384,15 @@ export function createSarvamClient(options: SarvamClientOptions = {}): SarvamCli
           Math.round(500 * Math.pow(2, attempt - 1) + Math.random() * 250),
         );
         const waitMs = Math.max(retryAfterMs ?? 0, backoffMs);
-        // Drain body so connection can be reused cleanly
-        await response.text().catch(() => "");
         await sleepFn(waitMs);
         continue;
       }
 
-      const errBody = await response.text().catch(() => "");
-      const snippet = errBody.slice(0, 300).replace(/\s+/g, " ").trim();
-      throw new SarvamApiError(
-        `Sarvam ${endpoint} failed with HTTP ${response.status}${snippet ? `: ${snippet}` : ""}`,
-        {
-          endpoint,
-          status: response.status,
-          retryable: isRetryableStatus(response.status),
-          secret: apiKey,
-        },
-      );
+      throw new SarvamApiError(errBody, {
+        endpoint,
+        status: response.status,
+        retryable: isRetryableStatus(response.status),
+      });
     }
   }
 

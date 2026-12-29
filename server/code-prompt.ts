@@ -44,6 +44,7 @@ export const BUILD_RULES = `You build one small phone app for a person in India 
 Reply with the HTML file only: start with <!doctype html> and end with </html>. No markdown fences, no explanation.
 
 HARD RULES
+For medicines or health readings (BP, sugar, pills, doses): ONLY record what the person says and show their own log/counts/times. NEVER give medical advice, dosage suggestions, warnings, diagnoses, or recommendations to take/skip/change medicine.
 1. Plain JavaScript and CSS inside the file. No libraries, no imports, no external URLs of any kind (no fonts, images, CDNs, links). Never use fetch, XMLHttpRequest, WebSocket, localStorage, sessionStorage, indexedDB, document.cookie, eval, new Function, alert, confirm, prompt, window.open, <form>, <a href>. The app runs in a sandbox with no network and no storage of its own; any of these breaks it.
 2. Every word on screen is in the person's language (given below), in simple everyday words that a shopkeeper or a grandmother uses. No English or tech words unless the person used them. Numbers in digits 0-9. Money as ₹ with Indian grouping (₹1,25,000), from a small function using toLocaleString("en-IN").
 3. The phone is 360px wide. Nothing may scroll sideways: * { box-sizing: border-box }, long words wrap. body { margin: 0; padding: 16px 16px 72px }. Never put anything position:fixed or sticky at the bottom.
@@ -175,6 +176,7 @@ export function pickMessages(o: {
 }): ChatMessage[] {
   const lang = langName(o.lang);
   const system = `A person uses a small phone app by voice. You choose what the app does with what they said.
+For medicines or health readings (BP, sugar, pills, doses): ONLY record what the person says and show their own log/counts/times. NEVER give medical advice, dosage suggestions, warnings, diagnoses, or recommendations to take/skip/change medicine.
 
 Reply with JSON only. Always start with "screen_names": every person, player, team or thing named on the screen or in the saved data, copied exactly. Then one of:
 

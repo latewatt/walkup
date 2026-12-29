@@ -31,7 +31,7 @@ import { GROUP_RE, isPayWord, isTopic, leftOut, NOT_PAID_RE as UNPAID_RE, PAID_R
 import { earnsAndSpends, fitToWords, splitPartPayment } from "./fit.js";
 import { countedOnce, countThings, daySaid, leftAsked, moneyOnItsSide, newTarget, noDayMadeUp, onlyMeantRenames, sizeIsNoRow, stillAhead, stockSide, targetSaid, totalOfAll, weekdaySaid } from "./count.js";
 import { kindOf, type AskedPart } from "./kind.js";
-import { inferLangFromTranscript, isGenuineCannotRequest, textToReply, wholeSpokenNumbers } from "./understand.js";
+import { MEDICINE_RULE, inferLangFromTranscript, isGenuineCannotRequest, textToReply, wholeSpokenNumbers } from "./understand.js";
 import { asHeard, extractJsonObject, pickTimerPreset, resolveNameWithSafety, textToUseAction, validateUseAction, wasTextSaid } from "./use.js";
 
 /** Two minutes of quick speech is about 2,000 characters. */
@@ -104,7 +104,7 @@ export async function planTell(
   const { value } = await askJson(
     opts.client,
     [
-      { role: "system", content: PLAN_SYSTEM_PROMPT },
+      { role: "system", content: PLAN_SYSTEM_PROMPT + "\n" + MEDICINE_RULE },
       { role: "user", content: buildPlanMessage(opts.text, opts.lang, opts.doc, opts.names) },
     ],
     900,
@@ -116,7 +116,7 @@ export async function planTell(
     const again = await askJson(
       opts.client,
       [
-        { role: "system", content: PLAN_SYSTEM_PROMPT },
+        { role: "system", content: PLAN_SYSTEM_PROMPT + "\n" + MEDICINE_RULE },
         { role: "user", content: buildPlanMessage(opts.text, opts.lang, opts.doc, opts.names) },
         { role: "assistant", content: JSON.stringify(value) },
         { role: "user", content: `${wrong.join("\n")}\nReturn the complete JSON again, with this put right and everything else as it was.` },
@@ -1826,7 +1826,7 @@ export async function readRows(
   const pieces = piecesOf(opts.text);
   const appliedChanges = opts.appliedChanges ?? [];
   const messages: ChatMessage[] = [
-    { role: "system", content: ROWS_SYSTEM_PROMPT },
+    { role: "system", content: ROWS_SYSTEM_PROMPT + "\n" + MEDICINE_RULE },
     { role: "user", content: buildRowsMessage(opts) },
   ];
   const first = await askJson(opts.client, messages, 4000, spent);

@@ -1,3 +1,4 @@
+import { gateRequest, gateStatus } from "./gate.js";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import type { Context } from "hono";
 import { BodyTimeoutError, BodyTooLargeError, TooManyUploadsError, type BodyReadGate } from "./body.js";
@@ -13,7 +14,7 @@ import {
 import { streamGlm } from "./glm.js";
 import type { SpendingLimiter } from "./limits.js";
 import { snapName } from "./names.js";
-import { type SarvamClient } from "./sarvam.js";
+import { meterClient, serviceError, type SarvamClient } from "./sarvam.js";
 import { MAX_CODE_BYTES, StorageFullError, type Storage } from "./storage.js";
 
 export const MAX_BUILD_TEXT = 1500;
@@ -112,6 +113,15 @@ export function createBuildHandler(deps: CodeRouteDeps) {
     const reserved = await deps.limits.reserveSpend(visitorId, WORST_CASE_BUILD_INR);
     if (!reserved.ok) return fail(reserved.code, reserved.code === "STORE_UNAVAILABLE" ? 503 : 429);
 
+    const meter = meterClient(deps.sarvamClient);
+    if (!code && !fix) {
+      const blocked = await gateRequest(text, meter.client);
+      if (blocked) {
+        await reserved.reservation.settle(meter.spentInr());
+        deps.log("/api/code/build", meter.spentInr(), performance.now() - start, blocked.code);
+        return c.json(blocked, gateStatus(blocked));
+      }
+    }
     const today = (deps.today ?? istToday)();
     const base = code ? changeMessages({ text, lang, today, code }) : buildMessages({ text, lang, today });
     const messages = fix ? fixMessages(base, fixHtml, problems) : base;
@@ -120,6 +130,9 @@ export function createBuildHandler(deps: CodeRouteDeps) {
     const aborter = new AbortController();
     const mode = fix ? "fix" : code ? "change" : "new";
 
+    // Keep headers mutable until GLM starts writing or fails to connect.
+    let ready!: (error?: string) => void;
+    const opening = new Promise<string | undefined>(resolve => { ready = resolve; });
     const stream = new ReadableStream<Uint8Array>({
       async start(ctl) {
         const send = (o: unknown) => {
@@ -129,26 +142,36 @@ export function createBuildHandler(deps: CodeRouteDeps) {
             // The phone went away
           }
         };
-        let cost = 0;
+        let cost = meter.spentInr();
+        let failure: string | undefined;
         try {
           const res = await glm({
             messages,
             maxTokens: BUILD_MAX_TOKENS,
             reasoningEffort: "low",
             signal: aborter.signal,
-            onDelta: (s) => send({ t: "d", s }),
+            onDelta: (s) => { ready(); send({ t: "d", s }); },
           });
-          cost = res.costInr;
+          cost += res.costInr;
+          if (res.failure) {
+            failure = res.failure;
+            deps.log("/api/code/build", cost, performance.now() - start, failure, `mode=${mode}`);
+            send({ t: "error", code: failure });
+            return;
+          }
           const html = extractHtml(res.content);
           const found = staticProblems(html);
           if (res.finishReason === "length") found.unshift("The file was too long and got cut off. Write a shorter app.");
           deps.log("/api/code/build", cost, performance.now() - start, found.length ? "PROBLEMS" : "OK", `mode=${mode} chars=${html.length} ms=${res.durationMs} tokens=${res.usage?.completionTokens ?? "?"}`);
           send({ t: "done", html, sig: signCode(html, deps.signingKey), problems: found, name: titleOf(html) });
-        } catch {
-          deps.log("/api/code/build", cost, performance.now() - start, "MODEL_FAILED", `mode=${mode}`);
-          send({ t: "error", code: "MODEL_FAILED" });
+        } catch (err) {
+          failure = serviceError(err) ?? undefined;
+          const code = failure ?? "MODEL_FAILED";
+          deps.log("/api/code/build", cost, performance.now() - start, code, `mode=${mode}`);
+          send({ t: "error", code });
         } finally {
           await reserved.reservation.settle(cost);
+          ready(failure);
           try {
             ctl.close();
           } catch {
@@ -160,6 +183,8 @@ export function createBuildHandler(deps: CodeRouteDeps) {
         aborter.abort();
       },
     });
+    const failure = await opening;
+    if (failure) return c.json({ code: failure }, 503);
     return new Response(stream, {
       status: 200,
       headers: { "Content-Type": "application/x-ndjson; charset=utf-8", "Cache-Control": "no-store", "X-Accel-Buffering": "no" },
@@ -340,6 +365,10 @@ export function createPickHandler(deps: CodeRouteDeps) {
       for (let i = 0; i < 2 && !reply; i += 1) {
         const res = await glm({ messages, maxTokens: 1200, temperature: i === 0 ? 0 : 0.2, reasoningEffort: "low", timeoutMs: 12_000 });
         cost += res.costInr;
+        if (res.failure) {
+          deps.log("/api/code/pick", cost, performance.now() - start, res.failure);
+          return c.json({ code: res.failure }, 503);
+        }
         try {
           reply = checkPick(JSON.parse(jsonIn(res.content)), actions, screen, dataJson);
         } catch {
@@ -351,9 +380,10 @@ export function createPickHandler(deps: CodeRouteDeps) {
       }
       deps.log("/api/code/pick", cost, performance.now() - start, reply ? "OK" : "NO_PICK", reply?.do);
       return c.json({ ok: true, reply });
-    } catch {
-      deps.log("/api/code/pick", cost, performance.now() - start, "MODEL_FAILED");
-      return c.json({ code: "MODEL_FAILED" }, 502);
+    } catch (err) {
+      const code = serviceError(err) ?? "MODEL_FAILED";
+      deps.log("/api/code/pick", cost, performance.now() - start, code);
+      return c.json({ code }, code === "MODEL_FAILED" ? 502 : 503);
     } finally {
       await reserved.reservation.settle(cost);
     }
