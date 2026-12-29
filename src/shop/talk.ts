@@ -82,6 +82,7 @@ export const SPEAK_ANY = "You can speak in any of these";
 
 const TROUBLE: Record<string, "limit" | "wait" | "down"> = {
   VISITOR_CAP: "limit",
+  IP_CAP: "limit",
   GLOBAL_CAP: "limit",
   STORAGE_FULL: "limit",
   RATE_LIMIT: "wait",

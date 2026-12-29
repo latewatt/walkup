@@ -62,6 +62,7 @@ export const FINAL_CODES: ReadonlySet<string> = new Set([
   "OUT_OF_CREDIT",
   "SARVAM_DOWN",
   "VISITOR_CAP",
+  "IP_CAP",
   "GLOBAL_CAP",
   "RATE_LIMIT",
   "STORAGE_FULL",
