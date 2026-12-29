@@ -29,7 +29,7 @@ import { plainList, plainMoney } from "./plain-list.js";
 import { withoutRecords } from "./redact.js";
 import { GROUP_RE, isPayWord, isTopic, leftOut, NOT_PAID_RE as UNPAID_RE, PAID_RE, sideSaid, squareWithWords, WAGE_RE, saysADay, withoutUnsaidProduct, withRoomForWords, leftUnsaid, aboutSomebody, cleanRows, hourSaid, smallLeft } from "./settle.js";
 import { earnsAndSpends, fitToWords, splitPartPayment } from "./fit.js";
-import { countThings, moneyOnItsSide, onlyMeantRenames, stockSide, targetSaid } from "./count.js";
+import { countThings, moneyOnItsSide, onlyMeantRenames, stockSide, targetSaid, weekdaySaid } from "./count.js";
 import { kindOf, type AskedPart } from "./kind.js";
 import { inferLangFromTranscript, isGenuineCannotRequest, textToReply, wholeSpokenNumbers } from "./understand.js";
 import { asHeard, extractJsonObject, pickTimerPreset, resolveNameWithSafety, textToUseAction, validateUseAction, wasTextSaid } from "./use.js";
@@ -2214,6 +2214,7 @@ export async function tellFirst(opts: Parameters<typeof designFirst>[0], simple:
     splitPartPayment(res.rows, res.newDoc, opts.text);
     moneyOnItsSide(res.rows, res.newDoc, opts.text);
     stockSide(res.rows, res.newDoc, opts.text);
+    weekdaySaid(res.rows, res.newDoc, opts.text, opts.today);
     res.newDoc = countThings(res.rows, res.newDoc, opts.text, []) ?? res.newDoc;
   }
   const { plan } = opts;
@@ -2317,6 +2318,7 @@ export async function tellOn(opts: Parameters<typeof tell>[0]): Promise<TellResu
   splitPartPayment(res.rows, doc, opts.text);
   moneyOnItsSide(res.rows, doc, opts.text);
   stockSide(res.rows, doc, opts.text);
+  weekdaySaid(res.rows, doc, opts.text, opts.today);
   const counted = countThings(res.rows, doc, opts.text, opts.hasRecords);
   if (counted) doc = res.newDoc = counted;
   // Two things known about somebody is enough to write down. Anything more they can add.

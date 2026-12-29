@@ -230,3 +230,40 @@ export function stockSide(rows: TellRow[], doc: AppDoc, text: string): void {
     }
   }
 }
+
+const WEEKDAYS = [
+  /\bsunday|रविवार|इतवार|ஞாயிற்றுக்கிழ|ஞாயிறு|ఆదివార|ಭಾನುವಾರ|ಆದಿತ್ಯವಾರ|ഞായറാഴ്|রবিবার|રવિવાર|ਐਤਵਾਰ|ରବିବାର/iu,
+  /\bmonday|सोमवार|திங்கள்|திங்கக்கிழ|திங்கட்கிழ|సోమవార|ಸೋಮವಾರ|തിങ്കളാഴ്|সোমবার|સોમવાર|ਸੋਮਵਾਰ|ସୋମବାର/iu,
+  /\btuesday|मंगलवार|मंगळवार|செவ்வாய்|మంగళవార|ಮಂಗಳವಾರ|ചൊവ്വാഴ്|মঙ্গলবার|મંગળવાર|ਮੰਗਲਵਾਰ|ମଙ୍ଗଳବାର/iu,
+  /\bwednesday|बुधवार|புதன்|బుధవార|ಬುಧವಾರ|ബുധനാഴ്|বুধবার|બુધવાર|ਬੁੱਧਵਾਰ|ਬੁਧਵਾਰ|ବୁଧବାର/iu,
+  /\bthursday|गुरुवार|गुरूवार|बृहस्पतिवार|वीरवार|வியாழ|గురువార|ಗುರುವಾರ|വ്യാഴാഴ്|বৃহস্পতিবার|ગુરુવાર|ਵੀਰਵਾਰ|ਗੁਰੂਵਾਰ|ଗୁରୁବାର/iu,
+  /\bfriday|शुक्रवार|வெள்ளிக்கிழ|శుక్రవార|ಶುಕ್ರವಾರ|വെള്ളിയാഴ്|শুক্রবার|શુક્રવાર|ਸ਼ੁੱਕਰਵਾਰ|ଶୁକ୍ରବାର/iu,
+  /\bsaturday|शनिवार|சனிக்கிழ|శనివార|ಶನಿವಾರ|ശനിയാഴ്|শনিবার|શનિવાર|ਸ਼ਨੀਵਾਰ|ਸ਼ਨਿੱਚਰਵਾਰ|ଶନିବାର/iu,
+];
+const DUE_RE = /due|deadline|next|follow|appoint|renew/iu;
+const DAY_MS = 86_400_000;
+
+/** "On Friday" came back as a Saturday: the reader is bad at calendars and code isn't. One weekday said, one day meant. */
+export function weekdaySaid(rows: TellRow[], doc: AppDoc, text: string, today: string): void {
+  const said = WEEKDAYS.flatMap((re, i) => (re.test(text.normalize("NFC")) || re.test(text) ? [i] : []));
+  const now = Date.parse(`${today}T00:00:00Z`);
+  // "Friday 1 January": the day of the month says it better
+  if (said.length !== 1 || Number.isNaN(now) || /\d\s*(?:st|nd|rd|th|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|तारीख|जनवरी|दिसंबर)/iu.test(text)) return;
+  for (const p of partsOf(doc)) {
+    const dates = p.spec.fields.filter((f) => f.type === "date" && f.formula === undefined);
+    for (const r of rows) {
+      if (r.part !== p.id) continue;
+      for (const f of dates) {
+        const v = r.values[f.id];
+        const given = typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) ? Date.parse(`${v}T00:00:00Z`) : NaN;
+        const due = p.spec.jobs?.due === f.id || DUE_RE.test(`${f.id} ${f.label}`);
+        // Something else with a day of its own, or already right
+        if (Number.isNaN(given) || new Date(given).getUTCDay() === said[0] || Math.abs(given - now) > 14 * DAY_MS || (given === now && !due)) continue;
+        const ahead = due || given > now;
+        const near = [-7, -6, -5, -4, -3, -2, -1, 1, 2, 3, 4, 5, 6, 7].map((d) => (ahead ? Math.max(given, now) : given) + d * DAY_MS).filter((d) => new Date(d).getUTCDay() === said[0] && (ahead ? d > now : d <= now));
+        near.sort((a, b) => Math.abs(a - given) - Math.abs(b - given));
+        if (near[0] !== undefined) r.values[f.id] = new Date(near[0]).toISOString().slice(0, 10);
+      }
+    }
+  }
+}

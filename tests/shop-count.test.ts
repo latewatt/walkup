@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { parseSpec, type AppSpec } from "../src/spec.js";
 import type { TellRow } from "../src/tell-types.js";
 import { aboutSomebody } from "../server/settle.js";
-import { countThings, keepsEveryBill, moneyOnItsSide, onlyMeantRenames, stockSide, targetSaid, withStock } from "../server/count.js";
+import { countThings, keepsEveryBill, moneyOnItsSide, onlyMeantRenames, stockSide, targetSaid, weekdaySaid, withStock } from "../server/count.js";
 
 const spec = (over: object): AppSpec => {
   const res = parseSpec({ v: 1, kind: "list", name: "App", lang: "en-IN", icon: "notebook", settings: [], fields: [], totals: [], action: { label: "Add" }, ...over });
@@ -139,4 +139,22 @@ it("used is fewer, brought is more, also in a list of tins", () => {
   // Fees that are left are money, sessions that are left are somebody's
   const fees = spec({ fields: [{ id: "who", label: "Who", type: "person", required: false }, { id: "n", label: "Sessions", type: "number", required: false }] });
   expect(withStock(fees, "how many sessions are left")).toBe(fees);
+});
+
+describe("Friday is a Friday", () => {
+  const day = (id: string) => spec({ fields: [text("who", "Who"), { id, label: "Day", type: "date", required: false }] });
+  const fix = (id: string, given: string, said: string, today = "2026-12-29") => { const rows = [row({ who: "A", [id]: given })]; weekdaySaid(rows, day(id), said, today); return rows[0]!.values[id]; };
+  it("moves a wrong day to the one they said, ahead when it is due and back when it happened", () => {
+    expect(fix("due_date", "2026-12-26", "કેતનભાઈનું GST શુક્રવારે ભરવાનું છે")).toBe("2027-01-01");
+    expect(fix("due_date", "2026-12-29", "હેતલબેનનું સોમવારે filing છે")).toBe("2027-01-04");
+    expect(fix("date", "2026-12-23", "মঙ্গলবার Vikram jar ভরে এনেছে")).toBe("2026-12-22");
+    expect(fix("date", "2026-12-25", "বৃহস্পতিবার নেহা একটা জার নিয়ে এলো")).toBe("2026-12-24");
+    expect(fix("date", "2027-01-02", "Come on Friday")).toBe("2027-01-01");
+  });
+  it("leaves a right day, today's own date, a day of the month and two weekdays alone", () => {
+    expect(fix("due_date", "2027-01-08", "next Friday")).toBe("2027-01-08");
+    expect(fix("date", "2026-12-29", "12 calls today, follow-up with Puja on Friday")).toBe("2026-12-29");
+    expect(fix("date", "2027-01-05", "Monday 5 January")).toBe("2027-01-05");
+    expect(fix("date", "2026-12-31", "Tuesday and Wednesday no tiffin")).toBe("2026-12-31");
+  });
 });
