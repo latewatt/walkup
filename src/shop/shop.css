@@ -64,8 +64,55 @@
   font-size: clamp(110px, 36cqw, 160px);
   transition: opacity 0.25s, transform 0.4s var(--out);
 }
+.sh-hello--with-recent {
+  inset: calc(20px + env(safe-area-inset-top)) 6px auto;
+  height: 120px;
+  font-size: clamp(76px, 26cqw, 108px);
+}
 .sh-hello span { width: max-content; }
 .sh-hello--away { opacity: 0; transform: scale(0.94); }
+
+.sh-recents {
+  position: absolute;
+  inset: calc(152px + env(safe-area-inset-top)) 16px calc(154px + env(safe-area-inset-bottom));
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 8px;
+}
+.sh-recent {
+  width: 100%;
+  min-height: 48px;
+  padding: 7px 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  background: rgba(15, 51, 163, 0.78);
+  border: 3px solid var(--ink);
+  box-shadow: 0 3px 0 var(--ink);
+  text-align: left;
+  transition: transform 0.14s var(--out);
+}
+.sh-recent:active { transform: translateY(2px); box-shadow: 0 1px 0 var(--ink); }
+.sh-recent-name {
+  flex: 1;
+  font-size: clamp(22px, 6.4cqw, 28px);
+  line-height: 1.15;
+  color: var(--yellow);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-shadow: 1px 1px 0 var(--red), 2px 2px 0 var(--red), 3px 3px 0 var(--red-d);
+}
+.sh-recent-go {
+  flex: none;
+  font-size: 28px;
+  line-height: 1;
+  font-weight: 800;
+  color: var(--white);
+}
 
 .sh-lines { position: relative; height: 100%; overflow: hidden; margin: 0 -8px; padding: 0 8px; list-style: none; }
 .sh-line { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; column-gap: 12px; padding: 12px 0 14px; }

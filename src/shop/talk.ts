@@ -73,7 +73,7 @@ export interface ShopIo {
   stopVoice: () => void;
   sound: (kind: "shutter" | "saved") => void;
   onLevel: (level: number) => void;
-  onAppId: (id: string, doc: AppDoc) => void;
+  onAppId: (id: string, doc: AppDoc, replacesId?: string) => void;
   now?: () => Date;
   /** Rows from the example are marked, so it can run again without piling up */
   sample?: boolean;
@@ -632,7 +632,7 @@ export class ShopTalk {
     this.lastUndo = snapshot;
     this.io.sound("saved");
     this.set({ app: { id: snapshot.newAppId, doc }, data, saved: true, lang: doc.lang });
-    if (snapshot.newAppId !== snapshot.oldAppId) this.io.onAppId(snapshot.newAppId, doc);
+    if (snapshot.newAppId !== snapshot.oldAppId) this.io.onAppId(snapshot.newAppId, doc, snapshot.oldAppId);
   }
 
   /** The same button, later: adding, correcting, asking, undoing and changing. */
@@ -824,7 +824,7 @@ export class ShopTalk {
     this.lastUndo = null;
     await undoTellFromStore(snap);
     this.set({ app: { id: snap.oldAppId, doc: snap.oldDoc }, data: await loadDocDataFromStore(snap.oldAppId, snap.oldDoc), saved: true });
-    if (snap.newAppId !== snap.oldAppId) this.io.onAppId(snap.oldAppId, snap.oldDoc);
+    if (snap.newAppId !== snap.oldAppId) this.io.onAppId(snap.oldAppId, snap.oldDoc, snap.newAppId);
     await this.speak(this.words.undone, this.words.undone);
   }
 

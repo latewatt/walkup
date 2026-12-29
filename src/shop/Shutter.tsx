@@ -1,14 +1,32 @@
 import { useLayoutEffect, useRef } from "preact/hooks";
 import type { PaintedLine } from "../lib/api";
 import { formatIndianNumber, formatMoney } from "../logic/format";
+import type { RecentApp } from "./recent";
 
 export const amountText = (l: PaintedLine): string =>
   l.amount === null ? "" : l.money ? formatMoney(l.amount) : formatIndianNumber(l.amount);
 
 /** The closed shop. First one word, then whatever they say, painted while they say it. */
-export function Shutter({ word, lang, lines, talking, up }: { word: string; lang: string; lines: PaintedLine[]; talking: boolean; up: boolean }) {
+export function Shutter({
+  word,
+  lang,
+  lines,
+  talking,
+  up,
+  recents,
+  onOpenRecent,
+}: {
+  word: string;
+  lang: string;
+  lines: PaintedLine[];
+  talking: boolean;
+  up: boolean;
+  recents?: RecentApp[];
+  onOpenRecent?: (id: string) => void;
+}) {
   const hello = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLUListElement>(null);
+  const showRecents = !talking && lines.length === 0 && !up && Boolean(recents && recents.length > 0 && onOpenRecent);
 
   // One word has to fill the shutter in every script
   useLayoutEffect(() => {
@@ -24,7 +42,7 @@ export function Shutter({ word, lang, lines, talking, up }: { word: string; lang
     void document.fonts?.load('800 100px Anek', word).then(fit, fit);
     window.addEventListener("resize", fit);
     return () => window.removeEventListener("resize", fit);
-  }, [word]);
+  }, [word, showRecents]);
 
   // The newest line is always in sight
   useLayoutEffect(() => {
@@ -34,7 +52,30 @@ export function Shutter({ word, lang, lines, talking, up }: { word: string; lang
 
   return (
     <section class={`sh-shutter ${up ? "sh-shutter--up" : ""}`} lang={lang}>
-      <div ref={hello} class={`sh-paint sh-hello ${talking || lines.length > 0 ? "sh-hello--away" : ""}`} aria-hidden="true"><span>{word}</span></div>
+      <div
+        ref={hello}
+        class={`sh-paint sh-hello ${showRecents ? "sh-hello--with-recent" : ""} ${talking || lines.length > 0 ? "sh-hello--away" : ""}`}
+        aria-hidden="true"
+      >
+        <span>{word}</span>
+      </div>
+      {showRecents && recents && onOpenRecent && (
+        <nav class="sh-recents" aria-label="Recent apps" data-testid="shop-recents">
+          {recents.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              class="sh-recent"
+              lang={item.lang}
+              data-testid={`shop-recent-${item.id}`}
+              onClick={() => onOpenRecent(item.id)}
+            >
+              <span class="sh-paint sh-recent-name">{item.name}</span>
+              <span class="sh-recent-go" aria-hidden="true">›</span>
+            </button>
+          ))}
+        </nav>
+      )}
       <ul ref={list} class={`sh-lines ${lines.length > 3 ? "sh-lines--many" : ""}`}>
         {lines.map((l, i) => {
           const amount = amountText(l);

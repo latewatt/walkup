@@ -26,6 +26,7 @@ import { CodeScreen } from "../code/CodeScreen";
 import { useOldEngine } from "../code/build";
 import { makeCodeApp, type MadeCode } from "../code/make";
 import { findCodeApp, keepCodeApp } from "../code/store";
+import { loadRecentApps, recordRecentApp, type RecentApp } from "./recent";
 import "./shop.css";
 
 export interface ShopScreenProps {
@@ -87,6 +88,7 @@ export function ShopScreen({ appId, publicOrigin, onNavigate }: ShopScreenProps)
   /** An app the model wrote as code. Without one, today's engine runs as before. */
   const [code, setCode] = useState<{ made: MadeCode; roll: boolean } | null>(null);
   const [codeParts, setCodeParts] = useState<PaintedLine[]>([]);
+  const [recents, setRecents] = useState<RecentApp[]>(() => loadRecentApps());
   const codeJob = useRef<{ text: string; abort: AbortController } | null>(null);
 
   /** Old engine only when each person has one fixed amount (like tenants); everything else goes to GLM code (retrying twice before fallback). */
@@ -103,6 +105,7 @@ export function ShopScreen({ appId, publicOrigin, onNavigate }: ShopScreenProps)
     if (res.ok) {
       keepCodeApp(res.made);
       rememberApp(res.made.id);
+      setRecents(recordRecentApp({ id: res.made.id, name: res.made.name, lang: res.made.lang, kind: "code" }));
       window.history.pushState({}, "", `/a/${res.made.id}`);
       document.title = res.made.name || "Walkup";
       setCode({ made: res.made, roll: true });
@@ -132,9 +135,10 @@ export function ShopScreen({ appId, publicOrigin, onNavigate }: ShopScreenProps)
       onLevel: (level) => {
         if (ring.current) ring.current.style.transform = `scale(${(1 + level * 0.42).toFixed(3)})`;
       },
-      onAppId: (id, doc) => {
+      onAppId: (id, doc, replacesId) => {
         saveCachedSpec(id, doc);
         rememberApp(id);
+        setRecents(recordRecentApp({ id, name: doc.name, lang: doc.lang, kind: "spec", replacesId }));
         const path = `/a/${id}`;
         if (window.location.pathname === "/") window.history.pushState({}, "", path);
         else window.history.replaceState({}, "", path);
@@ -173,6 +177,7 @@ export function ShopScreen({ appId, publicOrigin, onNavigate }: ShopScreenProps)
       if (!live) return;
       if (made) {
         rememberApp(made.id);
+        setRecents(recordRecentApp({ id: made.id, name: made.name, lang: made.lang, kind: "code" }));
         document.title = made.name || "Walkup";
         setCode({ made, roll: false });
         return;
@@ -185,6 +190,7 @@ export function ShopScreen({ appId, publicOrigin, onNavigate }: ShopScreenProps)
       }
       applyAppDocumentHead(found.id, found.doc);
       rememberApp(found.id);
+      setRecents(recordRecentApp({ id: found.id, name: found.doc.name, lang: found.doc.lang, kind: "spec" }));
       await talk.openApp(found.id, found.doc);
       });
     });
@@ -250,6 +256,7 @@ export function ShopScreen({ appId, publicOrigin, onNavigate }: ShopScreenProps)
         onChanged={(next) => {
           keepCodeApp(next);
           rememberApp(next.id);
+          setRecents(recordRecentApp({ id: next.id, name: next.name, lang: next.lang, kind: "code", replacesId: code.made.id }));
           window.history.replaceState({}, "", `/a/${next.id}`);
           setCode({ made: next, roll: false });
         }}
@@ -272,7 +279,10 @@ export function ShopScreen({ appId, publicOrigin, onNavigate }: ShopScreenProps)
             doc={p.baseDoc}
             appId={p.appId}
             initialTell={pendingReply(p)}
-            onAppChanged={(next) => window.history.replaceState({}, "", `/a/${next.appId}`)}
+            onAppChanged={(next) => {
+              setRecents(recordRecentApp({ id: next.appId, name: next.spec.name, lang: next.spec.lang, kind: "spec", replacesId: p.appId }));
+              window.history.replaceState({}, "", `/a/${next.appId}`);
+            }}
           />
         ) : (
           <AppPage appId={s.app.id} publicOrigin={publicOrigin} onGoHome={() => onNavigate("/")} />
@@ -329,7 +339,15 @@ export function ShopScreen({ appId, publicOrigin, onNavigate }: ShopScreenProps)
         </section>
       )}
       {!shutterGone && (
-        <Shutter word={word || words.talk} lang={s.lang} lines={s.phase === "making" && codeParts.length > 0 ? codeParts : s.lines} talking={s.phase !== "closed"} up={open} />
+        <Shutter
+          word={word || words.talk}
+          lang={s.lang}
+          lines={s.phase === "making" && codeParts.length > 0 ? codeParts : s.lines}
+          talking={s.phase !== "closed"}
+          up={open}
+          recents={appId === null && !s.busy && typing === null ? recents : undefined}
+          onOpenRecent={(id) => onNavigate(`/a/${encodeURIComponent(id)}`)}
+        />
       )}
 
       <div class="sh-talk">
