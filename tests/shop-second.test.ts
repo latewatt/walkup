@@ -6,7 +6,7 @@ import { matchKnownName } from "../src/logic/names.js";
 import { pickSpokenName } from "../src/shop/talk.js";
 import { withoutOldRow, startPending, addStep, pendingReply } from "../src/shop/pending.js";
 import { readSpokenAnswer } from "../src/shop/answer.js";
-import { leftUnsaid } from "../server/settle.js";
+import { amountIsNoCount, leftUnsaid, smallLeft } from "../server/settle.js";
 import { buildSayBack } from "../src/shop/sayback.js";
 import { parseSpec, type AppSpec } from "../src/spec.js";
 import type { TellReply, TellRow } from "../src/tell-types.js";
@@ -266,4 +266,21 @@ it("a day nobody said is not written down", () => {
   for (const said of ["Deepak returns it on the 29th", "Deepak returns it next month", "Deepak returns it on Friday", "back by 29 Jan"]) expect(after("2027-01-29", said)).toBe("2027-01-29");
   expect(after("2026-12-22", "போன வாரம் Mohan 4 session முடிச்சாச்சு", "ta-IN")).toBe("2026-12-22");
   expect(after("2026-12-29", "Handed 7 chargers to Deepak")).toBe("2026-12-29");
+});
+
+it("two of one and two of the other: neither goes missing in silence", () => {
+  const drinks = spec({ fields: [{ id: "drink", label: "Drink", type: "text", required: false }, { id: "n", label: "Count", type: "number", required: false }] });
+  const row = (drink: string, n: number): TellRow => ({ part: "main", mode: "add", values: { drink, n } });
+  expect(smallLeft("2 cup കാപ്പിയും 2 glass വെള്ളവും കുടി.", [row("കാപ്പി", 2)], drinks)).toEqual(["2 glass"]);
+  expect(smallLeft("2 cups of coffee and 2 glasses of water", [row("coffee", 2)], drinks)).toEqual(["2 glasses"]);
+  expect(smallLeft("Gave Ravi 2 cups, yes 2 cups", [row("cups", 2)], drinks)).toEqual([]);
+  expect(smallLeft("3 cups of coffee and 3 glasses of water", [row("coffee", 3), row("water", 3)], drinks)).toEqual([]);
+});
+
+it("180 rupees are not 180 boxes", () => {
+  const book = spec({ fields: [{ id: "boxes", label: "Boxes", type: "number", required: false }, { id: "amount", label: "Amount", type: "money", required: false }] });
+  const fix = (boxes: number, amount: number, said: string) => { const rows: TellRow[] = [{ part: "main", mode: "add", values: { boxes, amount } }]; amountIsNoCount(rows, book, said); return rows[0]!.values; };
+  expect(fix(180, 180, "Sandeep-चे ₹180 बाकी जतन करा.")).toEqual({ amount: 180 });
+  expect(fix(50, 50, "50 boxes for ₹50")).toEqual({ boxes: 50, amount: 50 });
+  expect(fix(2, 180, "2 boxes, ₹180")).toEqual({ boxes: 2, amount: 180 });
 });

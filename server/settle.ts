@@ -81,6 +81,8 @@ export function withRoomForWords(spec: AppSpec): AppSpec {
 /** After these a small number is an hour, a day of the month or a place in a row, and that is not a count */
 const NOT_A_COUNT_RE = /^(?:am|pm|a\.m|p\.m|o'?clock|baje|th|st|nd|rd|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|बजे|वाज|जन|फर|मार्च|अप्रैल|मई|जून|जुल|अग|सित|अक्|नव|दिस|মি|টায়|বাজে|વાગ|ਵਜੇ|மணி|గంట|ಗಂಟೆ|മണി|ଟା)/iu;
 
+const AND_RE = /(?<![\p{L}\p{M}])(?:and|plus|और|आणि|আর|এবং|અને|ਅਤੇ|ਤੇ|மற்றும்|மேலும்|మరియు|ಮತ್ತು|പിന്നെ|ଆଉ|ଏବଂ)(?![\p{L}\p{M}])|(?:யும்|வும்|உம்|ും|യും|ವೂ|ಯೂ|ూ|ও)(?![\p{L}\p{M}])/iu;
+
 /** "6 minutes", "2 parcels": a small number written as a digit, with what it counts behind it, that is in no row and not in the app */
 export function smallLeft(text: string, rows: readonly TellRow[], doc: AppDoc): string[] {
   if (rows.length === 0) return [];
@@ -91,9 +93,17 @@ export function smallLeft(text: string, rows: readonly TellRow[], doc: AppDoc): 
   const hours = rows.some((r) => Object.values(r.values).some((v) => typeof v === "string" && /\d{1,2}:\d{2}/.test(v)))
     ? []
     : [...normalizeIndicDigits(text).matchAll(/(?<![\d:.,])(\d{1,2})(?::\d{2}(?!\d)|\s*(?:am|pm|a\.m|p\.m|o'?clock|baje|बजे|वाजत|টায়|টার|বাজে|વાગ|ਵਜੇ|மணி|గంటల|ಗಂಟೆ|മണി|ଟାରେ)[\p{L}\p{M}]*)/giu)].filter(([, h]) => Number(h) <= 24 && !held.has(Number(h))).map(([whole]) => whole);
-  return [...hours, ...[...normalizeIndicDigits(text).matchAll(/(?<![\d:.,/₹\-])(?<!₹\s)(\d{1,2})(?![\d:.,/%])\s*(\p{L}[\p{L}\p{M}]*)/gu)]
-    .filter(([, d, unit]) => Number(d) >= 2 && Number(d) < 20 && !held.has(Number(d)) && Number(d) !== rows.length && !NOT_A_COUNT_RE.test(unit!))
-    .map(([whole]) => whole)];
+  const small = [...normalizeIndicDigits(text).matchAll(/(?<![\d:.,/₹\-])(?<!₹\s)(\d{1,2})(?![\d:.,/%])\s*(\p{L}[\p{L}\p{M}]*)/gu)]
+    .filter(([, d, unit]) => Number(d) >= 2 && Number(d) < 20 && Number(d) !== rows.length && !NOT_A_COUNT_RE.test(unit!));
+  // "2 cups of coffee and 2 glasses of water": one row with a 2 in it holds only one of them
+  const kept = (n: number) => rows.flatMap((r) => [r.times, ...Object.values(r.values)]).filter((v) => v === n || (typeof v === "string" && new RegExp(`(?<!\\d)${n}(?!\\d)`).test(normalizeIndicDigits(v)))).length;
+  const twice = small.filter(([, d, unit], i) => {
+    const same = small.filter(([, o]) => o === d);
+    if (!held.has(Number(d)) || kept(Number(d)) !== 1 || same.length !== 2 || same[0]![2] === same[1]![2] || small.indexOf(same[1]!) !== i) return false;
+    const [first, second] = same as [RegExpMatchArray, RegExpMatchArray];
+    return AND_RE.test(text.slice(first.index! + first[0].length, second.index! + second[0].length + 1)) && !new RegExp(unit!, "iu").test(JSON.stringify(rows));
+  });
+  return [...hours, ...small.filter(([, d]) => !held.has(Number(d))), ...twice].map((m) => (typeof m === "string" ? m : m[0]));
 }
 
 const DAY_WORD = "today|tomorrow|yesterday|day|after|the|of|(?:mon|tues|wednes|thurs|fri|satur|sun)day|jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?|आज|कल|परसों|उद्या|परवा|काल|सोमवार|मंगलवार|बुधवार|गुरुवार|शुक्रवार|शनिवार|रविवार|तारीख|दिसंबर|डिसेंबर|जनवरी|இன்னைக்கு|இன்று|நாளைக்கு|நாளை|நேத்து|டிசம்பர்|ఈరోజు|ఇవాళ|రేపు|ఎల్లుండి|నిన్న|డిసెంబర్|ಇವತ್ತು|ನಾಳೆ|ನಾಡಿದ್ದು|ನಿನ್ನೆ|ಡಿಸೆಂಬರ್|ഇന്ന്|നാളെ|മറ്റന്നാൾ|ഇന്നലെ|ഡിസംബർ|আজ|কাল|পরশু|গতকাল|আগামীকাল|ডিসেম্বর|આજે|કાલે|પરમદિવસે|ડિસેમ્બર|ਅੱਜ|ਕੱਲ੍ਹ|ਪਰਸੋਂ|ਦਸੰਬਰ|ଆଜି|କାଲି|ପଅରଦିନ|ଡିସେମ୍ବର";
@@ -105,6 +115,21 @@ export const saysADay = (text: string): boolean => A_DAY_RE.test(text);
 
 /** What you call anybody you talk to */
 const CALLED_RE = /^(?:bhai|bhaiya|yaar|boss|sir|madam|anna|akka|भाई|भैया|यार|सर|मैडम|भाऊ|दादा|தம்பி|அண்ணா|சார்|అన్నా|సార్|ಅಣ್ಣಾ|ಸಾರ್|ചേട്ടാ|സാർ|ভাই|দাদা|স্যার|ભાઈ|સાહેબ|ਭਾਈ|ਵੀਰੇ|ਸਰ|ଭାଇ|ସାର୍|client|customer|someone|somebody|कोई|कोणी|யாரோ|ఎవరో|ಯಾರೋ|ആരോ|কেউ|કોઈ|ਕੋਈ|କେହି)$/iu;
+
+/** "2 boxes went, 180 rupees" came back with 180 boxes. An amount said once is no count as well. */
+export function amountIsNoCount(rows: readonly TellRow[], doc: AppDoc, text: string): void {
+  const said = normalizeIndicDigits(text).replace(/(\d),(?=\d)/g, "$1");
+  for (const { id, spec } of partsOf(doc)) {
+    const of = (type: string) => spec.fields.filter((f) => f.type === type && f.formula === undefined).map((f) => f.id);
+    for (const r of rows.filter((x) => x.part === id)) {
+      for (const n of of("number")) {
+        const v = r.values[n];
+        if (typeof v !== "number" || v < 20 || !of("money").some((m) => r.values[m] === v)) continue;
+        if (said.split(new RegExp(`(?<!\\d)${v}(?!\\d)`)).length === 2) delete r.values[n];
+      }
+    }
+  }
+}
 
 /** The name of a box is not what goes in it, the same words don't go in two boxes, and one thing is one row */
 export function cleanRows(rows: readonly TellRow[], doc: AppDoc): TellRow[] {
