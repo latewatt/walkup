@@ -242,6 +242,7 @@ const WEEKDAYS = [
   /\bfriday|शुक्रवार|வெள்ளிக்கிழ|శుక్రవార|ಶುಕ್ರವಾರ|വെള്ളിയാഴ്|শুক্রবার|શુક્રવાર|ਸ਼ੁੱਕਰਵਾਰ|ଶୁକ୍ରବାର/iu,
   /\bsaturday|शनिवार|சனிக்கிழ|శనివార|ಶನಿವಾರ|ശനിയാഴ്|শনিবার|શનિવાર|ਸ਼ਨੀਵਾਰ|ਸ਼ਨਿੱਚਰਵਾਰ|ଶନିବାର/iu,
 ];
+export const namesAWeekday = (text: string): boolean => WEEKDAYS.some((re) => re.test(text.normalize("NFC")));
 const DUE_RE = /due|deadline|next|follow|appoint|renew/iu;
 const DAY_MS = 86_400_000;
 

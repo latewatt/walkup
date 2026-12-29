@@ -3,6 +3,8 @@ import { withFillableAmount, withSomeTotal } from "../server/fit.js";
 import { daySaid, leftAsked, nearDaySaid, sizeIsNoRow, stillAhead, withStock } from "../server/count.js";
 import { answerLookup } from "../src/logic/lookup.js";
 import { withoutOldRow, startPending, addStep, pendingReply } from "../src/shop/pending.js";
+import { readSpokenAnswer } from "../src/shop/answer.js";
+import { leftUnsaid } from "../server/settle.js";
 import { buildSayBack } from "../src/shop/sayback.js";
 import { parseSpec, type AppSpec } from "../src/spec.js";
 import type { TellReply, TellRow } from "../src/tell-types.js";
@@ -150,4 +152,25 @@ it("how many are left is the target less what is done", () => {
   expect(answerLookup(drops, { records, settings: { target: 3 } } as never, lookup, now)).toMatchObject({ value: 1, goalLeft: true });
   expect(leftAsked({ what: "total" }, drops, "How many so far?")).toEqual({ what: "total" });
   expect(leftAsked({ what: "total" }, glasses(), "How many are left?")).toEqual({ what: "total" });
+});
+
+it("a short yes in a neighbour's alphabet is still a yes, and anything else is not", () => {
+  expect(readSpokenAnswer("ಆಮಾಮ್, ಸರಿ.", "ta-IN", "confirm").kind).toBe("yes");
+  expect(readSpokenAnswer("હાં ઠીક હૈ", "hi-IN", "confirm").kind).toBe("yes");
+  expect(readSpokenAnswer("ಆಮಾಮ್ 500", "ta-IN", "confirm").kind).toBe("fix");
+  expect(readSpokenAnswer("ರಮೇಶ್", "ta-IN", "confirm").kind).toBe("fix");
+});
+
+it("the same sentence twice is said back once", () => {
+  const book = spec({ kind: "balance", name: "Fees", fields: [{ id: "who", label: "Who", type: "person" }, { id: "fee", label: "Fee", type: "money" }], totals: [{ id: "p", label: "Pending", op: "balance", plus: [], minus: [], period: "all" }], balance: { person: "who", amount: "fee", gave: "Owes more", got: "Paid", side: "they_owe" } });
+  const values = { who: "Hetal", fee: 3200 };
+  const rows: TellRow[] = [{ part: "main", mode: "add", direction: "gave", values }, { part: "main", mode: "update", direction: "gave", values }];
+  const records = [{ id: "a", created: now.getTime(), direction: "gave", values }];
+  expect(buildSayBack(book, { main: { records, meta: {} } } as never, reply(rows), now).text).not.toContain("6,400");
+});
+
+it("a name and a day that are both written down are not left over", () => {
+  const rows: TellRow[] = [{ part: "p1", mode: "add", values: { who: "હેતલબેન", day: "2027-01-04" } }];
+  expect(leftUnsaid("હેતલબેનનું સોમવારે filing છે અને", rows, "")).toBeNull();
+  expect(leftUnsaid("હેતલબેન નવું ઘર શોધે છે", rows, "")).not.toBeNull();
 });

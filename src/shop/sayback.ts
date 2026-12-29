@@ -2209,7 +2209,10 @@ export function buildSayBack(
   const rowsByPart = new Map<string, TellRow[]>();
   const peopleRows: TellRow[] = [];
 
-  for (const row of reply.rows.map((r) => inOneBreath(r, parts))) {
+  // The same sentence said once more while it waits is one row, so it is said back once
+  const again = (r: TellRow, i: number) =>
+    r.mode === "update" && reply.rows.slice(0, i).some((o) => o.mode === "add" && o.part === r.part && o.direction === r.direction && Object.entries(r.values).every(([k, v]) => o.values[k] === v));
+  for (const row of reply.rows.filter((r, i) => !again(r, i)).map((r) => inOneBreath(r, parts))) {
     if (row.part === PEOPLE_PART) {
       peopleRows.push(row);
       continue;

@@ -1,3 +1,4 @@
+import { namesAWeekday } from "./count.js";
 import { isPartsApp, partsOf, PEOPLE_PART, type AppDoc } from "../src/parts.js";
 import { loosePhoneticKey } from "../src/logic/names.js";
 import { parseSpec, type AppSpec } from "../src/spec.js";
@@ -181,7 +182,15 @@ export function hourSaid(rows: readonly TellRow[], doc: AppDoc, text: string): v
 /** What is left of a piece nobody used, once what did reach a row is taken out. "₹180, not paid yet" with 180 written down is "not paid yet". */
 export function leftUnsaid(piece: string, rows: readonly TellRow[], labels: string): string | null {
   const nums = [...new Set([...extractNumbersFromTranscript(piece)])];
-  if (rows.length === 0 || nums.length === 0) return piece;
+  if (rows.length === 0) return piece;
+  if (nums.length === 0) {
+    // "Hetal's filing is on Monday and": her name and the day are both written down
+    const said = rows.flatMap((r) => Object.values(r.values)).filter((v): v is string => typeof v === "string");
+    const names = said.filter((v) => !/^\d{4}-/.test(v)).flatMap((v) => v.toLowerCase().split(/\s+/)).filter((w) => [...w].length > 2);
+    const words = piece.toLowerCase().split(/\s+/).filter(Boolean);
+    const others = words.filter((w) => !names.some((n) => w.startsWith(n)));
+    return others.length < words.length && (saysADay(piece) || namesAWeekday(piece)) && said.some((v) => /^\d{4}-\d{2}-\d{2}$/.test(v)) && others.length <= 4 ? null : piece;
+  }
   const held = new Set(rows.flatMap((r) => [r.times, r.seconds, r.seconds === undefined ? undefined : r.seconds / 60, ...Object.values(r.values)]).filter((v): v is number => typeof v === "number"));
   for (const r of rows) for (const v of Object.values(r.values)) if (typeof v === "string") for (const n of extractNumbersFromTranscript(v)) held.add(n);
   if (!nums.every((n) => held.has(n))) return piece;

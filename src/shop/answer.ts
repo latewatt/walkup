@@ -1511,14 +1511,43 @@ function soundsLikeYesWord(w: string): boolean {
   return HEARD_FOR_SAVE_IT.has(w) || ([...w].length >= 4 && [...YES_WORDS].some((y) => levenshtein(w, y) <= 1));
 }
 
+/** Where each Indian alphabet starts in Unicode. Inside them the same sound sits in the same place. */
+const ALPHABETS: Record<string, number> = { hi: 0x900, mr: 0x900, bn: 0x980, pa: 0xa00, gu: 0xa80, od: 0xb00, ta: 0xb80, te: 0xc00, kn: 0xc80, ml: 0xd00 };
+
+/**
+ * A short Tamil "yes" came back in Kannada letters, "ಆಮಾಮ್, ಸರಿ", and was taken for something new.
+ * A few words in a neighbour's alphabet are read once more in the person's own.
+ */
+function inOwnLetters(text: string, lang: string): string | null {
+  const to = ALPHABETS[lang.slice(0, 2)];
+  if (to === undefined || text.split(/\s+/).length > 4) return null;
+  let changed = false;
+  let out = "";
+  for (const ch of text) {
+    const code = ch.codePointAt(0)!;
+    if (code < 0x900 || code > 0xd7f || code === 0x964 || code === 0x965) { out += ch; continue; }
+    const from = code & ~0x7f;
+    if (from === to) return null;
+    changed = true;
+    out += String.fromCodePoint(to + (code - from));
+  }
+  if (!changed) return null;
+  // Tamil writes "sari" with its own letter, and has one letter where others have four
+  return lang.startsWith("ta") ? out.replace(/\u0bb8/gu, "ச") : out;
+}
+
 export function readSpokenAnswer(
   text: string,
   lang: string,
   stage: "more" | "confirm",
 ): SpokenAnswer {
-  void lang;
   const trimmed = text.trim();
   if (!trimmed) return { kind: "empty" };
+  const own = inOwnLetters(trimmed, lang);
+  if (own) {
+    const again = readSpokenAnswer(own, lang, stage);
+    if (again.kind === "yes" || again.kind === "no" || again.kind === "done") return again;
+  }
 
   const tokens = tokenize(trimmed);
   if (tokens.length === 0) return { kind: "empty" };
