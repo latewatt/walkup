@@ -461,7 +461,7 @@ const MESSAGE_SEND_RE = new RegExp(
 );
 
 /** "Today" words across all 11 languages + mixed English. */
-const TODAY_RE = new RegExp(
+export const TODAY_RE = new RegExp(
   [
     "\\b(?:today(?:'s|s)?|daily|day(?:'s)?|end\\s+of\\s+day)\\b",
     "\\b(?:aaj|aj|aajka|aajcha|aajno|aajker|ajker|aajke|ajj|aji|ajira|ivattu|ivattina|indu|indina|innaikku|innikku|indru|eroju|eeroju|ee\\s+roju|innu|innathe)\\b",

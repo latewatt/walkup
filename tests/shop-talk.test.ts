@@ -256,6 +256,15 @@ describe("the one button", () => {
     expect((await rent(s.id)).map((r) => r[0])).toEqual(["Rahul", "Vishal"]);
   });
 
+  it("what it doesn't keep comes with what it does keep", async () => {
+    const s = shop(["Rahul ने दे दिया", "बस", "हाँ"], [told({ command: { part: "p1", action: { do: "ask", lookup: { what: "sum", ref: "deposit" } } } } as Partial<TellReply>)]);
+    await finish(s.talk.start());
+    s.ear.lines.push("deposit कितना है?");
+    await finish(s.talk.start());
+    expect(s.said.at(-1)).toMatch(/जानकारी नहीं है। कुल भुगतान: 8000 रुपये/);
+    expect(s.talk.state.answer?.label).not.toBe("");
+  });
+
   it("says so when it could not use what was said, and changes nothing", async () => {
     const s = shop(["Rahul ने दे दिया", "बस", "हाँ"], [told({ unused: ["मौसम कैसा है"] })]);
     await finish(s.talk.start());

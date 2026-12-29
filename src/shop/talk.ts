@@ -12,7 +12,7 @@ import { formatClock } from "../logic/format";
 import { formatSpokenDuration } from "../renderer/strings";
 import type { TellReply } from "../tell-types";
 import { readSpokenAnswer } from "./answer";
-import { daySummary, owedBy, readAsk, reminderText, type ShopAsk } from "./asks";
+import { daySummary, owedBy, readAsk, TODAY_RE, reminderText, type ShopAsk } from "./asks";
 import { saysMoneyCame } from "./moneyCame";
 import { upiLink } from "./upi";
 import type { Ear, EarCallbacks } from "./ear";
@@ -78,6 +78,9 @@ export interface ShopIo {
   /** Rows from the example are marked, so it can run again without piling up */
   sample?: boolean;
 }
+
+/** Not only today */
+const IN_ALL: Record<string, string> = { en: "In all", hi: "अब तक कुल", mr: "आतापर्यंत एकूण", bn: "এখন পর্যন্ত মোট", gu: "અત્યાર સુધી કુલ", pa: "ਹੁਣ ਤੱਕ ਕੁੱਲ", ta: "இதுவரை மொத்தம்", te: "ఇప్పటివరకు మొత్తం", kn: "ಇಲ್ಲಿಯವರೆಗೆ ಒಟ್ಟು", ml: "ഇതുവരെ ആകെ", od: "ଏପର୍ଯ୍ୟନ୍ତ ମୋଟ" };
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 const wordsOf = (s: string) => s.split(/[^\p{L}\p{M}\p{N}]+/u).filter(Boolean);
@@ -845,10 +848,21 @@ export class ShopTalk {
       return this.speak(text, prepareTextForBulbul(text, doc.lang, now), ticket);
     }
     if (!found.found && found.kind === "missing") {
-      this.set({ answer: { headline: out.headline, label: out.label, detail: out.detail }, focus: null });
-      return this.speak(out.detail ?? out.label, prepareTextForBulbul(out.detail ?? out.label, doc.lang, now), ticket);
+      const known = found.notKept ? this.knownTotal(doc, data, part.id, now) : null;
+      const text = [out.detail ?? out.label, known && `${known.label}: ${known.headline}`].filter(Boolean).join(known ? " " : "");
+      this.set({ answer: { headline: known?.headline ?? out.headline, label: known?.label ?? out.label, detail: out.detail }, focus: null });
+      return this.speak(text, prepareTextForBulbul(text, doc.lang, now), ticket);
     }
     // "How many boxes went, and how much is still to come?" asks for two of the totals
+    // "How many hours in all?" in an app whose total is only for today: yesterday's hours are in there too
+    if (found.period === "today" && !action.lookup.period && !TODAY_RE.test(asked)) {
+      const all = this.lookUp(doc, data, part.id, { ...action.lookup, period: "all" }, now);
+      if (all && all.headline !== out.headline) {
+        const text = `${out.label}: ${out.headline}. ${IN_ALL[doc.lang.slice(0, 2)] ?? IN_ALL.en}: ${all.headline}`;
+        this.set({ answer: { headline: out.headline, label: out.label, detail: `${IN_ALL[doc.lang.slice(0, 2)] ?? IN_ALL.en}: ${all.headline}` }, focus: null });
+        return this.speak(text, prepareTextForBulbul(text, doc.lang, now), ticket);
+      }
+    }
     const also = action.lookup.what === "total" ? otherTotal(doc, part.id, action.lookup.ref, asked) : null;
     const second = also && this.lookUp(doc, data, also.part, { what: "total", ref: also.id }, now);
     this.set({
@@ -859,6 +873,18 @@ export class ShopTalk {
     if (!second) return this.speak(said, out.spokenText ?? out.headline, ticket);
     const both = `${said}. ${second.label}: ${second.headline}`;
     await this.speak(both, prepareTextForBulbul(both, doc.lang, now), ticket);
+  }
+
+  /** "It doesn't keep that" is more use with what it does keep: its own total, by its own name */
+  private knownTotal(doc: AppDoc, data: DocData, partId: string, now: Date) {
+    const parts = [...partsOf(doc)].sort((a, b) => Number(b.id === partId) - Number(a.id === partId));
+    for (const p of parts) {
+      for (const t of p.spec.totals) {
+        const known = this.lookUp(doc, data, p.id, { what: "total", ref: t.id ?? t.label }, now);
+        if (known && /[1-9]/.test(known.headline)) return known;
+      }
+    }
+    return null;
   }
 
   private lookUp(doc: AppDoc, data: DocData, partId: string, lookup: UseLookup, now: Date) {
