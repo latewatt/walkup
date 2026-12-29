@@ -97,6 +97,8 @@
 .ld-ph { width: 378px; height: 758px; border: 9px solid #1a0a07; border-radius: 50px; overflow: hidden; background: #1a0a07; transform-origin: 0 0; outline: 0; box-shadow: 0 30px 80px rgba(60, 5, 0, 0.45); }
 .ld-screen { position: relative; width: 360px; height: 740px; border-radius: 41px; overflow: hidden auto; overscroll-behavior: contain; background: #1a0a07; color: #221a14; font-size: 18px; line-height: 1.4; -webkit-font-smoothing: auto; }
 .ld-screen .sh { position: absolute; inset: 0; width: 360px; height: 740px; max-width: none; margin: 0; }
+.ld-screen .sh-langs-open { top: 18px; right: 22px; }
+.ld-screen .sh-langs { padding-top: 24px; }
 .ld-screen :is(.wu-shell, .wm-page) { min-height: 740px; }
 .ld-screen .sh-back ~ .wu-shell { min-height: 692px; }
 

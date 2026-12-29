@@ -239,7 +239,7 @@
 /* The first screen: which languages it speaks */
 .sh-langs-open { position: absolute; z-index: 3; top: calc(8px + env(safe-area-inset-top)); right: 14px; min-height: 44px; padding: 4px 14px; background: var(--ink); color: var(--white); font-size: 17px; font-weight: 600; line-height: 1.15; transition: transform 0.16s var(--out); }
 .sh-langs-open:active { transform: scale(0.97); }
-.sh-langs { position: absolute; inset: 0 0 142px; z-index: 5; display: flex; flex-direction: column; gap: 10px; padding: calc(14px + env(safe-area-inset-top)) 16px 10px; background: var(--yellow); color: var(--ink); overflow-y: auto; animation: sh-rise 0.3s var(--out); }
+.sh-langs { position: absolute; inset: 0 0 142px; z-index: 5; display: flex; flex-direction: column; gap: 10px; padding: calc(14px + env(safe-area-inset-top)) 16px 10px; background: var(--paper); color: var(--ink); overflow-y: auto; animation: sh-rise 0.3s var(--out); }
 .sh-langs header { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
 .sh-langs h2 { margin: 6px 0 0; font-size: 25px; line-height: 1.2; font-weight: 800; }
 .sh-langs header button { flex: none; width: 48px; height: 48px; display: grid; place-content: center; }

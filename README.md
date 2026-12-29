@@ -3,7 +3,7 @@
 Say what you need to track in your own language. Walkup makes a working phone app with your first entries already filled in.<br>
 It’s for shopkeepers, landlords, families and tutors in India who don’t use a computer.
 
-![Walkup](public/og.png)
+![Walkup: live water-bottle app built by voice inside the laptop view](docs/walkup-new.png)
 
 [Open Walkup](https://saywalkup.vercel.app)
 
@@ -47,7 +47,9 @@ Two earlier builds, each tested once with unseen simulated speakers. Counts show
 
 In the smaller run, two record slots didn’t apply and a spending cap cut one change short. No question changed data. All three QR amounts were correct. Units and dates still caused mistakes. Only 1/30 JSON-only cases passed every step.
 
-**Final voice tests (Parts A/B)** — Pending. <!-- FINAL_VOICE_RESULTS_HERE -->
+**Final voice tests (Parts A & B, 29 Dec 2026)** — Tested live by voice in headless Chrome on the local build:
+- **11/11 Part A checks passed:** tenants example (free, zero paid API calls), silence (no app built, asked to repeat), Spanish & French (rejected with the 11-language list spoken aloud in English), impossible request (auto-WhatsApp + live gold prices refused in one sentence with a local alternative offered), joke request (refused with a local alternative offered), 2.5 s mid-sentence pause water-bottle request (waited through the pause and built the full app with all 3 customers), and short messy requests in Hindi, Tamil, Bengali, and English (all 4 built working apps).
+- **Part B checks passed:** 1280×720, 1440×900, 1920×1080, 360×740, and 390×844 verified in both Chrome and WebKit with zero horizontal overflow or console errors; built 1 app by voice inside the laptop phone (`पानी की बोतल`) and 1 at phone size (`चाय समोसा उधार`).
 
 ## What gets sent where
 
@@ -61,8 +63,8 @@ In the smaller run, two record slots didn’t apply and a spending cap cut one c
 
 - HTML builds took 20–35 seconds on desktop. Building and voice need internet.
 - Clearing browser data loses records. iPhone Safari may evict them after seven days without use.
-- Walkup can’t auto-send WhatsApp messages, fetch live prices or book services. You send reminders yourself. The Document AI photo reader is off.
-- Target daily limits are ₹30 and 20 apps per device cookie, ₹100 per IP and ₹120 overall. Deployed limits depend on server configuration.
+- Walkup can’t auto-send WhatsApp messages, fetch live prices or book services — it says what it can’t do in one sentence and offers the nearest local tracker instead. For medicines, it only records what you say and never gives advice. The Document AI photo reader is off.
+- Live daily limits are ₹30 and 20 apps per device cookie, ₹100 per IP and ₹120 overall. When a limit is reached or Sarvam is unavailable, Walkup says so plainly and offers the free built-in example.
 
 ## Run locally
 
