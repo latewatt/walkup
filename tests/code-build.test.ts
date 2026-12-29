@@ -53,3 +53,20 @@ describe("code apps: server pieces", () => {
     expect(partsSoFar("<!doctype html><html><he")).toEqual([]);
   });
 });
+
+import { nameSkeleton, snapName } from "../server/names.js";
+describe("code apps: one name in two scripts", () => {
+  it("reads names in any Indian script the same way", () => {
+    expect(nameSkeleton("Sai")).toBe(nameSkeleton("సాయి"));
+    expect(nameSkeleton("Sharma जी")).toBe(nameSkeleton("शर्मा जी"));
+    expect(nameSkeleton("Lakshmi")).toBe(nameSkeleton("லக்ஷ்மி"));
+    expect(nameSkeleton("Kiran")).toBe(nameSkeleton("కిరణ్"));
+    expect(nameSkeleton("Vishal")).toBe(nameSkeleton("विशाल"));
+    expect(nameSkeleton("Rahul")).not.toBe(nameSkeleton("Vishal"));
+  });
+  it("uses the screen's spelling only when exactly one name fits", () => {
+    expect(snapName("సాయి", ["Sai", "Ravi"])).toBe("Sai");
+    expect(snapName("Asha", ["Sai", "Ravi"])).toBe("Asha");
+    expect(snapName("सीता", ["Sita", "Seetha"])).toBe("सीता");
+  });
+});

@@ -12,6 +12,7 @@ import {
 } from "./code-prompt.js";
 import { streamGlm } from "./glm.js";
 import type { SpendingLimiter } from "./limits.js";
+import { snapName } from "./names.js";
 import { meterClient, type SarvamClient } from "./sarvam.js";
 import { MAX_CODE_BYTES, StorageFullError, type Storage } from "./storage.js";
 
@@ -22,7 +23,7 @@ const MAX_PICK_BODY = 24 * 1024;
 export const BUILD_MAX_TOKENS = 12_000;
 /** Up to 2 files of input (a change with its fix) and 12k tokens out */
 export const WORST_CASE_BUILD_INR = 0.85;
-export const WORST_CASE_PICK_INR = 0.15;
+export const WORST_CASE_PICK_INR = 0.1;
 
 export interface CodeRouteDeps {
   limits: SpendingLimiter;
@@ -234,9 +235,11 @@ export function jsonIn(text: string): string {
 }
 
 /** Keeps only what the app really has: its own action names, its own params, the right types */
-export function checkPick(raw: unknown, actions: PickAction[]): PickReply | null {
+export function checkPick(raw: unknown, actions: PickAction[], screen = ""): PickReply | null {
   if (!raw || typeof raw !== "object") return null;
   const r = raw as Record<string, unknown>;
+  // Names the model saw on the screen, kept only when they really are there
+  const onScreen = Array.isArray(r.screen_names) ? r.screen_names.filter((n): n is string => typeof n === "string" && n.trim() !== "" && screen.includes(n.trim())).map((n) => n.trim()) : [];
   if (r.do === "change") return { do: "change" };
   if (r.do === "ask") return typeof r.question === "string" && r.question.trim() ? { do: "ask", question: r.question.trim().slice(0, 200) } : null;
   if (r.do !== "run") return null;
@@ -259,6 +262,8 @@ export function checkPick(raw: unknown, actions: PickAction[]): PickReply | null
       } else if (spec.type === "choice") {
         const opt = spec.options?.find((o) => o === v) ?? spec.options?.find((o) => o.trim().toLowerCase() === String(v).trim().toLowerCase());
         if (opt) params[k] = opt;
+      } else if (spec.type === "text") {
+        params[k] = snapName(String(v).trim().slice(0, 200), onScreen);
       } else {
         params[k] = String(v).slice(0, 200);
       }
@@ -291,10 +296,10 @@ export function createPickHandler(deps: CodeRouteDeps) {
       const messages = pickMessages({ text, lang, today: (deps.today ?? istToday)(), title: str(body.title, 80), actions, screen: str(body.screen, 1500) });
       let reply: PickReply | null = null;
       for (let i = 0; i < 2 && !reply; i += 1) {
-        // A little thinking: which of the app's own actions, and which name already on the screen
-        const res = await meter.client.chat({ messages, maxTokens: 2000, temperature: 0, reasoningEffort: "low", responseFormat: null, timeoutMs: 15_000, maxRetries: 1 });
+        // No thinking: with it, picks took 15 to 30 s under load. The reply lists the screen's names first instead.
+        const res = await meter.client.chat({ messages, maxTokens: 900, temperature: 0, reasoningEffort: "none", timeoutMs: 12_000, maxRetries: 1 });
         try {
-          reply = checkPick(JSON.parse(jsonIn(res.content)), actions);
+          reply = checkPick(JSON.parse(jsonIn(res.content)), actions, str(body.screen, 1500));
         } catch {
           reply = null;
         }

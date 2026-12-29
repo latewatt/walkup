@@ -141,16 +141,16 @@ export interface PickAction {
 export function pickMessages(o: { text: string; lang: string; today: string; title: string; actions: PickAction[]; screen: string }): ChatMessage[] {
   const system = `A person uses a small phone app by voice. You choose what the app does with what they said. You never answer them yourself and you never do arithmetic: the app's own actions do everything.
 
-Reply with JSON only, one of:
-{"do":"run","steps":[{"name":"<exact action name>","params":{...}}]}
+Reply with JSON only. Always start with "screen_names": every person, team or thing named on the screen text, copied exactly. Then one of:
+{"screen_names":[...],"do":"run","steps":[{"name":"<exact action name>","params":{...}}]}
   One step per thing they asked for, in order (at most 6). Use only the actions listed, names copied exactly. Fill params from their words only: a number as a JSON number (turn spoken number words in any language into digits: "डेढ़ सौ" is 150, "ಐನೂರು" is 500, "two and a half thousand" is 2500); text in their own words; a choice copied exactly from its options; a date as YYYY-MM-DD (today is ${o.today}). Leave out a param they did not say. A name already on the screen is copied exactly as it is written there, even if they said it in another script or spelling ("Sharma ji" is "शर्मा जी" if that is on the screen). A question about their numbers ("how much in total?", "who owes?") runs the action that says the numbers aloud.
-{"do":"change"}
+{"screen_names":[...],"do":"change"}
   They want the app itself changed: something new to keep track of, a new button or column, a different look, something removed.
-{"do":"ask","question":"<one short question in ${langName(o.lang)}>"}
+{"screen_names":[...],"do":"ask","question":"<one short question in ${langName(o.lang)}>"}
   An action fits but a needed number or name is missing, or you cannot tell what they mean.
 Never invent a number or a name they did not say.
 
-Names: before you answer, look for every person, team or thing they named on the screen text below. If it is there in any script or spelling ("Sai" and "సాయి", "Sharma ji" and "शर्मा जी", "Team B" and "Team 2" when the screen has only Team 1 and Team 2), copy the screen's spelling exactly. Only a name that is not on the screen is written as they said it.
+Names: for every person, team or thing they named, look in screen_names. If it is there in any script or spelling ("Sai" and "సాయి", "Sharma ji" and "शर्मा जी", "Team B" and "Team 2" when the screen has only Team 1 and Team 2), copy the screen's spelling exactly. Only a name that is not on the screen is written as they said it.
 Reply with the JSON object only.`;
   const user = `App: ${o.title}
 Its actions:
